@@ -150,7 +150,15 @@ function seedData(){
     nextMemberId: 11,
     nextDocId: 12,
     nextActieId: 3,
-    activiteitenlog: []
+    activiteitenlog: [],
+    agenda: [
+      { id: "ag1", type: "Operatie", titel: "Operatie Nachtwacht", datum: "05/12/2026", tijd: "20:00",
+        omschrijving: "Koppelploegen SANTO staan paraat om op vraag van de TO of leiding om te schakelen naar COBRA. Zie Discord voor het volledige operatieorder.",
+        organisator: "Unemi", dossierId: "kingfisher", aangemaaktDoor: "Unemi", aangemaaktOp: "27/11/2026" },
+      { id: "ag2", type: "Opleiding", titel: "Opleiding basis verhoortechnieken", datum: "10/12/2026", tijd: "19:00",
+        omschrijving: "Interne opleiding voor nieuwe rechercheurs in opleiding: opbouw van een verhoor, cautieplicht en verslaggeving.",
+        organisator: "Dex", dossierId: null, aangemaaktDoor: "Dex", aangemaaktOp: "25/11/2026" }
+    ]
   };
 }
 
@@ -241,6 +249,7 @@ function migrateDb(data){
   }
   if (data.nextActieId === undefined) data.nextActieId = 1;
   if (!data.activiteitenlog) data.activiteitenlog = [];
+  if (!data.agenda) data.agenda = [];
   (data.dossiers || []).forEach(d => {
     if (d.opsporing === undefined) d.opsporing = false;
     if (!d.betrokkenen) d.betrokkenen = [];
@@ -540,6 +549,11 @@ function vindLeefVoertuig(dossierId, voertuigId){
 function vindLeefMember(memberId){
   return db.members.find(x => x.id === memberId) || null;
 }
+// Zelfde reden/patroon, maar voor een agendapunt (db.agenda zit, net als db.members, niet onder
+// een dossier).
+function vindLeefAgendaItem(agendaId){
+  return (db.agenda || []).find(x => x.id === agendaId) || null;
+}
 function wireAanvullingenKnoppen(doc, dossierObj, session){
   const dossierId = dossierObj.id, docId = doc.id;
   const addBtn = document.getElementById("addAanvullingBtn");
@@ -596,38 +610,63 @@ function go(tab, extra){
   render();
 }
 
-/* ---------------- diepe link naar een dossier/document (bv. vanuit een Discord-melding) ---------------- */
-// Ontleedt "#dossier=<id>&doc=<id>" (doc optioneel) uit de URL bij het opstarten van de app. Wordt
-// maar één keer ingelezen; de effectieve navigatie gebeurt pas zodra zowel de database als een
-// sessie klaarstaan (zie render() en de login-flow in openLoginModal hieronder), en wordt nadien
-// gewist zodat een latere her-render (bv. door een nieuwe Firestore-synchronisatie) niet opnieuw
-// naar hetzelfde dossier springt.
+/* ---------------- diepe link naar een dossier/document/agendapunt (bv. vanuit een Discord-melding) ---------------- */
+// Ontleedt "#dossier=<id>&doc=<id>" (doc optioneel) of "#agenda=<id>" uit de URL bij het opstarten
+// van de app. Wordt maar één keer ingelezen; de effectieve navigatie gebeurt pas zodra zowel de
+// database als een sessie klaarstaan (zie render() en de login-flow in openLoginModal hieronder),
+// en wordt nadien gewist zodat een latere her-render (bv. door een nieuwe Firestore-synchronisatie)
+// niet opnieuw naar hetzelfde doel springt.
 let pendingDeepLink = parseDeepLinkHash();
 function parseDeepLinkHash(){
   const hash = (location.hash || "").replace(/^#/, "");
   if (!hash) return null;
   const params = new URLSearchParams(hash);
   const dossierId = params.get("dossier");
-  if (!dossierId) return null;
-  return { dossierId, docId: params.get("doc") || null };
+  if (dossierId) return { dossierId, docId: params.get("doc") || null };
+  const agendaId = params.get("agenda");
+  if (agendaId) return { agendaId };
+  return null;
 }
-// Bouwt de deelbare link zelf op (zie genereerDiscordMelding). Vast adres van het portaal zelf,
-// in plaats van de huidige locatie van de pagina: zo blijft de link altijd correct, ook als de
-// app ooit via een ander adres (bv. een preview-omgeving) bekeken wordt.
-const PORTAAL_BASIS_URL = "https://unemi10.github.io/recherche-portaal/";
-function portaalLink(dossierObj, doc){
-  let hash = "#dossier=" + encodeURIComponent(dossierObj.id);
-  if (doc && doc.id) hash += "&doc=" + encodeURIComponent(doc.id);
+// Bouwt de deelbare link zelf op (zie genereerDiscordMelding/genereerAgendaDiscordMelding). Vast
+// adres van het portaal zelf, in plaats van de huidige locatie van de pagina: zo blijft de link
+// altijd correct, ook als de app ooit via een ander adres (bv. een preview-omgeving) bekeken
+// wordt. Ofwel dossierObj (+ optioneel doc) meegeven, ofwel enkel een agendaId.
+function portaalLink(dossierObj, doc, agendaId){
+  let hash;
+  if (agendaId){
+    hash = "#agenda=" + encodeURIComponent(agendaId);
+  } else {
+    hash = "#dossier=" + encodeURIComponent(dossierObj.id);
+    if (doc && doc.id) hash += "&doc=" + encodeURIComponent(doc.id);
+  }
   return PORTAAL_BASIS_URL + hash;
 }
+const PORTAAL_BASIS_URL = "https://unemi10.github.io/recherche-portaal/";
 // Past een eventuele pendingDeepLink toe zodra er een sessie is: navigeert naar het juiste
-// dossier en, indien meegegeven, opent meteen het juiste document. Geeft true terug als er
-// effectief iets toegepast werd.
+// dossier/document of agendapunt. Geeft true terug als er effectief iets toegepast werd.
 function pasPendingDeepLinkToe(session){
   if (!pendingDeepLink) return false;
   const doel = pendingDeepLink;
   pendingDeepLink = null;
   history.replaceState(null, "", location.pathname + location.search);
+  if (doel.agendaId){
+    go("agenda");
+    setTimeout(() => {
+      const rij = document.querySelector(`[data-agenda-id="${doel.agendaId}"]`);
+      if (!rij) return;
+      // Als het item in het ingeklapte "afgelopen"-blok zit, dat eerst uitklappen, anders zou
+      // scrollIntoView niets zichtbaars doen.
+      const afgelopenWrap = rij.closest("#agendaAfgelopen");
+      if (afgelopenWrap && afgelopenWrap.style.display === "none"){
+        const toggle = document.getElementById("toonAfgelopenAgenda");
+        if (toggle) toggle.click();
+      }
+      rij.scrollIntoView({ behavior: "smooth", block: "center" });
+      rij.classList.add("agenda-highlight");
+      setTimeout(() => rij.classList.remove("agenda-highlight"), 2000);
+    }, 50);
+    return true;
+  }
   const dossierObj = db.dossiers.find(d => d.id === doel.dossierId);
   if (!dossierObj) return false;
   go("dossiers", { dossierId: dossierObj.id, dossierTab: "tijdlijn" });
@@ -894,6 +933,9 @@ function genereerBetrokkeneId(){
 }
 function genereerVoertuigId(){
   return "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function genereerAgendaId(){
+  return "ag" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 // Leest een gekozen bestand in, tekent het verkleind op een canvas en levert het resultaat als
 // JPEG-base64 op (ruim voldoende leesbaar voor een dossier, maar typisch maar enkele tientallen
@@ -1190,6 +1232,7 @@ function renderNav(){
   ];
   if (session){
     items.push({ key: "dossiers", label: "Dossiers" });
+    items.push({ key: "agenda", label: "Agenda" });
     items.push({ key: "opleidingen", label: "Opleidingen" });
     if (magBeheerZien(session)) items.push({ key: "beheer", label: "Beheer" });
   }
@@ -1285,6 +1328,7 @@ function renderApp(){
   if (view.tab === "overons") app.appendChild(renderOverOns());
   else if (view.tab === "leden") app.appendChild(renderLeden());
   else if (view.tab === "dossiers") app.appendChild(view.dossierId ? renderDossierDetail(view.dossierId) : renderDossierLijst(getSession()));
+  else if (view.tab === "agenda") app.appendChild(renderAgenda(getSession()));
   else if (view.tab === "opleidingen") app.appendChild(renderOpleidingen());
   else if (view.tab === "beheer") app.appendChild(renderBeheer(getSession()));
   else app.appendChild(renderOverOns());
@@ -1436,6 +1480,157 @@ function renderLeden(){
     </tr>`));
   });
   return wrap;
+}
+
+/* ---------------- Agenda ---------------- */
+// Vaste types + icoon/chipkleur, zelfde opzet als DISCORD_TYPE_EMOJI bij documenten hierboven.
+const AGENDA_TYPES = ["Operatie", "Opleiding", "Ontmoeting", "Evenement", "Andere"];
+const AGENDA_TYPE_EMOJI = { "Operatie": "🎯", "Opleiding": "🎓", "Ontmoeting": "🤝", "Evenement": "🎉", "Andere": "📌" };
+const AGENDA_TYPE_CHIP = { "Operatie": "chip-gold", "Opleiding": "chip-type", "Ontmoeting": "chip-open", "Evenement": "chip-bronze", "Andere": "chip-muted" };
+// Zelfde groep (leiding/hoofdrechercheur/admin) als mag toevoegen/toewijzen in de takenlijst
+// (zie renderActiesCard): een gewoon lid mag de agenda enkel bekijken.
+function magAgendaBeheren(session){
+  return !!(session && (session.rol === "leiding" || session.rol === "hoofdrechercheur" || isAdmin(session)));
+}
+// Kort, modern Discord-berichtje in dezelfde stijl als genereerDiscordMelding bij documenten:
+// geen inhoud, enkel waar/wanneer het over gaat en een diepe link naar het agendapunt zelf.
+function genereerAgendaDiscordMelding(item){
+  const emoji = AGENDA_TYPE_EMOJI[item.type] || "📌";
+  const organisator = discordEscape(item.organisator);
+  const datumTijd = item.tijd ? `${item.datum} om ${item.tijd} uur` : item.datum;
+  const meta = `**${item.type}**${organisator ? " · " + organisator : ""} · ${datumTijd}`;
+  const link = portaalLink(null, null, item.id);
+  return `### ${emoji} ${discordEscape(item.titel)}\n${meta}\n[Bekijk in het portaal](${link})`;
+}
+function renderAgenda(session){
+  const canBeheer = magAgendaBeheren(session);
+  const nuKey = dateSortKey(nuAlsDatum(), nuAlsDatumTijd().split(" ")[1]);
+  const chronologisch = sortChronologisch(db.agenda || [], x => x.datum, x => x.tijd);
+  const aankomend = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) >= nuKey);
+  const afgelopen = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) < nuKey).reverse();
+
+  const itemRow = (item) => {
+    const dossierObj = item.dossierId ? db.dossiers.find(d => d.id === item.dossierId) : null;
+    const row = el(`<div class="card" data-agenda-id="${item.id}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
+      <div style="flex:1;min-width:240px">
+        <div class="row" style="margin-bottom:6px">
+          <span class="chip ${AGENDA_TYPE_CHIP[item.type] || "chip-muted"}">${AGENDA_TYPE_EMOJI[item.type] || "📌"} ${item.type}</span>
+          <span class="muted" style="font-size:12px">${datumTijdHtml({ datum: item.datum, tijd: item.tijd })}</span>
+        </div>
+        <div style="font-weight:700">${item.titel}</div>
+        ${item.omschrijving ? `<div class="muted verslag-tekst" style="margin-top:6px;font-size:13px">${renderOpgemaakteTekst(item.omschrijving)}</div>` : ""}
+        <div class="hint" style="margin-top:8px">${item.organisator ? "Organisator: " + item.organisator : ""}${dossierObj ? (item.organisator ? " &middot; " : "") + "Dossier: " + dossierObj.naam : ""}</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start">
+        ${dossierObj ? `<button class="btn btn-ghost btn-sm open-dossier-btn">Open dossier</button>` : ""}
+        <button class="btn btn-ghost btn-sm copy-discord-btn">Kopieer Discord-aankondiging</button>
+        ${canBeheer ? `<button class="btn btn-ghost btn-sm edit-agenda-btn">Bewerken</button>` : ""}
+      </div>
+    </div>`);
+    const openDossierBtn = row.querySelector(".open-dossier-btn");
+    if (openDossierBtn) openDossierBtn.addEventListener("click", () => go("dossiers", { dossierId: dossierObj.id, dossierTab: "overzicht" }));
+    row.querySelector(".copy-discord-btn").addEventListener("click", (e) => copyToClipboard(genereerAgendaDiscordMelding(item), e.target));
+    const editBtn = row.querySelector(".edit-agenda-btn");
+    if (editBtn) editBtn.addEventListener("click", () => openAgendaForm(item));
+    return row;
+  };
+
+  const wrap = el(`<div>
+    <div class="row" style="margin-bottom:18px">
+      <div class="section-title" style="margin:0">Agenda</div>
+      ${canBeheer ? `<button class="btn btn-gold btn-sm" id="newAgendaBtn">+ Agendapunt toevoegen</button>` : ""}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px" id="agendaAankomend"></div>
+    ${afgelopen.length ? `<div style="margin-top:22px"><a href="#" id="toonAfgelopenAgenda" class="muted" style="font-size:12px">Toon afgelopen (${afgelopen.length})</a><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;display:none" id="agendaAfgelopen"></div></div>` : ""}
+  </div>`);
+  const newBtn = wrap.querySelector("#newAgendaBtn");
+  if (newBtn) newBtn.addEventListener("click", () => openAgendaForm(null));
+  const aankomendWrap = wrap.querySelector("#agendaAankomend");
+  if (!aankomend.length) aankomendWrap.appendChild(el(`<div class="muted" style="font-size:13px">Geen aankomende agendapunten.</div>`));
+  aankomend.forEach(item => aankomendWrap.appendChild(itemRow(item)));
+  const afgelopenWrap = wrap.querySelector("#agendaAfgelopen");
+  if (afgelopenWrap){
+    afgelopen.forEach(item => afgelopenWrap.appendChild(itemRow(item)));
+    const toggle = wrap.querySelector("#toonAfgelopenAgenda");
+    toggle.addEventListener("click", (e) => {
+      e.preventDefault();
+      const zichtbaar = afgelopenWrap.style.display !== "none";
+      afgelopenWrap.style.display = zichtbaar ? "none" : "flex";
+      toggle.textContent = zichtbaar ? `Toon afgelopen (${afgelopen.length})` : "Verberg afgelopen";
+    });
+  }
+  return wrap;
+}
+function openAgendaForm(item){
+  const isNew = !item;
+  const agendaId = item ? item.id : null;
+  const obj = item || { id: null, type: "Operatie", titel: "", datum: "", tijd: "", omschrijving: "", organisator: "", dossierId: null };
+  const session = getSession();
+  const dossierOpties = db.dossiers.slice().sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
+  openModal(`
+    <div class="modal-head"><h2>${isNew ? "Agendapunt toevoegen" : "Agendapunt bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Type</label>
+      <select id="fType">${AGENDA_TYPES.map(t => `<option value="${t}" ${obj.type === t ? "selected" : ""}>${AGENDA_TYPE_EMOJI[t]} ${t}</option>`).join("")}</select>
+    </div>
+    <div class="field"><label>Titel</label><input id="fTitel" value="${obj.titel}"></div>
+    <div class="row2">
+      <div class="field"><label>Datum</label><input class="mono" id="fDatum" value="${obj.datum}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
+      <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${obj.tijd}" placeholder="UU:MM" maxlength="5"></div>
+    </div>
+    <div class="field"><label>Omschrijving (optioneel)</label><textarea id="fOmschrijving" rows="4" style="resize:vertical">${obj.omschrijving}</textarea></div>
+    <div class="field"><label>Organisator (optioneel)</label><input id="fOrganisator" value="${obj.organisator}"></div>
+    <div class="field"><label>Gekoppeld dossier (optioneel)</label>
+      <select id="fDossier">
+        <option value="">&mdash; geen &mdash;</option>
+        ${dossierOpties.map(d => `<option value="${d.id}" ${obj.dossierId === d.id ? "selected" : ""}>${d.naam}</option>`).join("")}
+      </select>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button class="btn btn-gold" id="saveAgenda">Opslaan</button>
+      ${!isNew ? `<button class="btn btn-danger" id="deleteAgenda">Agendapunt verwijderen</button>` : ""}
+    </div>
+  `);
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  document.getElementById("fDatum").addEventListener("input", (e) => { e.target.value = fmtDateInput(e.target.value); markeerVeldGeldigheid(e.target, e.target.value, datumIsGeldig); });
+  document.getElementById("fTijd").addEventListener("input", (e) => { e.target.value = fmtTimeInput(e.target.value); markeerVeldGeldigheid(e.target, e.target.value, tijdIsGeldig); });
+  maakOpmaakToolbar(document.getElementById("fOmschrijving"));
+  document.getElementById("saveAgenda").addEventListener("click", () => {
+    const titel = document.getElementById("fTitel").value.trim();
+    if (!titel) return;
+    const type = document.getElementById("fType").value;
+    const datum = document.getElementById("fDatum").value.trim();
+    const tijd = document.getElementById("fTijd").value.trim();
+    if (!datumIsGeldig(datum)){ alert("De datum is niet geldig (DD/MM/JJJJ)."); return; }
+    if (!tijdIsGeldig(tijd)){ alert("Het tijdstip is niet geldig (UU:MM)."); return; }
+    const omschrijving = document.getElementById("fOmschrijving").value.trim();
+    const organisator = document.getElementById("fOrganisator").value.trim();
+    const dossierId = document.getElementById("fDossier").value || null;
+    if (isNew){
+      if (!db.agenda) db.agenda = [];
+      db.agenda.push({ id: genereerAgendaId(), type, titel, datum, tijd, omschrijving, organisator, dossierId, aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum() });
+      logActiviteit(session, `Agendapunt aangemaakt: "${titel}"`);
+    } else {
+      const live = vindLeefAgendaItem(agendaId);
+      if (!live){ alert("Dit agendapunt bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
+      live.type = type; live.titel = titel; live.datum = datum; live.tijd = tijd;
+      live.omschrijving = omschrijving; live.organisator = organisator; live.dossierId = dossierId;
+      logActiviteit(session, `Agendapunt bewerkt: "${titel}"`);
+    }
+    DB.save(db);
+    closeModal();
+    go("agenda");
+  });
+  if (!isNew){
+    document.getElementById("deleteAgenda").addEventListener("click", () => {
+      confirmModal(`Agendapunt "${obj.titel}" verwijderen?`, () => {
+        db.agenda = (db.agenda || []).filter(x => x.id !== agendaId);
+        logActiviteit(session, `Agendapunt verwijderd: "${obj.titel}"`);
+        DB.save(db);
+        closeModal();
+        go("agenda");
+      });
+    });
+  }
 }
 
 function renderOpleidingen(){
@@ -4612,7 +4807,7 @@ function render(){
 
   // guard: if logged-out user is on a tab that requires login, send home
   const session = getSession();
-  const protectedTabs = ["dossiers", "opleidingen", "beheer"];
+  const protectedTabs = ["dossiers", "agenda", "opleidingen", "beheer"];
   if (!session && protectedTabs.includes(view.tab)) view.tab = "overons";
   if (session && !magBeheerZien(session) && view.tab === "beheer") view.tab = "dossiers";
 
