@@ -250,6 +250,13 @@ function migrateDb(data){
   if (data.nextActieId === undefined) data.nextActieId = 1;
   if (!data.activiteitenlog) data.activiteitenlog = [];
   if (!data.agenda) data.agenda = [];
+  // "Ontmoeting" is hernoemd naar "Meeting" (professionelere, kortere benaming); bestaande
+  // agendapunten met het oude type volgen automatisch mee. Elk agendapunt krijgt daarnaast een
+  // leeg aanwezigheid-object als dat nog ontbreekt (oudere data van vóór de RSVP-checklist).
+  data.agenda.forEach(a => {
+    if (a.type === "Ontmoeting") a.type = "Meeting";
+    if (!a.aanwezigheid) a.aanwezigheid = {};
+  });
   (data.dossiers || []).forEach(d => {
     if (d.opsporing === undefined) d.opsporing = false;
     if (!d.betrokkenen) d.betrokkenen = [];
@@ -1483,24 +1490,82 @@ function renderLeden(){
 }
 
 /* ---------------- Agenda ---------------- */
-// Vaste types + icoon/chipkleur, zelfde opzet als DISCORD_TYPE_EMOJI bij documenten hierboven.
-const AGENDA_TYPES = ["Operatie", "Opleiding", "Ontmoeting", "Evenement", "Andere"];
-const AGENDA_TYPE_EMOJI = { "Operatie": "🎯", "Opleiding": "🎓", "Ontmoeting": "🤝", "Evenement": "🎉", "Andere": "📌" };
-const AGENDA_TYPE_CHIP = { "Operatie": "chip-gold", "Opleiding": "chip-type", "Ontmoeting": "chip-open", "Evenement": "chip-bronze", "Andere": "chip-muted" };
+// Vaste types + chipkleur. Bewust geen icoontjes/emoji's hier: dit onderdeel moet er sober en
+// professioneel uitzien (expliciete vraag), dus enkel tekst + een neutrale chipkleur per type.
+const AGENDA_TYPES = ["Operatie", "Opleiding", "Meeting", "Evenement", "Andere"];
+const AGENDA_TYPE_CHIP = { "Operatie": "chip-gold", "Opleiding": "chip-type", "Meeting": "chip-open", "Evenement": "chip-bronze", "Andere": "chip-muted" };
+const AGENDA_AANWEZIG_STATUSSEN = [
+  { key: "aanwezig", label: "Aanwezig", chipActief: "chip-status-open" },
+  { key: "twijfel", label: "Niet zeker", chipActief: "chip-gold" },
+  { key: "afwezig", label: "Afwezig", chipActief: "chip-alert" }
+];
 // Zelfde groep (leiding/hoofdrechercheur/admin) als mag toevoegen/toewijzen in de takenlijst
-// (zie renderActiesCard): een gewoon lid mag de agenda enkel bekijken.
+// (zie renderActiesCard): een gewoon lid mag de agenda enkel bekijken en zijn eigen aanwezigheid
+// aanduiden, niet het agendapunt zelf aanmaken/bewerken/verwijderen.
 function magAgendaBeheren(session){
   return !!(session && (session.rol === "leiding" || session.rol === "hoofdrechercheur" || isAdmin(session)));
 }
+// Telt, per aanwezigheidsstatus, hoeveel (en welke) zichtbare leden zich zo aangeduid hebben.
+// Verborgen leden (zie zichtbareLeden) tellen bewust niet mee.
+function agendaAanwezigheidSamenvatting(item){
+  const stat = { aanwezig: [], twijfel: [], afwezig: [] };
+  const aanwezigheid = item.aanwezigheid || {};
+  zichtbareLeden().forEach(m => {
+    const st = aanwezigheid[String(m.id)];
+    if (st && stat[st]) stat[st].push(m.naam);
+  });
+  return stat;
+}
 // Kort, modern Discord-berichtje in dezelfde stijl als genereerDiscordMelding bij documenten:
 // geen inhoud, enkel waar/wanneer het over gaat en een diepe link naar het agendapunt zelf.
+// Bewust geen emoji in de kop: hetzelfde soberder, professioneler opzet als de rest van de agenda.
 function genereerAgendaDiscordMelding(item){
-  const emoji = AGENDA_TYPE_EMOJI[item.type] || "📌";
   const organisator = discordEscape(item.organisator);
   const datumTijd = item.tijd ? `${item.datum} om ${item.tijd} uur` : item.datum;
   const meta = `**${item.type}**${organisator ? " · " + organisator : ""} · ${datumTijd}`;
   const link = portaalLink(null, null, item.id);
-  return `### ${emoji} ${discordEscape(item.titel)}\n${meta}\n[Bekijk in het portaal](${link})`;
+  return `### ${discordEscape(item.titel)}\n${meta}\n[Bekijk in het portaal](${link})`;
+}
+// Bouwt de maandkalender bovenaan de Agenda-tab: een klassiek maandrooster (ma-zo) met een
+// stipje op elke dag waarop minstens één agendapunt valt. Klikken op zo'n dag scrollt naar en
+// markeert het eerste agendapunt van die dag in de lijst eronder (zelfde hergebruikte
+// .agenda-highlight-stijl als bij de deep-link-navigatie).
+function agendaKalenderHtml(jaar, maand, alleItems){
+  const eersteDag = new Date(jaar, maand, 1);
+  const totaalDagen = new Date(jaar, maand + 1, 0).getDate();
+  const startKolom = (eersteDag.getDay() + 6) % 7; // 0 = maandag
+  const vandaag = new Date();
+  const maandNamen = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+  const perDag = {};
+  alleItems.forEach(it => {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(it.datum || "").trim());
+    if (!m) return;
+    if (+m[3] === jaar && +m[2] - 1 === maand){
+      const dag = +m[1];
+      (perDag[dag] = perDag[dag] || []).push(it);
+    }
+  });
+  let cellen = "";
+  for (let i = 0; i < startKolom; i++) cellen += `<div class="agenda-kal-dag agenda-kal-leeg"></div>`;
+  for (let d = 1; d <= totaalDagen; d++){
+    const dagItems = perDag[d] || [];
+    const isVandaag = vandaag.getFullYear() === jaar && vandaag.getMonth() === maand && vandaag.getDate() === d;
+    cellen += `<div class="agenda-kal-dag ${dagItems.length ? "agenda-kal-heeft-items" : ""} ${isVandaag ? "agenda-kal-vandaag" : ""}" data-agenda-dag="${d}" title="${dagItems.map(it => it.titel).join(", ")}">
+      <span class="agenda-kal-nr">${d}</span>
+      ${dagItems.length ? `<span class="agenda-kal-stip"></span>` : ""}
+    </div>`;
+  }
+  return `
+    <div class="card" style="margin-bottom:18px">
+      <div class="row" style="margin-bottom:12px">
+        <button class="btn btn-ghost btn-sm" id="agendaKalPrev">&larr;</button>
+        <div style="font-weight:700">${maandNamen[maand]} ${jaar}</div>
+        <button class="btn btn-ghost btn-sm" id="agendaKalNext">&rarr;</button>
+      </div>
+      <div class="agenda-kal-weekdagen"><span>ma</span><span>di</span><span>wo</span><span>do</span><span>vr</span><span>za</span><span>zo</span></div>
+      <div class="agenda-kal-grid">${cellen}</div>
+    </div>
+  `;
 }
 function renderAgenda(session){
   const canBeheer = magAgendaBeheren(session);
@@ -1508,18 +1573,32 @@ function renderAgenda(session){
   const chronologisch = sortChronologisch(db.agenda || [], x => x.datum, x => x.tijd);
   const aankomend = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) >= nuKey);
   const afgelopen = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) < nuKey).reverse();
+  const nu = new Date();
+  if (!view.agendaMaand) view.agendaMaand = { jaar: nu.getFullYear(), maand: nu.getMonth() };
 
-  const itemRow = (item) => {
+  const itemRow = (item, magNogIntekenen) => {
     const dossierObj = item.dossierId ? db.dossiers.find(d => d.id === item.dossierId) : null;
+    const samenvatting = agendaAanwezigheidSamenvatting(item);
+    const mijnStatus = session ? (item.aanwezigheid || {})[String(session.id)] : null;
+    const samenvattingHtml = AGENDA_AANWEZIG_STATUSSEN.map(s => `
+      <span class="chip chip-muted" title="${samenvatting[s.key].join(", ") || "niemand"}">${s.label}: ${samenvatting[s.key].length}</span>
+    `).join("");
+    const rsvpHtml = (session && magNogIntekenen) ? `
+      <div class="row" style="gap:6px;margin-top:10px">
+        ${AGENDA_AANWEZIG_STATUSSEN.map(s => `<span class="chip ${mijnStatus === s.key ? s.chipActief : "chip-muted"} rsvp-btn" data-status="${s.key}" style="cursor:pointer;font-weight:${mijnStatus === s.key ? "700" : "400"}">${s.label}</span>`).join("")}
+      </div>
+    ` : "";
     const row = el(`<div class="card" data-agenda-id="${item.id}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:240px">
         <div class="row" style="margin-bottom:6px">
-          <span class="chip ${AGENDA_TYPE_CHIP[item.type] || "chip-muted"}">${AGENDA_TYPE_EMOJI[item.type] || "📌"} ${item.type}</span>
+          <span class="chip ${AGENDA_TYPE_CHIP[item.type] || "chip-muted"}">${item.type}</span>
           <span class="muted" style="font-size:12px">${datumTijdHtml({ datum: item.datum, tijd: item.tijd })}</span>
         </div>
         <div style="font-weight:700">${item.titel}</div>
         ${item.omschrijving ? `<div class="muted verslag-tekst" style="margin-top:6px;font-size:13px">${renderOpgemaakteTekst(item.omschrijving)}</div>` : ""}
         <div class="hint" style="margin-top:8px">${item.organisator ? "Organisator: " + item.organisator : ""}${dossierObj ? (item.organisator ? " &middot; " : "") + "Dossier: " + dossierObj.naam : ""}</div>
+        <div class="row" style="gap:6px;margin-top:10px">${samenvattingHtml}</div>
+        ${rsvpHtml}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start">
         ${dossierObj ? `<button class="btn btn-ghost btn-sm open-dossier-btn">Open dossier</button>` : ""}
@@ -1532,6 +1611,19 @@ function renderAgenda(session){
     row.querySelector(".copy-discord-btn").addEventListener("click", (e) => copyToClipboard(genereerAgendaDiscordMelding(item), e.target));
     const editBtn = row.querySelector(".edit-agenda-btn");
     if (editBtn) editBtn.addEventListener("click", () => openAgendaForm(item));
+    row.querySelectorAll(".rsvp-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const live = vindLeefAgendaItem(item.id);
+        if (!live){ alert("Dit agendapunt bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); render(); return; }
+        if (!live.aanwezigheid) live.aanwezigheid = {};
+        const key = String(session.id);
+        const status = btn.dataset.status;
+        if (live.aanwezigheid[key] === status) delete live.aanwezigheid[key];
+        else live.aanwezigheid[key] = status;
+        DB.save(db);
+        render();
+      });
+    });
     return row;
   };
 
@@ -1540,25 +1632,63 @@ function renderAgenda(session){
       <div class="section-title" style="margin:0">Agenda</div>
       ${canBeheer ? `<button class="btn btn-gold btn-sm" id="newAgendaBtn">+ Agendapunt toevoegen</button>` : ""}
     </div>
+    <div id="agendaKalenderWrap"></div>
     <div style="display:flex;flex-direction:column;gap:10px" id="agendaAankomend"></div>
     ${afgelopen.length ? `<div style="margin-top:22px"><a href="#" id="toonAfgelopenAgenda" class="muted" style="font-size:12px">Toon afgelopen (${afgelopen.length})</a><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;display:none" id="agendaAfgelopen"></div></div>` : ""}
   </div>`);
+
+  const kalenderWrap = wrap.querySelector("#agendaKalenderWrap");
+  const tekenKalender = () => {
+    kalenderWrap.innerHTML = agendaKalenderHtml(view.agendaMaand.jaar, view.agendaMaand.maand, chronologisch);
+    kalenderWrap.querySelector("#agendaKalPrev").addEventListener("click", () => {
+      view.agendaMaand.maand--;
+      if (view.agendaMaand.maand < 0){ view.agendaMaand.maand = 11; view.agendaMaand.jaar--; }
+      tekenKalender();
+    });
+    kalenderWrap.querySelector("#agendaKalNext").addEventListener("click", () => {
+      view.agendaMaand.maand++;
+      if (view.agendaMaand.maand > 11){ view.agendaMaand.maand = 0; view.agendaMaand.jaar++; }
+      tekenKalender();
+    });
+    kalenderWrap.querySelectorAll(".agenda-kal-heeft-items").forEach(cel => {
+      cel.addEventListener("click", () => {
+        const dag = +cel.dataset.agendaDag;
+        const treffer = chronologisch.find(it => {
+          const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(it.datum || "").trim());
+          return m && +m[3] === view.agendaMaand.jaar && +m[2] - 1 === view.agendaMaand.maand && +m[1] === dag;
+        });
+        if (!treffer) return;
+        const isAfgelopen = dateSortKey(treffer.datum, treffer.tijd) < nuKey;
+        if (isAfgelopen && afgelopenWrap && afgelopenWrap.style.display === "none"){
+          toggleAfgelopen();
+        }
+        const rij = wrap.querySelector(`[data-agenda-id="${treffer.id}"]`);
+        if (!rij) return;
+        rij.scrollIntoView({ behavior: "smooth", block: "center" });
+        rij.classList.add("agenda-highlight");
+        setTimeout(() => rij.classList.remove("agenda-highlight"), 2000);
+      });
+    });
+  };
+
   const newBtn = wrap.querySelector("#newAgendaBtn");
   if (newBtn) newBtn.addEventListener("click", () => openAgendaForm(null));
   const aankomendWrap = wrap.querySelector("#agendaAankomend");
   if (!aankomend.length) aankomendWrap.appendChild(el(`<div class="muted" style="font-size:13px">Geen aankomende agendapunten.</div>`));
-  aankomend.forEach(item => aankomendWrap.appendChild(itemRow(item)));
+  aankomend.forEach(item => aankomendWrap.appendChild(itemRow(item, true)));
   const afgelopenWrap = wrap.querySelector("#agendaAfgelopen");
+  let toggleAfgelopen = () => {};
   if (afgelopenWrap){
-    afgelopen.forEach(item => afgelopenWrap.appendChild(itemRow(item)));
+    afgelopen.forEach(item => afgelopenWrap.appendChild(itemRow(item, false)));
     const toggle = wrap.querySelector("#toonAfgelopenAgenda");
-    toggle.addEventListener("click", (e) => {
-      e.preventDefault();
+    toggleAfgelopen = () => {
       const zichtbaar = afgelopenWrap.style.display !== "none";
       afgelopenWrap.style.display = zichtbaar ? "none" : "flex";
       toggle.textContent = zichtbaar ? `Toon afgelopen (${afgelopen.length})` : "Verberg afgelopen";
-    });
+    };
+    toggle.addEventListener("click", (e) => { e.preventDefault(); toggleAfgelopen(); });
   }
+  tekenKalender();
   return wrap;
 }
 function openAgendaForm(item){
@@ -1570,7 +1700,7 @@ function openAgendaForm(item){
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Agendapunt toevoegen" : "Agendapunt bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="field"><label>Type</label>
-      <select id="fType">${AGENDA_TYPES.map(t => `<option value="${t}" ${obj.type === t ? "selected" : ""}>${AGENDA_TYPE_EMOJI[t]} ${t}</option>`).join("")}</select>
+      <select id="fType">${AGENDA_TYPES.map(t => `<option value="${t}" ${obj.type === t ? "selected" : ""}>${t}</option>`).join("")}</select>
     </div>
     <div class="field"><label>Titel</label><input id="fTitel" value="${obj.titel}"></div>
     <div class="row2">
@@ -1607,7 +1737,7 @@ function openAgendaForm(item){
     const dossierId = document.getElementById("fDossier").value || null;
     if (isNew){
       if (!db.agenda) db.agenda = [];
-      db.agenda.push({ id: genereerAgendaId(), type, titel, datum, tijd, omschrijving, organisator, dossierId, aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum() });
+      db.agenda.push({ id: genereerAgendaId(), type, titel, datum, tijd, omschrijving, organisator, dossierId, aanwezigheid: {}, aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum() });
       logActiviteit(session, `Agendapunt aangemaakt: "${titel}"`);
     } else {
       const live = vindLeefAgendaItem(agendaId);
