@@ -256,6 +256,9 @@ function migrateDb(data){
   data.agenda.forEach(a => {
     if (a.type === "Ontmoeting") a.type = "Meeting";
     if (!a.aanwezigheid) a.aanwezigheid = {};
+    // Oudere agendapunten (van vóór de voorstel/goedkeuring-flow) zijn altijd rechtstreeks
+    // aangemaakt door leiding, dus die gelden meteen als goedgekeurd.
+    if (!a.status) a.status = "goedgekeurd";
   });
   (data.dossiers || []).forEach(d => {
     if (d.opsporing === undefined) d.opsporing = false;
@@ -1505,6 +1508,8 @@ const AGENDA_AANWEZIG_STATUSSEN = [
 function magAgendaBeheren(session){
   return !!(session && (session.rol === "leiding" || session.rol === "hoofdrechercheur" || isAdmin(session)));
 }
+// Elk ingelogd lid mag een agendapunt voorstellen (status "voorgesteld"); enkel leiding/
+// hoofdrechercheur/admin kan zo'n voorstel goedkeuren (status "goedgekeurd") of afwijzen.
 // Telt, per aanwezigheidsstatus, hoeveel (en welke) zichtbare leden zich zo aangeduid hebben.
 // Verborgen leden (zie zichtbareLeden) tellen bewust niet mee.
 function agendaAanwezigheidSamenvatting(item){
@@ -1570,24 +1575,47 @@ function agendaKalenderHtml(jaar, maand, alleItems){
 function renderAgenda(session){
   const canBeheer = magAgendaBeheren(session);
   const nuKey = dateSortKey(nuAlsDatum(), nuAlsDatumTijd().split(" ")[1]);
-  const chronologisch = sortChronologisch(db.agenda || [], x => x.datum, x => x.tijd);
+  // De kalender, de aankomend/afgelopen-lijsten en de maandkalender tonen enkel goedgekeurde
+  // agendapunten; voorstellen die nog op goedkeuring wachten krijgen een eigen sectie (zie
+  // voorstellen hieronder) en komen pas in deze lijsten/kalender terecht zodra ze goedgekeurd zijn.
+  const goedgekeurd = (db.agenda || []).filter(x => (x.status || "goedgekeurd") === "goedgekeurd");
+  const voorstellen = sortChronologisch((db.agenda || []).filter(x => x.status === "voorgesteld"), x => x.datum, x => x.tijd);
+  const chronologisch = sortChronologisch(goedgekeurd, x => x.datum, x => x.tijd);
   const aankomend = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) >= nuKey);
   const afgelopen = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) < nuKey).reverse();
   const nu = new Date();
   if (!view.agendaMaand) view.agendaMaand = { jaar: nu.getFullYear(), maand: nu.getMonth() };
 
-  const itemRow = (item, magNogIntekenen) => {
+  const itemRow = (item, context) => {
+    // context: "aankomend" (goedgekeurd, nog te komen) | "afgelopen" (goedgekeurd, voorbij) |
+    // "voorstel" (nog niet goedgekeurd)
+    const isVoorstel = context === "voorstel";
+    const magNogIntekenen = context === "aankomend";
     const dossierObj = item.dossierId ? db.dossiers.find(d => d.id === item.dossierId) : null;
-    const samenvatting = agendaAanwezigheidSamenvatting(item);
-    const mijnStatus = session ? (item.aanwezigheid || {})[String(session.id)] : null;
-    const samenvattingHtml = AGENDA_AANWEZIG_STATUSSEN.map(s => `
-      <span class="chip chip-muted" title="${samenvatting[s.key].join(", ") || "niemand"}">${s.label}: ${samenvatting[s.key].length}</span>
-    `).join("");
-    const rsvpHtml = (session && magNogIntekenen) ? `
-      <div class="row" style="gap:6px;margin-top:10px">
-        ${AGENDA_AANWEZIG_STATUSSEN.map(s => `<span class="chip ${mijnStatus === s.key ? s.chipActief : "chip-muted"} rsvp-btn" data-status="${s.key}" style="cursor:pointer;font-weight:${mijnStatus === s.key ? "700" : "400"}">${s.label}</span>`).join("")}
-      </div>
-    ` : "";
+    let aanwezigheidHtml = "";
+    let rsvpHtml = "";
+    if (!isVoorstel){
+      const samenvatting = agendaAanwezigheidSamenvatting(item);
+      const mijnStatus = session ? (item.aanwezigheid || {})[String(session.id)] : null;
+      // Namen staan rechtstreeks uitgeschreven (niet enkel via hover): dat werkt ook op mobiel
+      // en maakt in één oogopslag duidelijk wie al gereageerd heeft.
+      aanwezigheidHtml = `<div style="margin-top:10px;display:flex;flex-direction:column;gap:3px">
+        ${AGENDA_AANWEZIG_STATUSSEN.map(s => {
+          const namen = samenvatting[s.key];
+          return `<div style="font-size:12px"><span class="muted">${s.label} (${namen.length}):</span> ${namen.length ? namen.join(", ") : '<span class="muted">&mdash;</span>'}</div>`;
+        }).join("")}
+      </div>`;
+      rsvpHtml = (session && magNogIntekenen) ? `
+        <div class="row" style="gap:6px;margin-top:10px">
+          ${AGENDA_AANWEZIG_STATUSSEN.map(s => `<span class="chip ${mijnStatus === s.key ? s.chipActief : "chip-muted"} rsvp-btn" data-status="${s.key}" style="cursor:pointer;font-weight:${mijnStatus === s.key ? "700" : "400"}">${s.label}</span>`).join("")}
+        </div>
+      ` : "";
+    }
+    const voorsteldoorHtml = isVoorstel ? `<div class="hint" style="margin-top:4px">Voorgesteld door: ${item.aangemaaktDoor}</div>` : "";
+    const mijnVoorstel = isVoorstel && session && session.naam === item.aangemaaktDoor;
+    const actiesHtml = isVoorstel
+      ? `${canBeheer ? `<button class="btn btn-ghost btn-sm edit-agenda-btn">Bewerken</button><button class="btn btn-gold btn-sm goedkeuren-btn">Goedkeuren</button><button class="btn btn-danger btn-sm afwijzen-btn">Afwijzen</button>` : ""}${(mijnVoorstel && !canBeheer) ? `<button class="btn btn-ghost btn-sm intrekken-btn">Intrekken</button>` : ""}`
+      : `${dossierObj ? `<button class="btn btn-ghost btn-sm open-dossier-btn">Open dossier</button>` : ""}<button class="btn btn-ghost btn-sm copy-discord-btn">Kopieer Discord-aankondiging</button>${canBeheer ? `<button class="btn btn-ghost btn-sm edit-agenda-btn">Bewerken</button>` : ""}`;
     const row = el(`<div class="card" data-agenda-id="${item.id}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:240px">
         <div class="row" style="margin-bottom:6px">
@@ -1597,20 +1625,45 @@ function renderAgenda(session){
         <div style="font-weight:700">${item.titel}</div>
         ${item.omschrijving ? `<div class="muted verslag-tekst" style="margin-top:6px;font-size:13px">${renderOpgemaakteTekst(item.omschrijving)}</div>` : ""}
         <div class="hint" style="margin-top:8px">${item.organisator ? "Organisator: " + item.organisator : ""}${dossierObj ? (item.organisator ? " &middot; " : "") + "Dossier: " + dossierObj.naam : ""}</div>
-        <div class="row" style="gap:6px;margin-top:10px">${samenvattingHtml}</div>
+        ${voorsteldoorHtml}
+        ${aanwezigheidHtml}
         ${rsvpHtml}
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start">
-        ${dossierObj ? `<button class="btn btn-ghost btn-sm open-dossier-btn">Open dossier</button>` : ""}
-        <button class="btn btn-ghost btn-sm copy-discord-btn">Kopieer Discord-aankondiging</button>
-        ${canBeheer ? `<button class="btn btn-ghost btn-sm edit-agenda-btn">Bewerken</button>` : ""}
-      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start">${actiesHtml}</div>
     </div>`);
     const openDossierBtn = row.querySelector(".open-dossier-btn");
     if (openDossierBtn) openDossierBtn.addEventListener("click", () => go("dossiers", { dossierId: dossierObj.id, dossierTab: "overzicht" }));
-    row.querySelector(".copy-discord-btn").addEventListener("click", (e) => copyToClipboard(genereerAgendaDiscordMelding(item), e.target));
+    const copyBtn = row.querySelector(".copy-discord-btn");
+    if (copyBtn) copyBtn.addEventListener("click", (e) => copyToClipboard(genereerAgendaDiscordMelding(item), e.target));
     const editBtn = row.querySelector(".edit-agenda-btn");
     if (editBtn) editBtn.addEventListener("click", () => openAgendaForm(item));
+    const goedkeurenBtn = row.querySelector(".goedkeuren-btn");
+    if (goedkeurenBtn) goedkeurenBtn.addEventListener("click", () => {
+      const live = vindLeefAgendaItem(item.id);
+      if (!live){ alert("Dit voorstel bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); render(); return; }
+      live.status = "goedgekeurd";
+      logActiviteit(session, `Agendapunt goedgekeurd: "${item.titel}"`);
+      DB.save(db);
+      render();
+    });
+    const afwijzenBtn = row.querySelector(".afwijzen-btn");
+    if (afwijzenBtn) afwijzenBtn.addEventListener("click", () => {
+      confirmModal(`Voorstel "${item.titel}" afwijzen en verwijderen?`, () => {
+        db.agenda = (db.agenda || []).filter(x => x.id !== item.id);
+        logActiviteit(session, `Agendapunt-voorstel afgewezen: "${item.titel}"`);
+        DB.save(db);
+        render();
+      });
+    });
+    const intrekkenBtn = row.querySelector(".intrekken-btn");
+    if (intrekkenBtn) intrekkenBtn.addEventListener("click", () => {
+      confirmModal(`Je voorstel "${item.titel}" intrekken?`, () => {
+        db.agenda = (db.agenda || []).filter(x => x.id !== item.id);
+        logActiviteit(session, `Agendapunt-voorstel ingetrokken: "${item.titel}"`);
+        DB.save(db);
+        render();
+      });
+    });
     row.querySelectorAll(".rsvp-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         const live = vindLeefAgendaItem(item.id);
@@ -1630,10 +1683,14 @@ function renderAgenda(session){
   const wrap = el(`<div>
     <div class="row" style="margin-bottom:18px">
       <div class="section-title" style="margin:0">Agenda</div>
-      ${canBeheer ? `<button class="btn btn-gold btn-sm" id="newAgendaBtn">+ Agendapunt toevoegen</button>` : ""}
+      ${session ? `<button class="btn btn-gold btn-sm" id="newAgendaBtn">${canBeheer ? "+ Agendapunt toevoegen" : "+ Agendapunt voorstellen"}</button>` : ""}
     </div>
     <div style="display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap">
       <div style="flex:1;min-width:280px">
+        ${voorstellen.length ? `<div style="margin-bottom:22px">
+          <div class="row" style="margin-bottom:10px"><span class="chip chip-gold">In afwachting van goedkeuring (${voorstellen.length})</span></div>
+          <div style="display:flex;flex-direction:column;gap:10px" id="agendaVoorstellen"></div>
+        </div>` : ""}
         <div style="display:flex;flex-direction:column;gap:10px" id="agendaAankomend"></div>
         ${afgelopen.length ? `<div style="margin-top:22px"><a href="#" id="toonAfgelopenAgenda" class="muted" style="font-size:12px">Toon afgelopen (${afgelopen.length})</a><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;display:none" id="agendaAfgelopen"></div></div>` : ""}
       </div>
@@ -1677,13 +1734,15 @@ function renderAgenda(session){
 
   const newBtn = wrap.querySelector("#newAgendaBtn");
   if (newBtn) newBtn.addEventListener("click", () => openAgendaForm(null));
+  const voorstellenWrap = wrap.querySelector("#agendaVoorstellen");
+  if (voorstellenWrap) voorstellen.forEach(item => voorstellenWrap.appendChild(itemRow(item, "voorstel")));
   const aankomendWrap = wrap.querySelector("#agendaAankomend");
   if (!aankomend.length) aankomendWrap.appendChild(el(`<div class="muted" style="font-size:13px">Geen aankomende agendapunten.</div>`));
-  aankomend.forEach(item => aankomendWrap.appendChild(itemRow(item, true)));
+  aankomend.forEach(item => aankomendWrap.appendChild(itemRow(item, "aankomend")));
   const afgelopenWrap = wrap.querySelector("#agendaAfgelopen");
   let toggleAfgelopen = () => {};
   if (afgelopenWrap){
-    afgelopen.forEach(item => afgelopenWrap.appendChild(itemRow(item, false)));
+    afgelopen.forEach(item => afgelopenWrap.appendChild(itemRow(item, "afgelopen")));
     const toggle = wrap.querySelector("#toonAfgelopenAgenda");
     toggleAfgelopen = () => {
       const zichtbaar = afgelopenWrap.style.display !== "none";
@@ -1700,9 +1759,14 @@ function openAgendaForm(item){
   const agendaId = item ? item.id : null;
   const obj = item || { id: null, type: "Operatie", titel: "", datum: "", tijd: "", omschrijving: "", organisator: "", dossierId: null };
   const session = getSession();
+  const canBeheer = magAgendaBeheren(session);
+  // Een gewoon lid dat een nieuw agendapunt aanmaakt, dient het in als voorstel (status
+  // "voorgesteld"); leiding/hoofdrechercheur/admin maakt het rechtstreeks aan als goedgekeurd.
+  // Bewerken van een bestaand agendapunt (ook een voorstel) kan enkel door leiding e.a. en
+  // verandert de goedkeuringsstatus zelf niet.
   const dossierOpties = db.dossiers.slice().sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
   openModal(`
-    <div class="modal-head"><h2>${isNew ? "Agendapunt toevoegen" : "Agendapunt bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="modal-head"><h2>${isNew ? (canBeheer ? "Agendapunt toevoegen" : "Agendapunt voorstellen") : "Agendapunt bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="field"><label>Type</label>
       <select id="fType">${AGENDA_TYPES.map(t => `<option value="${t}" ${obj.type === t ? "selected" : ""}>${t}</option>`).join("")}</select>
     </div>
@@ -1720,7 +1784,7 @@ function openAgendaForm(item){
       </select>
     </div>
     <div style="display:flex;gap:10px;margin-top:10px">
-      <button class="btn btn-gold" id="saveAgenda">Opslaan</button>
+      <button class="btn btn-gold" id="saveAgenda">${isNew && !canBeheer ? "Voorstel indienen" : "Opslaan"}</button>
       ${!isNew ? `<button class="btn btn-danger" id="deleteAgenda">Agendapunt verwijderen</button>` : ""}
     </div>
   `);
@@ -1741,8 +1805,9 @@ function openAgendaForm(item){
     const dossierId = document.getElementById("fDossier").value || null;
     if (isNew){
       if (!db.agenda) db.agenda = [];
-      db.agenda.push({ id: genereerAgendaId(), type, titel, datum, tijd, omschrijving, organisator, dossierId, aanwezigheid: {}, aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum() });
-      logActiviteit(session, `Agendapunt aangemaakt: "${titel}"`);
+      const status = canBeheer ? "goedgekeurd" : "voorgesteld";
+      db.agenda.push({ id: genereerAgendaId(), type, titel, datum, tijd, omschrijving, organisator, dossierId, status, aanwezigheid: {}, aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum() });
+      logActiviteit(session, status === "goedgekeurd" ? `Agendapunt aangemaakt: "${titel}"` : `Agendapunt voorgesteld: "${titel}"`);
     } else {
       const live = vindLeefAgendaItem(agendaId);
       if (!live){ alert("Dit agendapunt bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
