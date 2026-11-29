@@ -21,6 +21,9 @@ let fotosCollectionRef = null;
 try {
   if (typeof firebase === "undefined") throw new Error("Firebase-script niet geladen (CDN onbereikbaar?).");
   firebase.initializeApp(firebaseConfig);
+  // Live productiedocument/-collectie: dit portaal is de echte site en raakt dus de echte,
+  // bestaande Recherche-data aan (de oude leden/dossiers worden bij het laden automatisch
+  // gemigreerd naar het nieuwe toewijzingen-systeem, zie migreerData hieronder).
   firestoreDocRef = firebase.firestore().collection("recherche").doc("hoofddata");
   fotosCollectionRef = firebase.firestore().collection("recherche_fotos");
 } catch (err){
@@ -217,9 +220,31 @@ function migrateDb(data){
       m.admin = seedMatch ? seedMatch.admin : false;
     }
     if (m.discordId === undefined) m.discordId = "";
-    if (m.callsign === undefined) m.callsign = "";
     if (m.status === undefined) m.status = "Actief";
-    if (!m.specialisaties) m.specialisaties = [];
+    // AE-integratie: een lid kan tegelijk actief zijn in meerdere diensten (bv. zowel Recherche als
+    // AE) of binnen de AE in beide afdelingen tegelijk &mdash; elke zo'n combinatie heeft zijn eigen
+    // rol, specialisatie(s) en callsign nodig (bv. Hoofdrechercheur bij de Recherche, maar Operator
+    // bij AE-Interventie). Daarom heeft een lid voortaan m.toewijzingen[], i.p.v. één vast
+    // eenheid/afdeling/rol/specialisaties/callsign op het lid zelf. Bestaande leden (van vóór deze
+    // opsplitsing) hadden precies dat ene vaste setje; dat wordt hier eenmalig omgezet naar hun
+    // eerste (en voorlopig enige) toewijzing, en de oude vlakke velden worden opgeruimd.
+    if (!Array.isArray(m.toewijzingen)){
+      const eenheid = m.eenheid || "recherche";
+      m.toewijzingen = [{
+        eenheid,
+        afdeling: eenheid === "ae" ? (m.afdeling || "tactisch") : null,
+        rol: m.rol || "lid",
+        specialisaties: m.specialisaties || [],
+        callsign: m.callsign || ""
+      }];
+      delete m.eenheid; delete m.afdeling; delete m.rol; delete m.specialisaties; delete m.callsign;
+    }
+  });
+  // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
+  // zichtbaar/bewerkbaar voor leden van diezelfde eenheid (zie renderDossierLijst/renderApp).
+  // Bestaande dossiers (allemaal van vóór de AE-integratie) zijn Recherche-dossiers.
+  (data.dossiers || []).forEach(d => {
+    if (!d.eenheid) d.eenheid = "recherche";
   });
   // Ontbrekende volgorde (oudere data): geef elk lid zonder volgorde-veld een oplopend nummer,
   // in de volgorde waarin ze nu in de lijst staan.
@@ -236,7 +261,7 @@ function migrateDb(data){
   if (!data.verborgenAdminV1){
     if (!data.members.some(m => m.verborgen)){
       const verborgenId = (data.nextMemberId || 1) + 9000;
-      data.members.push({ id: verborgenId, naam: "Beheer", rol: "leiding", admin: true, specialisaties: [], volgorde: 9999, discordId: "", callsign: "", status: "Actief", verborgen: true });
+      data.members.push({ id: verborgenId, naam: "Beheer", admin: true, volgorde: 9999, discordId: "", status: "Actief", verborgen: true, toewijzingen: [{ eenheid: "recherche", afdeling: null, rol: "leiding", specialisaties: [], callsign: "" }] });
       if (!data.accessCodes) data.accessCodes = [];
       let code;
       do {
@@ -259,6 +284,10 @@ function migrateDb(data){
     // Oudere agendapunten (van vóór de voorstel/goedkeuring-flow) zijn altijd rechtstreeks
     // aangemaakt door leiding, dus die gelden meteen als goedgekeurd.
     if (!a.status) a.status = "goedgekeurd";
+    // AE-integratie: een agendapunt is zichtbaar voor "recherche" (LRD), "ae", of "beide"
+    // (gezamenlijk, bv. een versterkte huiszoeking). Oudere agendapunten (van vóór deze
+    // opsplitsing) waren voor iedereen zichtbaar, dus die blijven "beide".
+    if (!a.scope) a.scope = "beide";
   });
   (data.dossiers || []).forEach(d => {
     if (d.opsporing === undefined) d.opsporing = false;
@@ -369,8 +398,9 @@ function migrateDb(data){
   // kunnen bewerken of verwijderen en zit iedereen vast. Maak in dat geval het eerste leiding-lid
   // opnieuw admin, zodat er altijd minstens één account is dat dit kan herstellen.
   const members = data.members || [];
-  if (members.length && !members.some(m => m.rol === "leiding" && m.admin === true)){
-    const eersteLeiding = members.find(m => m.rol === "leiding");
+  const heeftLeidingToewijzing = m => (m.toewijzingen || []).some(t => t.rol === "leiding");
+  if (members.length && !members.some(m => heeftLeidingToewijzing(m) && m.admin === true)){
+    const eersteLeiding = members.find(heeftLeidingToewijzing);
     if (eersteLeiding) eersteLeiding.admin = true;
   }
   // Gelezen/ongelezen-status per document: "gezienDoor" houdt bij welke leden dit document (in zijn
@@ -457,49 +487,66 @@ function getSession(){
   if (!id) return null;
   return db.members.find(m => String(m.id) === id) || null;
 }
-// Leiding met adminrechten mag dossiers volledig bewerken; gewone leiding niet.
+// Leiding met adminrechten mag dossiers volledig bewerken. "Leiding" wordt nu gelezen als: heeft
+// minstens één toewijzing met rol "leiding" (ongeacht in welke eenheid).
 function isAdmin(session){
-  return !!(session && session.rol === "leiding" && session.admin === true);
+  return !!(session && session.admin === true && (session.toewijzingen || []).some(t => t.rol === "leiding"));
+}
+// Mag deze sessie het dossier zelf (overzicht, betrokkenen, voertuigen) bewerken/verwijderen?
+// Admin mag dat altijd. Daarnaast mag leiding van de eigen eenheid (bv. AE-leiding bij een
+// AE-dossier) voortaan ook haar eigen dossiers volledig bewerken &mdash; leiding van de ANDERE
+// eenheid blijft hier buiten.
+function magDossierBewerken(dossierObj, session){
+  if (!session) return false;
+  if (isAdmin(session)) return true;
+  if (!dossierObj) return false;
+  return eenhedenMetLeidingVan(session).includes(dossierObj.eenheid || "recherche");
 }
 // Een admin mag élk verslag bewerken/verwijderen. Daarnaast mag de auteur van een verslag ook
 // zijn eigen verslag nog bewerken (bv. om nadien nog foto's toe te voegen) &mdash; elke wijziging
 // blijft gewoon gelogd via logActiviteit, net als bij een admin-wijziging. Oudere documenten (van
 // vóór dit auteurId-veld bestond) vallen terug op een naamvergelijking.
-function magDocBewerken(doc, session){
+// Daarnaast mag leiding van de eigen eenheid (dossierEenheid, bv. "ae") ook élk document binnen
+// die eenheid bewerken, niet enkel de documenten die ze zelf opstelden &mdash; net zoals leiding al
+// de agenda/acties/ledenbeheer van haar eigen eenheid volledig beheert. Leiding van de ANDERE
+// eenheid krijgt hier niets extra (dat dossier hoort toch al niet bij haar eenheid).
+function magDocBewerken(doc, session, dossierEenheid){
   if (!session) return false;
   if (isAdmin(session)) return true;
+  if (dossierEenheid && eenhedenMetLeidingVan(session).includes(dossierEenheid)) return true;
   if (!doc) return false;
   if (doc.auteurId !== undefined && doc.auteurId !== null) return String(doc.auteurId) === String(session.id);
   return !!doc.auteur && doc.auteur === session.naam;
 }
 // Een aanvulling (toevoeging bij een document) mag door eender wie toegevoegd worden -- dat is
 // net de bedoeling, zodat ook een ander lid later nog iets kan aanvullen bij eens anders verslag.
-// Bewerken/verwijderen van een bestaande aanvulling blijft wel beperkt: admin, de hoofdauteur van
-// het document zelf, of wie die aanvulling zelf schreef.
-function magAanvullingBewerken(aanvulling, doc, session){
+// Bewerken/verwijderen van een bestaande aanvulling blijft wel beperkt: admin, leiding van de
+// eigen eenheid, de hoofdauteur van het document zelf, of wie die aanvulling zelf schreef.
+function magAanvullingBewerken(aanvulling, doc, session, dossierEenheid){
   if (!session) return false;
-  if (isAdmin(session) || magDocBewerken(doc, session)) return true;
+  if (isAdmin(session) || magDocBewerken(doc, session, dossierEenheid)) return true;
   if (!aanvulling) return false;
   if (aanvulling.auteurId !== undefined && aanvulling.auteurId !== null) return String(aanvulling.auteurId) === String(session.id);
   return !!aanvulling.auteur && aanvulling.auteur === session.naam;
 }
-// Wie mag een NIEUWE aanvulling toevoegen bij dit document? Admin en de auteur van het document
-// zelf mogen dat altijd. Bij een Algemeen verslag of Bijkomende informatie mag daarnaast eender
-// welk ingelogd lid aanvullen &mdash; dat zijn de "open" verslagtypes. Bij een specialisatieverslag
-// (OBN/CSI/GO) mag een lid enkel aanvullen als het ook effectief die specialisatie/rol heeft.
-// Bij Beschikbare resultaten, TAP-dossier en Bijstandsaanvraag blijft het beperkt tot admin/auteur:
-// dat zijn de "officiële" documenten waar niet zomaar iedereen aan mag toevoegen.
-function magAanvullingToevoegen(doc, session){
+// Wie mag een NIEUWE aanvulling toevoegen bij dit document? Admin, leiding van de eigen eenheid en
+// de auteur van het document zelf mogen dat altijd. Bij een Algemeen verslag of Bijkomende
+// informatie mag daarnaast eender welk ingelogd lid aanvullen &mdash; dat zijn de "open"
+// verslagtypes. Bij een specialisatieverslag (OBN/CSI/GO) mag een lid enkel aanvullen als het ook
+// effectief die specialisatie/rol heeft. Bij Beschikbare resultaten, TAP-dossier en
+// Bijstandsaanvraag blijft het beperkt tot admin/leiding/auteur: dat zijn de "officiële"
+// documenten waar niet zomaar iedereen aan mag toevoegen.
+function magAanvullingToevoegen(doc, session, dossierEenheid){
   if (!session) return false;
-  if (magDocBewerken(doc, session)) return true;
+  if (magDocBewerken(doc, session, dossierEenheid)) return true;
   if (doc.type === "Algemeen verslag" || doc.type === "Bijkomende informatie") return true;
-  if (doc.specialisatie) return (session.specialisaties || []).includes(doc.specialisatie);
+  if (doc.specialisatie) return ((toewijzingVoorEenheid(session, "recherche") || {}).specialisaties || []).includes(doc.specialisatie);
   return false;
 }
 // Herbruikbare HTML/wiring voor de aanvullingen-sectie, zodat elk documenttype dat aanvullingen
 // toelaat (Algemeen verslag, Bijkomende informatie, OBN/CSI/GO, en de admin/auteur-only types)
 // dezelfde weergave en dezelfde rechten-logica gebruikt.
-function aanvullingenSectieHtml(doc, session){
+function aanvullingenSectieHtml(doc, session, dossierEenheid){
   const aanvullingen = sortChronologisch(doc.aanvullingen || [], x => x.datum, x => x.tijd);
   if (!aanvullingen.length) return "";
   return `
@@ -508,7 +555,7 @@ function aanvullingenSectieHtml(doc, session){
       <div class="pv-loc">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:6px">
           <div style="font-size:11px;color:#8a90a3">${a.datum} &middot; ${a.tijd || ""} ${a.auteur ? "&middot; " + a.auteur : ""}</div>
-          ${magAanvullingBewerken(a, doc, session) ? `<div style="display:flex;gap:10px;flex:0 0 auto">
+          ${magAanvullingBewerken(a, doc, session, dossierEenheid) ? `<div style="display:flex;gap:10px;flex:0 0 auto">
             <span class="aanv-edit" data-id="${a.id}" style="font-size:11px;color:var(--gold);cursor:pointer;font-weight:600">Bewerken</span>
             <span class="aanv-del" data-id="${a.id}" style="font-size:11px;color:var(--red);cursor:pointer;font-weight:600">Verwijderen</span>
           </div>` : ""}
@@ -518,8 +565,8 @@ function aanvullingenSectieHtml(doc, session){
       </div>`).join("")}
   `;
 }
-function addAanvullingBtnHtml(doc, session){
-  return magAanvullingToevoegen(doc, session) ? `<button class="btn btn-ghost btn-sm" id="addAanvullingBtn">+ Aanvulling toevoegen</button>` : "";
+function addAanvullingBtnHtml(doc, session, dossierEenheid){
+  return magAanvullingToevoegen(doc, session, dossierEenheid) ? `<button class="btn btn-ghost btn-sm" id="addAanvullingBtn">+ Aanvulling toevoegen</button>` : "";
 }
 // Zoekt een dossier/document opnieuw op aan de hand van hun ID, in de op dat moment actuele
 // (live) db &mdash; in plaats van te vertrouwen op een object-verwijzing die al een tijdje
@@ -598,7 +645,7 @@ function wireAanvullingenKnoppen(doc, dossierObj, session){
 // Leiding (admin of niet) en hoofdrechercheur mogen het Beheer-tabblad zien; binnen Beheer zelf
 // bepalen de specifieke functies verder wat ze precies mogen (zie beheerLeden/openMemberForm).
 function magBeheerZien(session){
-  return !!(session && (session.rol === "leiding" || session.rol === "hoofdrechercheur"));
+  return heeftRol(session, ["leiding", "hoofdrechercheur"]);
 }
 function login(code){
   const entry = db.accessCodes.find(c => c.code.toUpperCase() === code.trim().toUpperCase());
@@ -651,7 +698,7 @@ function portaalLink(dossierObj, doc, agendaId){
   }
   return PORTAAL_BASIS_URL + hash;
 }
-const PORTAAL_BASIS_URL = "https://unemi10.github.io/recherche-portaal/";
+const PORTAAL_BASIS_URL = "https://unemi10.github.io/recherche-ae-portaal/";
 // Past een eventuele pendingDeepLink toe zodra er een sessie is: navigeert naar het juiste
 // dossier/document of agendapunt. Geeft true terug als er effectief iets toegepast werd.
 function pasPendingDeepLinkToe(session){
@@ -1118,25 +1165,105 @@ function memberName(id){ const m = db.members.find(x => x.id === id); return m ?
 function zichtbareLeden(){
   return db.members.filter(m => !m.verborgen);
 }
-// Naam van een lid met de callsign ervoor (bv. "COBRA-3 | Unemi"), zoals in de ledenlijst en
-// het ledenbeheer getoond wordt; zonder callsign gewoon de naam.
-function naamMetCallsign(m){
-  return m.callsign ? `${m.callsign} | ${m.naam}` : m.naam;
-}
 // Weergave van een lid-rol (ook "Rechercheur in opleiding") en de bijhorende chipkleur, en
 // hetzelfde voor de ledenstatus &mdash; gedeeld tussen de publieke Ledenlijst en Ledenbeheer.
 const ROL_LABEL = { leiding: "Leiding", opleiding: "Rechercheur in opleiding", lid: "Rechercheur", hoofdrechercheur: "Hoofdrechercheur" };
 const ROL_CHIP_CLASS = { leiding: "chip-gold", opleiding: "chip-pending", lid: "chip-bronze", hoofdrechercheur: "chip-silver" };
-function rolLabel(rol){ return ROL_LABEL[rol] || "Rechercheur"; }
+// AE-integratie: de AE heeft een eigen rolindeling (Leiding/Teamleider/Operator i.p.v. de
+// Recherche-benamingen) en is opgesplitst in twee afdelingen met elk hun eigen specialisaties en
+// roepnaamconventie. Onder de motorkap hergebruiken we dezelfde onderliggende rol-waarden
+// (leiding/hoofdrechercheur/lid) &mdash; enkel het label en de keuzelijsten in het formulier
+// verschillen per eenheid.
+const AE_ROL_LABEL = { leiding: "Leiding", hoofdrechercheur: "Teamleider", lid: "Operator" };
+const AE_AFDELING_LABEL = { tactisch: "AE-Tactisch (EAGLE)", interventie: "AE-Interventie (FALCON)" };
+const AE_SPECIALISATIES = {
+  tactisch: ["Basis", "Medic", "EOD", "Sniper", "Piloot (Dava)", "K9", "Breacher"],
+  interventie: ["Basis", "Medic", "ERT", "First Speaker"]
+};
+const RECHERCHE_SPECIALISATIES = ["OBN", "CSI", "GO"];
+function rolLabel(rol, eenheid){
+  if (eenheid === "ae") return AE_ROL_LABEL[rol] || "Operator";
+  return ROL_LABEL[rol] || "Rechercheur";
+}
 function rolChipClass(rol){ return ROL_CHIP_CLASS[rol] || "chip-muted-light"; }
+
+// AE-integratie: een lid heeft sinds de toewijzingen-opsplitsing m.toewijzingen[] i.p.v. één vast
+// eenheid/afdeling/rol/specialisaties/callsign (zie migrateDb) &mdash; zo kan één en dezelfde
+// persoon tegelijk Recherche-lid én AE-lid zijn, of binnen de AE actief zijn in beide afdelingen,
+// elk met een eigen rol/specialisaties/callsign. Onderstaande helpers lezen dat overal op dezelfde
+// manier, i.p.v. dat elke plek zelf door m.toewijzingen filtert.
+function toewijzingenVoorEenheid(m, eenheidKey){
+  return (m.toewijzingen || []).filter(t => t.eenheid === eenheidKey);
+}
+// Eén toewijzing opzoeken voor een eenheid die geen afdelingsopsplitsing kent (Recherche); bij de
+// AE kan dit er met opzet twee opleveren (zie hierboven), dus daar gebruik je toewijzingenVoorEenheid.
+function toewijzingVoorEenheid(m, eenheidKey){
+  return toewijzingenVoorEenheid(m, eenheidKey)[0] || null;
+}
+// Bij welke eenhe(i)d(en) hoort deze sessie (ingelogd lid), in een vaste volgorde (Recherche eerst)
+// zodat weergave overal consistent blijft. Gebruikt voor "wat zie/kies ik standaard" i.p.v. de
+// oude (niet meer bestaande) session.eenheid.
+function eenhedenVan(session){
+  if (!session) return [];
+  const set = new Set((session.toewijzingen || []).map(t => t.eenheid));
+  return ["recherche", "ae"].filter(e => set.has(e));
+}
+// Zelfde als eenhedenVan, maar enkel de eenhe(i)d(en) waar deze sessie zelf specifiek "leiding" is
+// &mdash; niet elke eenheid waar ze toevallig een (lagere) toewijzing in heeft. Nodig om, bij het
+// toevoegen van een nieuw lid of een nieuwe toewijzing, de juiste standaardeenheid te kiezen: een
+// Recherche-rechercheur die ook AE-leiding is, mag enkel binnen de AE toevoegen, niet binnen de
+// Recherche (waar ze zelf geen leiding is).
+function eenhedenMetLeidingVan(session){
+  if (!session) return [];
+  const set = new Set((session.toewijzingen || []).filter(t => t.rol === "leiding").map(t => t.eenheid));
+  return ["recherche", "ae"].filter(e => set.has(e));
+}
+// Welke eenhe(i)d(en) deze sessie te zien krijgt in een per-eenheid opgesplitste weergave (Dossiers,
+// Statistieken, Opleidingen, Ledenbeheer): de admin ziet altijd allebei, een gewoon lid ziet exact de
+// eenhe(i)d(en) waar het zelf een toewijzing voor heeft (dus óók beide, bij een lid dat zowel
+// Recherche als AE combineert).
+function zichtbareEenhedenVoor(session){
+  return isAdmin(session) ? ["recherche", "ae"] : eenhedenVan(session);
+}
+// Heeft deze sessie, in minstens één van haar toewijzingen, een van de gegeven rollen? Voor
+// rechten die niet per eenheid verschillen (Beheer-tab zien, agenda/taken beheren).
+function heeftRol(session, rollen){
+  return !!(session && (session.toewijzingen || []).some(t => rollen.includes(t.rol)));
+}
+// Naam van een lid met de callsign ervoor (bv. "COBRA-3 | Unemi"). Callsign is nu per toewijzing;
+// zonder specifieke eenheid (de meeste plekken waar dit gebruikt wordt, zoals aanwezigheidslijsten,
+// hebben geen eenheid-context bij de hand) nemen we gewoon de eerste toewijzing van het lid &mdash;
+// voor de (zeldzame) leden met meerdere toewijzingen is dat een bewuste vereenvoudiging.
+function naamMetCallsign(m, eenheidKey){
+  const t = eenheidKey ? toewijzingVoorEenheid(m, eenheidKey) : (m.toewijzingen || [])[0];
+  const callsign = t ? t.callsign : "";
+  return callsign ? `${callsign} | ${m.naam}` : m.naam;
+}
+// Vrije tekstsuggestie voor het roepnaam/callsign-veld &mdash; volgt de conventie die de AE-leiding
+// doorgaf; blijft een vrij tekstveld (geen verplichte opmaak), dit is enkel een voorbeeld-hint.
+function callsignPlaceholder(eenheid, afdeling, rol){
+  if (eenheid !== "ae") return "Bv. COBRA-3";
+  if (afdeling === "interventie"){
+    if (rol === "leiding") return "Bv. FALCON-10 of FALCON-20";
+    if (rol === "hoofdrechercheur") return "Bv. FALCON-30 of FALCON-40";
+    return "Bv. FALCON-50, 60, 70, 80 of 90";
+  }
+  return "Bv. EAGLE-700 (vast roepnummer; hoogste nummer van de ploeg bij koppelrijden)";
+}
 const STATUS_CHIP_CLASS = { "Actief": "chip-status-open", "Inactief": "chip-inactief", "Verlof": "chip-open" };
 function statusChipClass(status){ return STATUS_CHIP_CLASS[status] || "chip-status-open"; }
 // Gedeeld "Aanwezigen"-veld voor documentformulieren: losstaand van de auteur/opsteller, want wie
 // het document opstelt is niet noodzakelijk wie er effectief bij was. Slaat lid-ID's op (niet
 // namen), zodat dit blijft kloppen ook als een lid later hernoemd wordt.
-function aanwezigenFieldHtml(selectedIds){
-  const sorted = zichtbareLeden().sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0));
-  const pills = sorted.map(m => `<button type="button" class="aanwezige-pill${selectedIds.includes(m.id) ? " is-selected" : ""}" data-id="${m.id}">${naamMetCallsign(m)}</button>`).join("");
+// AE-integratie: een dossier hoort bij precies één eenheid, dus de aanwezigen-picker mag enkel
+// leden van DIE eenheid tonen &mdash; anders verschijnen er AE-leden tussen bij een LRD-document
+// (of omgekeerd), wat geen zin heeft (zij waren daar niet "aanwezig" in dienstverband). Leden
+// zonder toewijzing in die eenheid (zou niet mogen voorkomen, maar defensief) worden dus geweerd.
+function aanwezigenFieldHtml(selectedIds, eenheidKey){
+  const sorted = zichtbareLeden()
+    .filter(m => toewijzingenVoorEenheid(m, eenheidKey || "recherche").length > 0)
+    .sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0));
+  const pills = sorted.map(m => `<button type="button" class="aanwezige-pill${selectedIds.includes(m.id) ? " is-selected" : ""}" data-id="${m.id}">${naamMetCallsign(m, eenheidKey)}</button>`).join("");
   return `<div class="field"><label>Aanwezigen (optioneel)</label>
     <div class="aanwezige-picker">${pills}</div>
     <div class="hint" style="margin-top:6px">Klik een lid aan/uit &mdash; losstaand van wie het document opstelt.</div>
@@ -1337,9 +1464,9 @@ function renderApp(){
 
   if (view.tab === "overons") app.appendChild(renderOverOns());
   else if (view.tab === "leden") app.appendChild(renderLeden());
-  else if (view.tab === "dossiers") app.appendChild(view.dossierId ? renderDossierDetail(view.dossierId) : renderDossierLijst(getSession()));
+  else if (view.tab === "dossiers") app.appendChild(view.dossierId ? renderDossierToegang(view.dossierId, getSession()) : renderDossierLijst(getSession()));
   else if (view.tab === "agenda") app.appendChild(renderAgenda(getSession()));
-  else if (view.tab === "opleidingen") app.appendChild(renderOpleidingen());
+  else if (view.tab === "opleidingen") app.appendChild(renderOpleidingen(getSession()));
   else if (view.tab === "beheer") app.appendChild(renderBeheer(getSession()));
   else app.appendChild(renderOverOns());
 }
@@ -1356,15 +1483,17 @@ function renderOverOns(){
       <div class="hero">
         <div class="hero-glow" aria-hidden="true"></div>
         <div class="hero-text">
-          <span class="chip chip-gold">RECHERCHE &middot; BelgiëPD</span>
-          <div class="hero-title">Onderzoek met<br>een vaste structuur</div>
-          <div class="muted" style="font-size:15px;line-height:1.7;max-width:480px;margin:18px 0 26px">Van basisrechercheur tot specialisatie in observatie, technisch labo of gerichte opsporingen. Elk dossier chronologisch opgebouwd, consistent en herleesbaar &mdash; van eerste melding tot afsluiting.</div>
+          <span class="chip chip-gold">RECHERCHE &amp; AE &middot; BelgiëPD</span>
+          <div class="hero-title">Recherche &amp; AE<br>portaal</div>
+          <div class="muted" style="font-size:15px;line-height:1.7;max-width:480px;margin:18px 0 26px">Eén platform voor twee diensten: de Recherche bouwt elk dossier chronologisch op, van eerste melding tot afsluiting, terwijl de AE instaat voor tactische ondersteuning en interventies. Elke dienst met zijn eigen werking, zichtbaar waar nodig &mdash; gescheiden waar het moet.</div>
           <div style="display:flex;gap:12px;flex-wrap:wrap">
             <button class="btn btn-gold" id="heroCta"></button>
           </div>
         </div>
-        <div class="hero-badge" aria-hidden="true">
-          <img src="assets/logo.png" alt="" style="width:200px;height:200px;object-fit:contain">
+        <div class="hero-badges" aria-hidden="true">
+          <div class="hero-badge-single is-recherche"><img src="assets/logo.png" alt="" style="width:120px;height:120px;object-fit:contain"></div>
+          <div class="hero-badge-divider"></div>
+          <div class="hero-badge-single is-ae"><img src="assets/ae_logo.png" alt="" style="width:120px;height:120px;object-fit:contain"></div>
         </div>
       </div>
 
@@ -1406,49 +1535,98 @@ function renderOverOns(){
         </div>
       </div>
 
-      <div class="card" style="margin:28px 0 36px;display:flex;gap:20px;align-items:flex-start">
-        <div class="about-icon" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2l8 3.5v5.2c0 5.6-3.4 9.2-8 11.3-4.6-2.1-8-5.7-8-11.3V5.5L12 2z" stroke="#d8b36a" stroke-width="1.6"/></svg>
+      <div class="section-title">Twee diensten, één platform</div>
+      <div class="about-grid">
+        <div class="card" style="display:flex;gap:16px;align-items:flex-start">
+          <img src="assets/logo.png" alt="" class="about-logo" aria-hidden="true">
+          <div>
+            <div class="section-title" style="margin-bottom:10px">Over de Recherche</div>
+            <div style="font-size:14px;line-height:1.7" class="muted">
+              De Recherche onderzoekt complexe dossiers binnen BelgiëPD, van eerste melding tot afsluiting. Iedereen start als basisrechercheur; na opleiding kan verder gespecialiseerd worden in Observatie (OBN), het technisch labo (CSI) of Gerichte Opsporingen (GO).
+            </div>
+          </div>
         </div>
-        <div>
-          <div class="section-title" style="margin-bottom:10px">Over de dienst</div>
-          <div style="font-size:14px;line-height:1.7" class="muted">
-            De Recherche onderzoekt complexe dossiers binnen BelgiëPD, van eerste melding tot afsluiting. Iedereen start als basisrechercheur; na opleiding kan verder gespecialiseerd worden in Observatie (OBN), het technisch labo (CSI) of Gerichte Opsporingen (GO).
+
+        <div class="card" style="display:flex;gap:16px;align-items:flex-start">
+          <img src="assets/ae_logo.png" alt="" class="about-logo" aria-hidden="true">
+          <div>
+            <div class="section-title" style="margin-bottom:10px">Over de AE</div>
+            <div style="font-size:14px;line-height:1.7" class="muted">
+              De Arrestatie-eenheid (AE) levert gespecialiseerde tactische ondersteuning waar een regulier optreden niet volstaat: gerichte interventies, risicovolle aanhoudingen en versterkte huiszoekingen in samenwerking met de Recherche en andere diensten. De AE bestaat uit twee afdelingen met elk hun eigen rol, opleiding en specialisaties, en werkt &mdash; net als de Recherche &mdash; met een vaste structuur: Leiding stuurt de afdeling aan, een Teamleider leidt de ploeg op het terrein, en Operators voeren de opdracht uit.
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="section-title" id="specSection">Specialisaties</div>
-      <div class="org-wrap">
-        <div class="card org-top-card">
-          <div class="org-title">Basisrecherche</div>
-          <div class="org-subtitle">Startpunt voor elk lid</div>
-          <div class="muted" style="font-size:13px;line-height:1.6">Basisonderzoek, dossieropbouw en vaardigheden.<br>De fundering waaruit elke specialisatie verder groeit.</div>
+      <div class="org-split">
+        <div>
+          <div class="section-title" id="specSection">Specialisaties &mdash; Recherche</div>
+          <div class="org-wrap">
+            <div class="card org-top-card">
+              <img src="assets/logo.png" alt="" class="org-top-logo" aria-hidden="true">
+              <div class="org-title">Recherche</div>
+              <div class="org-subtitle">Startpunt voor elk lid</div>
+              <div class="muted" style="font-size:13px;line-height:1.6">Doorgedreven onderzoek en dossieropbouw.<br>De fundering waaruit elke specialisatie verder kan groeien.</div>
+            </div>
+            <div class="org-stem"></div>
+            <div class="org-row">
+              <div class="org-branch">
+                <div class="card">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" stroke="#d8b36a" stroke-width="1.6"/><circle cx="12" cy="12" r="3" stroke="#d8b36a" stroke-width="1.6"/></svg>
+                  <div style="font-size:15px;font-weight:700;margin-bottom:6px">OBN</div>
+                  <div class="org-subtitle">Observatie</div>
+                  <div class="muted" style="font-size:13px;line-height:1.5">Discreet volgen van doelwitten.</div>
+                </div>
+              </div>
+              <div class="org-branch">
+                <div class="card">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><circle cx="10" cy="10" r="7" stroke="#d8b36a" stroke-width="1.6"/><line x1="15" y1="15" x2="21" y2="21" stroke="#d8b36a" stroke-width="1.8" stroke-linecap="round"/></svg>
+                  <div style="font-size:15px;font-weight:700;margin-bottom:6px">CSI</div>
+                  <div class="org-subtitle">Labo van Technische en Wetenschappelijke Politie</div>
+                  <div class="muted" style="font-size:13px;line-height:1.5">Sporenonderzoek.</div>
+                </div>
+              </div>
+              <div class="org-branch">
+                <div class="card">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><circle cx="12" cy="12" r="9" stroke="#d8b36a" stroke-width="1.4"/><circle cx="12" cy="12" r="3.2" stroke="#d8b36a" stroke-width="1.4"/><line x1="12" y1="1" x2="12" y2="5" stroke="#d8b36a" stroke-width="1.4"/><line x1="12" y1="19" x2="12" y2="23" stroke="#d8b36a" stroke-width="1.4"/><line x1="1" y1="12" x2="5" y2="12" stroke="#d8b36a" stroke-width="1.4"/><line x1="19" y1="12" x2="23" y2="12" stroke="#d8b36a" stroke-width="1.4"/></svg>
+                  <div style="font-size:15px;font-weight:700;margin-bottom:6px">GO</div>
+                  <div class="org-subtitle">Gerichte Opsporingen</div>
+                  <div class="muted" style="font-size:13px;line-height:1.5">Versterkte huiszoekingen.<br>Tussenschakel met partners.</div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="org-stem"></div>
-        <div class="org-row">
-          <div class="org-branch">
-            <div class="card">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" stroke="#d8b36a" stroke-width="1.6"/><circle cx="12" cy="12" r="3" stroke="#d8b36a" stroke-width="1.6"/></svg>
-              <div style="font-size:15px;font-weight:700;margin-bottom:6px">OBN</div>
-              <div class="org-subtitle">Observatie</div>
-              <div class="muted" style="font-size:13px;line-height:1.5">Discreet volgen van doelwitten.</div>
+
+        <div>
+          <div class="section-title">Specialisaties &mdash; AE</div>
+          <div class="org-wrap is-ae">
+            <div class="card org-top-card">
+              <img src="assets/ae_logo.png" alt="" class="org-top-logo" aria-hidden="true">
+              <div class="org-title">Arrestatie-eenheid</div>
+              <div class="org-subtitle">Leiding &middot; Teamleider &middot; Operator</div>
+              <div class="muted" style="font-size:13px;line-height:1.6">Twee afdelingen, elk met een eigen specialisaties.</div>
             </div>
-          </div>
-          <div class="org-branch">
-            <div class="card">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><circle cx="10" cy="10" r="7" stroke="#d8b36a" stroke-width="1.6"/><line x1="15" y1="15" x2="21" y2="21" stroke="#d8b36a" stroke-width="1.8" stroke-linecap="round"/></svg>
-              <div style="font-size:15px;font-weight:700;margin-bottom:6px">CSI</div>
-              <div class="org-subtitle">Labo van Technische en Wetenschappelijke Politie</div>
-              <div class="muted" style="font-size:13px;line-height:1.5">Sporenonderzoek.</div>
-            </div>
-          </div>
-          <div class="org-branch">
-            <div class="card">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><circle cx="12" cy="12" r="9" stroke="#d8b36a" stroke-width="1.4"/><circle cx="12" cy="12" r="3.2" stroke="#d8b36a" stroke-width="1.4"/><line x1="12" y1="1" x2="12" y2="5" stroke="#d8b36a" stroke-width="1.4"/><line x1="12" y1="19" x2="12" y2="23" stroke="#d8b36a" stroke-width="1.4"/><line x1="1" y1="12" x2="5" y2="12" stroke="#d8b36a" stroke-width="1.4"/><line x1="19" y1="12" x2="23" y2="12" stroke="#d8b36a" stroke-width="1.4"/></svg>
-              <div style="font-size:15px;font-weight:700;margin-bottom:6px">GO</div>
-              <div class="org-subtitle">Gerichte Opsporingen</div>
-              <div class="muted" style="font-size:13px;line-height:1.5">Versterkte huiszoekingen.<br>Tussenschakel met partners.</div>
+            <div class="org-stem"></div>
+            <div class="org-row org-row-2">
+              <div class="org-branch">
+                <div class="card">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><path d="M12 2L2 7l10 5 10-5-10-5z" stroke="#6a9ed8" stroke-width="1.6"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5" stroke="#6a9ed8" stroke-width="1.6"/></svg>
+                  <div style="font-size:15px;font-weight:700;margin-bottom:2px">AE-Tactisch</div>
+                  <div class="org-subtitle">Roepnaam: EAGLE</div>
+                  <div class="muted" style="font-size:13px;line-height:1.5;margin:8px 0">Planning en uitvoering van tactische operaties en huiszoekingen.</div>
+                  <div>${AE_SPECIALISATIES.tactisch.map(s => `<span class="chip chip-muted" style="margin:0 4px 4px 0">${s}</span>`).join("")}</div>
+                </div>
+              </div>
+              <div class="org-branch">
+                <div class="card">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style="margin-bottom:8px"><path d="M12 2v20M4 6l16 12M20 6L4 18" stroke="#6a9ed8" stroke-width="1.6"/></svg>
+                  <div style="font-size:15px;font-weight:700;margin-bottom:2px">AE-Interventie</div>
+                  <div class="org-subtitle">Roepnaam: FALCON</div>
+                  <div class="muted" style="font-size:13px;line-height:1.5;margin:8px 0">Snelle, directe interventies en crisisrespons.</div>
+                  <div>${AE_SPECIALISATIES.interventie.map(s => `<span class="chip chip-muted" style="margin:0 4px 4px 0">${s}</span>`).join("")}</div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1467,28 +1645,52 @@ function renderOverOns(){
   return wrap;
 }
 
-function renderLeden(){
-  const wrap = el(`<div>
-    <div class="row" style="margin-bottom:18px">
-      <div class="section-title" style="margin:0">Ledenlijst</div>
-    </div>
+// Bouwt één ledentabel op voor een gegeven groep (Recherche, AE-Tactisch of AE-Interventie).
+// "rijen" is geen ledenlijst meer maar een lijst van {member, toewijzing}-paren: een lid dat zowel
+// Recherche als AE combineert (of binnen de AE beide afdelingen) staat dan in élke groep waar het
+// een toewijzing voor heeft, telkens met de rol/specialisaties/callsign van die ene toewijzing.
+function ledenTabelHtml(titel, rijen){
+  // Vaste kolombreedtes (table-layout:fixed) zodat de kolommen niet meer verschuiven per rij
+  // (bv. "Rechercheur in opleiding" vs. "Leiding") &mdash; enkel "Specialisatie(s)" rekt mee uit.
+  const wrap = el(`<div style="margin-bottom:28px">
+    <div class="section-title" style="margin-bottom:12px">${titel}</div>
     <div class="card" style="padding:0;overflow:hidden">
-      <table class="simple">
+      <table class="simple" style="table-layout:fixed">
+        <colgroup><col style="width:90px"><col style="width:110px"><col style="width:150px"><col style="width:230px"><col></colgroup>
         <thead><tr><th>Status</th><th>Callsign</th><th>Naam</th><th>Rol</th><th>Specialisatie(s)</th></tr></thead>
-        <tbody id="ledenBody"></tbody>
+        <tbody></tbody>
       </table>
     </div>
   </div>`);
-  const body = wrap.querySelector("#ledenBody");
-  zichtbareLeden().sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0)).forEach(m => {
+  const body = wrap.querySelector("tbody");
+  if (!rijen.length) body.appendChild(el(`<tr><td colspan="5" class="muted" style="font-size:13px">Nog geen leden.</td></tr>`));
+  rijen.sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0)).forEach(({ member: m, toewijzing: t }) => {
     body.appendChild(el(`<tr>
       <td><span class="chip ${statusChipClass(m.status)}">${m.status || "Actief"}</span></td>
-      <td class="mono">${m.callsign || "&mdash;"}</td>
+      <td class="mono">${t.callsign || "&mdash;"}</td>
       <td style="font-weight:600">${m.naam}</td>
-      <td><span class="chip ${rolChipClass(m.rol)}">${rolLabel(m.rol)}</span></td>
-      <td>${m.specialisaties.map(s => `<span class="chip chip-muted" style="margin-right:6px">${s}</span>`).join("") || "&mdash;"}</td>
+      <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
+      <td>${t.specialisaties.map(s => `<span class="chip chip-muted" style="margin-right:6px">${s}</span>`).join("") || "&mdash;"}</td>
     </tr>`));
   });
+  return wrap;
+}
+// Eén {member, toewijzing}-rij per toewijzing die een lid heeft binnen deze eenheid (en, voor de
+// AE, deze afdeling) &mdash; dat is normaal maar één rij, maar wordt er met opzet twee als iemand
+// toevallig twee toewijzingen binnen dezelfde groep zou hebben.
+function ledenRijenVoor(leden, eenheidKey, afdelingKey){
+  return leden.flatMap(m => toewijzingenVoorEenheid(m, eenheidKey)
+    .filter(t => eenheidKey !== "ae" || (t.afdeling || "tactisch") === afdelingKey)
+    .map(t => ({ member: m, toewijzing: t })));
+}
+function renderLeden(){
+  const alleLeden = zichtbareLeden();
+  const wrap = el(`<div></div>`);
+  wrap.appendChild(ledenTabelHtml("Ledenlijst &mdash; Recherche", ledenRijenVoor(alleLeden, "recherche")));
+  // AE-integratie: binnen de AE zijn er twee afdelingen met elk hun eigen specialisaties/rollen
+  // (zie AE_SPECIALISATIES), dus ook die tonen we als aparte tabellen i.p.v. één gemengde AE-lijst.
+  wrap.appendChild(ledenTabelHtml(`Ledenlijst &mdash; ${AE_AFDELING_LABEL.tactisch}`, ledenRijenVoor(alleLeden, "ae", "tactisch")));
+  wrap.appendChild(ledenTabelHtml(`Ledenlijst &mdash; ${AE_AFDELING_LABEL.interventie}`, ledenRijenVoor(alleLeden, "ae", "interventie")));
   return wrap;
 }
 
@@ -1497,6 +1699,19 @@ function renderLeden(){
 // professioneel uitzien (expliciete vraag), dus enkel tekst + een neutrale chipkleur per type.
 const AGENDA_TYPES = ["Operatie", "Opleiding", "Meeting", "Evenement", "Andere"];
 const AGENDA_TYPE_CHIP = { "Operatie": "chip-gold", "Opleiding": "chip-type", "Meeting": "chip-open", "Evenement": "chip-bronze", "Andere": "chip-muted" };
+// AE-integratie: een agendapunt hoort bij "recherche" (LRD), "ae", of "beide" (gezamenlijk, bv.
+// een versterkte huiszoeking waar beide diensten bij betrokken zijn). De Agenda zelf blijft dus
+// één gedeelde tab (zoals eerder afgesproken), maar elk punt kan nu wel afgeschermd worden tot
+// één dienst &mdash; enkel de admin ziet altijd alles.
+const AGENDA_SCOPE_OPTIES = [{ key: "recherche", label: "LRD" }, { key: "ae", label: "AE" }, { key: "beide", label: "LRD en AE" }];
+const AGENDA_SCOPE_LABEL = { recherche: "LRD", ae: "AE", beide: "LRD en AE" };
+const AGENDA_SCOPE_CHIP = { recherche: "chip-muted", ae: "chip-silver", beide: "chip-bronze" };
+function agendaZichtbaarVoor(session, item){
+  if (isAdmin(session)) return true;
+  const scope = item.scope || "beide";
+  if (scope === "beide") return true;
+  return eenhedenVan(session).includes(scope);
+}
 const AGENDA_AANWEZIG_STATUSSEN = [
   { key: "aanwezig", label: "Aanwezig", chipActief: "chip-status-open" },
   { key: "twijfel", label: "Niet zeker", chipActief: "chip-gold" },
@@ -1506,7 +1721,7 @@ const AGENDA_AANWEZIG_STATUSSEN = [
 // (zie renderActiesCard): een gewoon lid mag de agenda enkel bekijken en zijn eigen aanwezigheid
 // aanduiden, niet het agendapunt zelf aanmaken/bewerken/verwijderen.
 function magAgendaBeheren(session){
-  return !!(session && (session.rol === "leiding" || session.rol === "hoofdrechercheur" || isAdmin(session)));
+  return heeftRol(session, ["leiding", "hoofdrechercheur"]) || isAdmin(session);
 }
 // Elk ingelogd lid mag een agendapunt voorstellen (status "voorgesteld"); enkel leiding/
 // hoofdrechercheur/admin kan zo'n voorstel goedkeuren (status "goedgekeurd") of afwijzen.
@@ -1578,8 +1793,11 @@ function renderAgenda(session){
   // De kalender, de aankomend/afgelopen-lijsten en de maandkalender tonen enkel goedgekeurde
   // agendapunten; voorstellen die nog op goedkeuring wachten krijgen een eigen sectie (zie
   // voorstellen hieronder) en komen pas in deze lijsten/kalender terecht zodra ze goedgekeurd zijn.
-  const goedgekeurd = (db.agenda || []).filter(x => (x.status || "goedgekeurd") === "goedgekeurd");
-  const voorstellen = sortChronologisch((db.agenda || []).filter(x => x.status === "voorgesteld"), x => x.datum, x => x.tijd);
+  // AE-integratie: daarnaast wordt alles meteen ook afgeschermd per scope (LRD/AE/beide) &mdash;
+  // enkel de admin ziet altijd alles.
+  const zichtbaar = (db.agenda || []).filter(x => agendaZichtbaarVoor(session, x));
+  const goedgekeurd = zichtbaar.filter(x => (x.status || "goedgekeurd") === "goedgekeurd");
+  const voorstellen = sortChronologisch(zichtbaar.filter(x => x.status === "voorgesteld"), x => x.datum, x => x.tijd);
   const chronologisch = sortChronologisch(goedgekeurd, x => x.datum, x => x.tijd);
   const aankomend = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) >= nuKey);
   const afgelopen = chronologisch.filter(x => dateSortKey(x.datum, x.tijd) < nuKey).reverse();
@@ -1619,7 +1837,10 @@ function renderAgenda(session){
     const row = el(`<div class="card" data-agenda-id="${item.id}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
       <div style="flex:1;min-width:240px">
         <div class="row" style="margin-bottom:6px">
-          <span class="chip ${AGENDA_TYPE_CHIP[item.type] || "chip-muted"}">${item.type}</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <span class="chip ${AGENDA_TYPE_CHIP[item.type] || "chip-muted"}">${item.type}</span>
+            ${isAdmin(session) ? `<span class="chip ${AGENDA_SCOPE_CHIP[item.scope || "beide"]}">${AGENDA_SCOPE_LABEL[item.scope || "beide"]}</span>` : ""}
+          </div>
           <span class="muted" style="font-size:12px">${datumTijdHtml({ datum: item.datum, tijd: item.tijd })}</span>
         </div>
         <div style="font-weight:700">${item.titel}</div>
@@ -1757,20 +1978,30 @@ function renderAgenda(session){
 function openAgendaForm(item){
   const isNew = !item;
   const agendaId = item ? item.id : null;
-  const obj = item || { id: null, type: "Operatie", titel: "", datum: "", tijd: "", omschrijving: "", organisator: "", dossierId: null };
   const session = getSession();
+  // AE-integratie: een nieuw agendapunt staat standaard enkel open voor de eigen eenheid van de
+  // opsteller; "LRD en AE" moet bewust gekozen worden voor een gezamenlijk punt.
+  const obj = item || { id: null, type: "Operatie", titel: "", datum: "", tijd: "", omschrijving: "", organisator: "", dossierId: null, scope: eenhedenVan(session)[0] || "recherche" };
   const canBeheer = magAgendaBeheren(session);
   // Een gewoon lid dat een nieuw agendapunt aanmaakt, dient het in als voorstel (status
   // "voorgesteld"); leiding/hoofdrechercheur/admin maakt het rechtstreeks aan als goedgekeurd.
   // Bewerken van een bestaand agendapunt (ook een voorstel) kan enkel door leiding e.a. en
   // verandert de goedkeuringsstatus zelf niet.
-  const dossierOpties = db.dossiers.slice().sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
+  // Enkel dossiers van de eenhe(i)d(en) die deze sessie ook effectief mag zien koppelen -- net als
+  // in de Dossiers-lijst zelf bestaat een dossier van de andere eenheid voor een gewoon lid niet.
+  const zichtbareEenhedenVoorDossierKoppeling = zichtbareEenhedenVoor(session);
+  const dossierOpties = db.dossiers
+    .filter(d => zichtbareEenhedenVoorDossierKoppeling.includes(d.eenheid || "recherche") || d.id === obj.dossierId)
+    .slice().sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
   openModal(`
     <div class="modal-head"><h2>${isNew ? (canBeheer ? "Agendapunt toevoegen" : "Agendapunt voorstellen") : "Agendapunt bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="field"><label>Type</label>
       <select id="fType">${AGENDA_TYPES.map(t => `<option value="${t}" ${obj.type === t ? "selected" : ""}>${t}</option>`).join("")}</select>
     </div>
     <div class="field"><label>Titel</label><input id="fTitel" value="${obj.titel}"></div>
+    <div class="field"><label>Zichtbaar voor</label>
+      <select id="fScope">${AGENDA_SCOPE_OPTIES.map(o => `<option value="${o.key}" ${(obj.scope || "recherche") === o.key ? "selected" : ""}>${o.label}</option>`).join("")}</select>
+    </div>
     <div class="row2">
       <div class="field"><label>Datum</label><input class="mono" id="fDatum" value="${obj.datum}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
       <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${obj.tijd}" placeholder="UU:MM" maxlength="5"></div>
@@ -1803,16 +2034,17 @@ function openAgendaForm(item){
     const omschrijving = document.getElementById("fOmschrijving").value.trim();
     const organisator = document.getElementById("fOrganisator").value.trim();
     const dossierId = document.getElementById("fDossier").value || null;
+    const scope = document.getElementById("fScope").value;
     if (isNew){
       if (!db.agenda) db.agenda = [];
       const status = canBeheer ? "goedgekeurd" : "voorgesteld";
-      db.agenda.push({ id: genereerAgendaId(), type, titel, datum, tijd, omschrijving, organisator, dossierId, status, aanwezigheid: {}, aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum() });
+      db.agenda.push({ id: genereerAgendaId(), type, titel, datum, tijd, omschrijving, organisator, dossierId, scope, status, aanwezigheid: {}, aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum() });
       logActiviteit(session, status === "goedgekeurd" ? `Agendapunt aangemaakt: "${titel}"` : `Agendapunt voorgesteld: "${titel}"`);
     } else {
       const live = vindLeefAgendaItem(agendaId);
       if (!live){ alert("Dit agendapunt bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
       live.type = type; live.titel = titel; live.datum = datum; live.tijd = tijd;
-      live.omschrijving = omschrijving; live.organisator = organisator; live.dossierId = dossierId;
+      live.omschrijving = omschrijving; live.organisator = organisator; live.dossierId = dossierId; live.scope = scope;
       logActiviteit(session, `Agendapunt bewerkt: "${titel}"`);
     }
     DB.save(db);
@@ -1832,10 +2064,13 @@ function openAgendaForm(item){
   }
 }
 
-function renderOpleidingen(){
+// Eén opleidingenblok voor één eenheid (LRD of AE) &mdash; zie renderOpleidingen hieronder, die dit
+// blok ofwel enkel voor de eigen eenheid, ofwel (voor de admin) voor beide eenheden na elkaar toont.
+// Inhoud is voorlopig nog "work in progress" per eenheid, net als voorheen voor de volledige pagina.
+function opleidingenBlokVoorEenheid(titel, metDivider){
   return el(`
-    <div>
-      <div class="section-title">Opleidingen</div>
+    <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
+      <div class="section-title" style="margin-bottom:16px">${titel}</div>
       <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel));display:flex;align-items:center;gap:12px">
         <span class="chip chip-gold">Work in progress</span>
         <span class="muted" style="font-size:12px">Dit onderdeel is nog in ontwikkeling &mdash; inhoud en werking kunnen nog wijzigen.</span>
@@ -1843,10 +2078,27 @@ function renderOpleidingen(){
     </div>
   `);
 }
+function renderOpleidingen(session){
+  // AE-integratie: LRD-opleidingen bovenaan, AE-opleidingen eronder, volledig afgeschermd per
+  // eenheid &mdash; een lid ziet enkel het blok (of de blokken) van de eenhe(i)d(en) waar het zelf een
+  // toewijzing voor heeft (dus ook beide, bij een lid dat zowel Recherche als AE combineert); de
+  // admin ziet altijd beide.
+  const wrap = el(`<div></div>`);
+  zichtbareEenhedenVoor(session).forEach((eenheidKey, i) => {
+    wrap.appendChild(opleidingenBlokVoorEenheid(eenheidKey === "ae" ? "AE" : "LRD", i > 0));
+  });
+  return wrap;
+}
 
 /* ---------------- Dossiers: lijst ---------------- */
 function renderDossierLijst(session){
   const admin = isAdmin(session);
+  const magBewerkenPerDossier = d => magDossierBewerken(d, session);
+  // AE-integratie: een lid ziet enkel dossiers van de eenhe(i)d(en) waar het zelf een toewijzing voor
+  // heeft; dossiers van een andere eenheid bestaan voor hen gewoon niet (niet enkel afgeschermd, maar
+  // niet in de lijst) &mdash; behalve voor de (algemene) admin, die alles ziet.
+  const zichtbareEenheden = zichtbareEenhedenVoor(session);
+  const zichtbareDossiers = db.dossiers.filter(d => zichtbareEenheden.includes(d.eenheid || "recherche"));
   const wrap = el(`<div>
     <div class="row" style="margin-bottom:18px">
       <div class="section-title" style="margin:0">Dossiers</div>
@@ -1858,11 +2110,8 @@ function renderDossierLijst(session){
   if (newBtn) newBtn.addEventListener("click", () => openOverzichtForm(null));
   const rows = wrap.querySelector("#dossierRows");
   // Open dossiers eerst, opsporingsdossiers (gezochte persoon) bovenaan binnen die groep; gesloten dossiers onderaan.
-  const sorted = db.dossiers.slice().sort((a, b) => {
-    const rank = x => (x.status === "open" ? 0 : 2) - (x.status === "open" && x.opsporing ? 1 : 0);
-    return rank(a) - rank(b);
-  });
-  sorted.forEach(d => {
+  const statusRank = x => (x.status === "open" ? 0 : 2) - (x.status === "open" && x.opsporing ? 1 : 0);
+  const renderDossierRow = d => {
     const isClosed = d.status !== "open";
     const row = el(`<div class="card row ${isClosed ? "card-closed" : ""}" style="cursor:pointer;${d.opsporing ? "border-color:#5a2222" : ""}">
       <div style="display:flex;align-items:center;gap:16px">
@@ -1879,18 +2128,52 @@ function renderDossierLijst(session){
         ${(d.acties || []).filter(a => !a.voltooid).length ? `<span class="chip chip-gold">${(d.acties || []).filter(a => !a.voltooid).length} openstaande acties</span>` : ""}
         ${d.opsporing ? `<span class="chip chip-opsporing">OPSPORING</span>` : ""}
         <span class="chip ${d.status === "open" ? "chip-status-open" : "chip-closed"}">${d.status.toUpperCase()}</span>
-        ${admin ? `<button class="btn btn-ghost btn-sm edit-dossier">Bewerken</button>` : ""}
+        ${magBewerkenPerDossier(d) ? `<button class="btn btn-ghost btn-sm edit-dossier">Bewerken</button>` : ""}
       </div>
     </div>`);
     row.addEventListener("click", (e) => { if (!e.target.closest(".edit-dossier")) go("dossiers", { dossierId: d.id, dossierTab: "overzicht" }); });
     const editBtn = row.querySelector(".edit-dossier");
     if (editBtn) editBtn.addEventListener("click", (e) => { e.stopPropagation(); openOverzichtForm(d); });
-    rows.appendChild(row);
-  });
+    return row;
+  };
+  if (zichtbareEenheden.length > 1){
+    // AE-integratie: zodra er dossiers van meer dan één eenheid te zien zijn (de admin, of een lid
+    // dat zelf zowel Recherche- als AE-toewijzingen heeft) mogen die niet "door elkaar staan" — eerst
+    // alle Recherche-dossiers in een duidelijk afgebakende groep, daaronder AE, elk met een eigen
+    // sectiekop zodat het meteen duidelijk is bij welke eenheid een dossier hoort.
+    const groepen = [
+      { key: "recherche", titel: "Recherche" },
+      { key: "ae", titel: "AE" }
+    ].filter(g => zichtbareEenheden.includes(g.key));
+    groepen.forEach(g => {
+      const dossiersVanGroep = zichtbareDossiers
+        .filter(d => (d.eenheid || "recherche") === g.key)
+        .sort((a, b) => statusRank(a) - statusRank(b));
+      if (!dossiersVanGroep.length) return;
+      rows.appendChild(el(`<div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:${rows.children.length ? "14px" : "0"} 0 -2px">${g.titel}</div>`));
+      dossiersVanGroep.forEach(d => rows.appendChild(renderDossierRow(d)));
+    });
+  } else {
+    const sorted = zichtbareDossiers.slice().sort((a, b) => statusRank(a) - statusRank(b));
+    sorted.forEach(d => rows.appendChild(renderDossierRow(d)));
+  }
   return wrap;
 }
 
 /* ---------------- Dossiers: detail ---------------- */
+// AE-integratie: poortwachter vóór renderDossierDetail. Dit vangt niet enkel een klik vanuit de
+// (al gefilterde) lijst, maar ook een rechtstreekse link naar een dossier-ID van de andere eenheid
+// (bv. via een oude/gedeelde deep link) af — enkel de admin mag dossiers van beide eenheden openen.
+function renderDossierToegang(id, session){
+  const d = dossier(id);
+  if (!d || !zichtbareEenhedenVoor(session).includes(d.eenheid || "recherche")){
+    return el(`<div class="card" style="text-align:center;padding:48px 24px">
+      <div class="section-title" style="margin-bottom:10px">Geen toegang</div>
+      <div class="muted">Dit dossier bestaat niet (meer), of behoort niet tot jouw eenheid.</div>
+    </div>`);
+  }
+  return renderDossierDetail(id);
+}
 function renderDossierDetail(id){
   const d = dossier(id);
   const session = getSession();
@@ -2239,10 +2522,15 @@ function dossierKaartTab(d, session){
   return wrap;
 }
 function dossierOverzichtTijdlijn(d, session){
+  // AE-integratie: de AE krijgt op termijn een eigen documentenopzet (nog door de AE-leiding aan
+  // te leveren), die niet past bij de Recherche-documenttypes (OBN/CSI/GO-verslagen,
+  // Bijstandsaanvragen, TAP-dossier, ...). Tot dan tonen we hier enkel een placeholder i.p.v. de
+  // Recherche-documentenwerking &mdash; Samenvatting, Takenlijst en Kaart blijven wel gewoon werken.
+  const isAE = (d.eenheid || "recherche") === "ae";
   const wrap = el(`<div>
     <div class="row" style="margin-bottom:0">
       <div></div>
-      ${isAdmin(session) ? `<button class="btn btn-ghost btn-sm" id="editOverzichtBtn" style="margin-bottom:16px">Bewerken</button>` : ""}
+      ${magDossierBewerken(d, session) ? `<button class="btn btn-ghost btn-sm" id="editOverzichtBtn" style="margin-bottom:16px">Bewerken</button>` : ""}
     </div>
     <div class="card" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:22px;margin-bottom:20px">
       <div><div class="hint" style="text-transform:uppercase;font-weight:700">Type delict</div><div style="margin-top:4px">${d.typeDelict}</div></div>
@@ -2254,11 +2542,19 @@ function dossierOverzichtTijdlijn(d, session){
     <div id="actiesEmbed"></div>
     <div style="display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap">
       <div style="flex:2;min-width:300px">
+        ${isAE ? `
+        <div class="row" style="margin-bottom:16px"><div class="section-title" style="margin:0">Documenten</div></div>
+        <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel))">
+          <span class="chip chip-gold">Work in progress</span>
+          <div class="muted" style="font-size:12px;margin-top:10px">De documentenwerking voor AE-dossiers volgt later, met een eigen opzet afgestemd op AE-Tactisch/AE-Interventie &mdash; de Recherche-documenttypes zijn hier bewust niet beschikbaar.</div>
+        </div>
+        ` : `
         <div class="row" style="margin-bottom:16px">
           <div class="section-title" style="margin:0">Chronologisch verloop</div>
           ${session ? `<button class="btn btn-gold btn-sm" id="addDocBtn">+ Document toevoegen</button>` : ""}
         </div>
         <div id="tijdlijnEmbed" class="tijdlijn-scroll-box"></div>
+        `}
       </div>
       <div style="flex:1;min-width:220px">${dossierKaartCompactHtml(d)}</div>
     </div>
@@ -2268,7 +2564,8 @@ function dossierOverzichtTijdlijn(d, session){
   const addDocBtn = wrap.querySelector("#addDocBtn");
   if (addDocBtn) addDocBtn.addEventListener("click", () => openDocTypePicker(d, session));
   renderActiesCard(wrap.querySelector("#actiesEmbed"), d, session);
-  wrap.querySelector("#tijdlijnEmbed").appendChild(dossierTijdlijn(d, session, false));
+  const tijdlijnEmbed = wrap.querySelector("#tijdlijnEmbed");
+  if (tijdlijnEmbed) tijdlijnEmbed.appendChild(dossierTijdlijn(d, session, false));
   requestAnimationFrame(() => {
     const kaartWrapSm = wrap.querySelector(".dossier-map-wrap-sm");
     centreerCompacteKaart(kaartWrapSm, d);
@@ -2283,7 +2580,7 @@ function dossierOverzichtTijdlijn(d, session){
 // mag door eender welke leiding, of door het toegewezen lid zelf voor zijn eigen actie &mdash;
 // gewone leden (rol "lid") zien de lijst enkel.
 function renderActiesCard(container, d, session){
-  const canBeheer = !!(session && (session.rol === "leiding" || session.rol === "hoofdrechercheur" || isAdmin(session)));
+  const canBeheer = heeftRol(session, ["leiding", "hoofdrechercheur"]) || isAdmin(session);
   // Zie openSimpleDocForm hierboven: dit kaartje kan een tijdje zichtbaar blijven (bv. terwijl
   // iemand een nieuwe actie staat te typen) zonder dat de hele pagina opnieuw rendert, dus bij
   // elke mutatie hieronder altijd het live dossier via zijn ID opnieuw opzoeken.
@@ -2326,7 +2623,7 @@ function renderActiesCard(container, d, session){
           <input id="fNieuweActie" placeholder="Nieuwe actie toevoegen...">
           <select id="fActieToegewezen">
             <option value="">&mdash; niemand &mdash;</option>
-            ${zichtbareLeden().filter(m => m.status === "Actief").map(m => `<option value="${m.id}">${m.naam}</option>`).join("")}
+            ${zichtbareLeden().filter(m => m.status === "Actief" && toewijzingenVoorEenheid(m, d.eenheid || "recherche").length > 0).map(m => `<option value="${m.id}">${m.naam}</option>`).join("")}
           </select>
           <button class="btn btn-gold btn-sm" id="addActieBtn">+ Toevoegen</button>
         </div>` : ""}
@@ -2395,9 +2692,15 @@ function openOverzichtForm(d){
   const isNew = !d;
   // Zie openSimpleDocForm verderop: enkel het ID bewaren, bij opslaan/verwijderen altijd live opzoeken.
   const dossierId = d ? d.id : null;
-  const obj = d || { id: null, naam: "", typeDelict: "", status: "open", verantwoordelijke: "", datumGeopend: "", samenvatting: "", opsporing: false, betrokkenen: [], voertuigen: [], documenten: [], acties: [] };
+  const obj = d || { id: null, naam: "", typeDelict: "", status: "open", verantwoordelijke: "", datumGeopend: "", samenvatting: "", opsporing: false, eenheid: (eenhedenVan(getSession())[0] || "recherche"), betrokkenen: [], voertuigen: [], documenten: [], acties: [] };
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Nieuw dossier" : "Dossier bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Eenheid</label>
+      <select id="fEenheid">
+        <option value="recherche" ${(obj.eenheid || "recherche") === "recherche" ? "selected" : ""}>Recherche</option>
+        <option value="ae" ${obj.eenheid === "ae" ? "selected" : ""}>AE</option>
+      </select>
+    </div>
     <div class="field"><label>Naam dossier</label><input id="fNaam" value="${obj.naam}"></div>
     <div class="field"><label>Type delict</label><input id="fType" value="${obj.typeDelict}"></div>
     <div class="field"><label>Status</label>
@@ -2429,10 +2732,11 @@ function openOverzichtForm(d){
     const datumGeopend = document.getElementById("fDatum").value.trim();
     const samenvatting = document.getElementById("fSamenv").value.trim();
     const opsporing = document.getElementById("fOpsporing").checked;
+    const eenheid = document.getElementById("fEenheid").value;
     if (!datumIsGeldig(datumGeopend)){ alert("Datum geopend is geen geldige datum (DD/MM/JJJJ)."); return; }
     if (isNew){
       db.dossiers.push({
-        id: slugifyDossierNaam(naam), naam, typeDelict, status, verantwoordelijke, datumGeopend, samenvatting, opsporing,
+        id: slugifyDossierNaam(naam), naam, typeDelict, status, verantwoordelijke, datumGeopend, samenvatting, opsporing, eenheid,
         betrokkenen: [], voertuigen: [], documenten: [], acties: []
       });
       logActiviteit(getSession(), `Dossier aangemaakt: "${naam}"`, naam);
@@ -2441,7 +2745,7 @@ function openOverzichtForm(d){
       if (!liveObj){ alert("Dit dossier bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
       liveObj.naam = naam; liveObj.typeDelict = typeDelict; liveObj.status = status;
       liveObj.verantwoordelijke = verantwoordelijke; liveObj.datumGeopend = datumGeopend; liveObj.samenvatting = samenvatting;
-      liveObj.opsporing = opsporing;
+      liveObj.opsporing = opsporing; liveObj.eenheid = eenheid;
     }
     DB.save(db);
     closeModal();
@@ -2606,9 +2910,10 @@ function dossierTijdlijn(d, session, showAddButton){
   return wrap;
 }
 function dossierBetrokkenen(d, session){
-  // Bewerken/verwijderen van een bestaande betrokkene blijft admin-only, maar elk ingelogd lid mag
-  // een nieuwe betrokkene toevoegen (bv. na een vaststelling of tussenkomst).
-  const canEdit = isAdmin(session);
+  // Bewerken/verwijderen van een bestaande betrokkene is beperkt tot admin en leiding van de eigen
+  // eenheid, maar elk ingelogd lid mag een nieuwe betrokkene toevoegen (bv. na een vaststelling of
+  // tussenkomst).
+  const canEdit = magDossierBewerken(d, session);
   const dossierId = d.id;
   const wrap = el(`<div></div>`);
   const addBtn = el(`<button class="btn btn-gold btn-sm" style="margin-bottom:16px">+ Betrokkene toevoegen</button>`);
@@ -2720,11 +3025,12 @@ function openBetrokkeneForm(d, betrokkene){
 }
 
 /* ---------------- voertuigen ---------------- */
-// Zelfde opbouw als dossierBetrokkenen: elk ingelogd lid mag toevoegen, enkel admin mag
-// bewerken/verwijderen. Een voertuig kan gelinkt worden aan een betrokkene (op naam, net zoals
-// een document zijn auteur op naam bijhoudt &mdash; er bestaat geen apart id-systeem voor betrokkenen).
+// Zelfde opbouw als dossierBetrokkenen: elk ingelogd lid mag toevoegen, admin en leiding van de
+// eigen eenheid mogen bewerken/verwijderen. Een voertuig kan gelinkt worden aan een betrokkene (op
+// naam, net zoals een document zijn auteur op naam bijhoudt &mdash; er bestaat geen apart
+// id-systeem voor betrokkenen).
 function dossierVoertuigen(d, session){
-  const canEdit = isAdmin(session);
+  const canEdit = magDossierBewerken(d, session);
   const dossierId = d.id;
   const wrap = el(`<div></div>`);
   const addBtn = el(`<button class="btn btn-gold btn-sm" style="margin-bottom:16px">+ Voertuig toevoegen</button>`);
@@ -2872,7 +3178,7 @@ function openDocDetail(doc, dossierObj, session){
   const docId = doc.id;
   const live = vindLeefDoc(dossierId, docId);
   if (live){ doc = live.doc; dossierObj = live.dossierObj; }
-  const canEdit = magDocBewerken(doc, session);
+  const canEdit = magDocBewerken(doc, session, dossierObj.eenheid);
   markDocAlsGelezen(doc, session);
   if (doc.tijdstippen){
     const isCSI = doc.type === "CSI-verslag";
@@ -2890,7 +3196,7 @@ function openDocDetail(doc, dossierObj, session){
         </table>
       </div>` : "";
     const fotosHtml = fotosGalerijHtml(doc.foto_s, "margin-top:14px");
-    const aanvullingenHtml = aanvullingenSectieHtml(doc, session);
+    const aanvullingenHtml = aanvullingenSectieHtml(doc, session, dossierObj.eenheid);
     openModal(`
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
@@ -2913,7 +3219,7 @@ function openDocDetail(doc, dossierObj, session){
         </div>
       </div>
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
-        ${addAanvullingBtnHtml(doc, session)}
+        ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
     `, true);
@@ -2946,7 +3252,7 @@ function openDocDetail(doc, dossierObj, session){
         <div class="verslag-tekst" style="margin-bottom:${(l.foto_s && l.foto_s.length) ? "12px" : "0"}">${renderOpgemaakteTekst(l.tekst)}</div>
         ${fotosGalerijHtml(l.foto_s, "")}
       </div>`).join("");
-    const aanvullingenHtml = aanvullingenSectieHtml(doc, session);
+    const aanvullingenHtml = aanvullingenSectieHtml(doc, session, dossierObj.eenheid);
     openModal(`
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
@@ -2959,7 +3265,7 @@ function openDocDetail(doc, dossierObj, session){
         <div class="pv-body">${locsHtml}${aanvullingenHtml}</div>
       </div>
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
-        ${addAanvullingBtnHtml(doc, session)}
+        ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
     `, true);
@@ -2998,7 +3304,7 @@ function openDocDetail(doc, dossierObj, session){
         ${fotosHtml}
       </div>`;
     }).join("");
-    const aanvullingenHtml = aanvullingenSectieHtml(doc, session);
+    const aanvullingenHtml = aanvullingenSectieHtml(doc, session, dossierObj.eenheid);
     openModal(`
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
@@ -3016,7 +3322,7 @@ function openDocDetail(doc, dossierObj, session){
         </div>
       </div>
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
-        ${addAanvullingBtnHtml(doc, session)}
+        ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
     `, true);
@@ -3099,7 +3405,7 @@ function openDocDetail(doc, dossierObj, session){
         </table>
       </div>` : "";
     const aanvullingen = sortChronologisch(doc.aanvullingen || [], x => x.datum, x => x.tijd);
-    const aanvullingenHtml = aanvullingenSectieHtml(doc, session);
+    const aanvullingenHtml = aanvullingenSectieHtml(doc, session, dossierObj.eenheid);
     const linkLine = doc.externLink ? `<div style="margin-top:16px"><a href="${doc.externLink}" target="_blank" rel="noopener">Externe link &rarr;</a></div>` : "";
     openModal(`
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
@@ -3122,7 +3428,7 @@ function openDocDetail(doc, dossierObj, session){
       </div>
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
         ${doc.type === "Bijstandsaanvraag" ? `<button class="btn btn-ghost btn-sm" id="exportDocBtn" title="Dit document apart als PDF exporteren, bv. om door te sturen naar een andere eenheid">Exporteer (PDF)</button>` : ""}
-        ${addAanvullingBtnHtml(doc, session)}
+        ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button>` : ""}
         ${canEdit ? `<button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
@@ -3520,9 +3826,12 @@ const VERSLAG_DOC_TYPES = ["OBN-verslag", "CSI-verslag", "GO-verslag"];
 // Bepaalt, in vaste volgorde, welke documenttypes deze gebruiker mag kiezen.
 function getAvailableDocTypes(session){
   const admin = isAdmin(session);
-  const leiding = session.rol === "leiding";
-  const hoofdrechercheur = session.rol === "hoofdrechercheur";
-  const specs = session.specialisaties || [];
+  // Dit geldt enkel voor Recherche-documenten, dus de rol/specialisaties van de Recherche-toewijzing
+  // van deze sessie (een lid dat ook AE-toewijzingen heeft, telt hier enkel mee via zijn Recherche-kant).
+  const rt = toewijzingVoorEenheid(session, "recherche");
+  const leiding = !!(rt && rt.rol === "leiding");
+  const hoofdrechercheur = !!(rt && rt.rol === "hoofdrechercheur");
+  const specs = (rt && rt.specialisaties) || [];
   return [
     { type: "Melding", kind: "simple", label: "Melding", visible: admin || leiding },
     { type: "Algemeen verslag", kind: "simple", label: "Algemeen verslag", visible: true },
@@ -3635,7 +3944,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
       <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${state.titel}" placeholder="Verschijnt zo in de tijdlijn"></div>
       <div id="sectiesWrap">${sectiesHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
-      ${toontAanwezigen ? aanwezigenFieldHtml(state.aanwezigen) : ""}
+      ${toontAanwezigen ? aanwezigenFieldHtml(state.aanwezigen, dossierObj.eenheid) : ""}
       <button class="btn btn-gold" id="saveSimpleDoc" style="width:100%;justify-content:center;margin-top:14px">${isEdit ? "Wijzigingen opslaan" : "Opslaan in dossier " + dossierObj.naam}</button>
     `;
     wireEvents();
@@ -3743,7 +4052,7 @@ function openVerslagForm(dossierObj, session, type, existingDoc){
       <div class="hint" style="margin:10px 0">Locaties &mdash; elk met eigen tijdstip</div>
       <div id="locsWrap">${locsHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addLocBtn" style="margin:8px 0 18px">+ Locatie toevoegen</button>
-      ${aanwezigenFieldHtml(state.aanwezigen)}
+      ${aanwezigenFieldHtml(state.aanwezigen, dossierObj.eenheid)}
       <button class="btn btn-gold" id="saveDocBtn" style="width:100%;justify-content:center;margin-top:14px">${isEdit ? "Wijzigingen opslaan" : "Opslaan in dossier " + dossierObj.naam}</button>
     `;
     wireEvents();
@@ -3891,7 +4200,7 @@ function openTussenkomstForm(dossierObj, session, type, existingDoc){
       <div id="rowsWrap">${rowsHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addRowBtn" style="margin:8px 0 18px">+ ${rowsLabel.replace(/s$/, "")} toevoegen</button>
       ${fotosHtml}
-      ${aanwezigenFieldHtml(state.aanwezigen)}
+      ${aanwezigenFieldHtml(state.aanwezigen, dossierObj.eenheid)}
       <button class="btn btn-gold" id="saveTussenkomst" style="width:100%;justify-content:center;margin-top:10px">${isEdit ? "Wijzigingen opslaan" : "Opslaan in dossier " + dossierObj.naam}</button>
     `;
     wireEvents();
@@ -4043,7 +4352,7 @@ function openVerhoorForm(dossierObj, session, type, existingDoc){
       <div class="hint" style="margin:10px 0">Verklaring &mdash; eventueel opgedeeld in secties (bv. per vraag of per onderwerp)</div>
       <div id="sectiesWrap">${sectiesHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
-      ${aanwezigenFieldHtml(state.aanwezigen)}
+      ${aanwezigenFieldHtml(state.aanwezigen, dossierObj.eenheid)}
       <button class="btn btn-gold" id="saveVerhoor" style="width:100%;justify-content:center;margin-top:14px">${isEdit ? "Wijzigingen opslaan" : "Opslaan in dossier " + dossierObj.naam}</button>
     `;
     wireEvents();
@@ -4467,50 +4776,115 @@ function beheerActiviteitenlog(session){
 // "full"   = alles bewerken (naam, callsign, status, rol, specialisaties, eventueel adminrechten)
 // "status" = enkel de status (Actief/Inactief/Verlof) wijzigen
 // "none"   = niets, knop niet tonen
+const MANAGE_RANG = { none: 0, status: 1, full: 2 };
 function memberManageLevel(viewerSession, m){
   if (isAdmin(viewerSession)) return "full";
-  if (viewerSession.rol === "leiding") return m.rol === "leiding" ? "none" : "full";
-  if (viewerSession.rol === "hoofdrechercheur") return (m.rol === "lid" || m.rol === "opleiding") ? "status" : "none";
-  return "none";
+  // Een leiding/hoofdrechercheur mag altijd zijn EIGEN profiel volledig bewerken (callsign,
+  // specialisaties, status, ...), ook al zou de regel hieronder ("leiding kan geen andere leiding
+  // bewerken") dat anders blokkeren &mdash; die regel is enkel bedoeld om MEDE-leidinggevenden af te
+  // schermen, niet om iemand buiten te sluiten van zijn eigen gegevens. Een andere leiding blijft
+  // dus wel degelijk volledig onbereikbaar (zie verderop); enkel jezelf vormt de uitzondering.
+  if (viewerSession.id === m.id) return "full";
+  // AE-integratie: ledenbeheer is per eenheid gescheiden &mdash; leiding/hoofdrechercheur van de
+  // Recherche beheert enkel Recherche-toewijzingen, leiding/hoofdrechercheur van de AE enkel
+  // AE-toewijzingen. Een lid kan nu meerdere toewijzingen hebben; we bekijken elke eenheid waar de
+  // viewer zelf een toewijzing in heeft, en houden het hoogste niveau over (zodat bv. een
+  // Recherche-leiding die ook AE-lid is, een dubbel-toegewezen collega nog altijd volledig kan
+  // beheren langs de Recherche-kant, ook al heeft die ook een AE-toewijzing die niet van haar is).
+  let beste = "none";
+  (viewerSession.toewijzingen || []).forEach(vt => {
+    const gedeeld = toewijzingenVoorEenheid(m, vt.eenheid);
+    if (!gedeeld.length) return;
+    let niveau = "none";
+    if (vt.rol === "leiding") niveau = gedeeld.some(mt => mt.rol === "leiding") ? "none" : "full";
+    else if (vt.rol === "hoofdrechercheur") niveau = gedeeld.every(mt => mt.rol === "lid" || mt.rol === "opleiding") ? "status" : "none";
+    if (MANAGE_RANG[niveau] > MANAGE_RANG[beste]) beste = niveau;
+  });
+  return beste;
 }
 
-function beheerLeden(session){
-  const viewerIsAdmin = isAdmin(session);
-  const viewerIsLeiding = session.rol === "leiding";
-  const wrap = el(`<div>
-    ${viewerIsLeiding ? `<button class="btn btn-gold btn-sm" id="addMemberBtn" style="margin-bottom:16px">+ Lid toevoegen</button>` : ""}
-    <div class="card" style="padding:0;overflow:hidden"><table class="simple">
-      <thead><tr>${viewerIsAdmin ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
-      <tbody id="mBody"></tbody>
-    </table></div>
-  </div>`);
-  const body = wrap.querySelector("#mBody");
-  const sorted = zichtbareLeden().sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0));
-  sorted.forEach((m, i) => {
+// Bouwt één ledentabel op (gedeeld door de "alles samen"-weergave voor een eenheidsleiding en de
+// per-eenheid secties die de admin te zien krijgt). "rijen" is, net als in ledenTabelHtml, een
+// lijst van {member, toewijzing}-paren i.p.v. een platte ledenlijst; "sorted" wordt doorgegeven
+// i.p.v. opnieuw gesorteerd binnenin, zodat de omhoog/omlaag-pijltjes binnen de juiste groep
+// blijven werken.
+function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
+  const sorted = rijen.slice().sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0));
+  // Vaste kolombreedtes (table-layout:fixed), zelfde reden als in ledenTabelHtml hierboven.
+  const wrap = el(`<div class="card" style="padding:0;overflow:hidden"><table class="simple" style="table-layout:fixed">
+    <colgroup>${viewerIsAdmin ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:110px"><col style="width:140px"><col style="width:140px"><col style="width:230px"><col><col style="width:140px"></colgroup>
+    <thead><tr>${viewerIsAdmin ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table></div>`);
+  const body = wrap.querySelector("tbody");
+  sorted.forEach(({ member: m, toewijzing: t }, i) => {
     const level = memberManageLevel(session, m);
     const tr = el(`<tr>
-      ${viewerIsAdmin ? `<td style="white-space:nowrap">
-        <button class="btn btn-ghost btn-sm move-up" data-id="${m.id}" ${i === 0 ? "disabled style=\"opacity:.3;cursor:default\"" : ""} title="Omhoog">&uarr;</button>
-        <button class="btn btn-ghost btn-sm move-down" data-id="${m.id}" ${i === sorted.length - 1 ? "disabled style=\"opacity:.3;cursor:default\"" : ""} title="Omlaag">&darr;</button>
+      ${viewerIsAdmin ? `<td style="white-space:nowrap;padding-right:6px">
+        <button class="btn btn-ghost btn-sm move-up" data-id="${m.id}" style="padding:7px 9px;margin-right:4px${i === 0 ? ";opacity:.3;cursor:default" : ""}" ${i === 0 ? "disabled" : ""} title="Omhoog">&uarr;</button>
+        <button class="btn btn-ghost btn-sm move-down" data-id="${m.id}" style="padding:7px 9px${i === sorted.length - 1 ? ";opacity:.3;cursor:default" : ""}" ${i === sorted.length - 1 ? "disabled" : ""} title="Omlaag">&darr;</button>
       </td>` : ""}
       <td><span class="chip ${statusChipClass(m.status)}">${m.status || "Actief"}</span></td>
-      <td class="mono">${m.callsign || "&mdash;"}</td>
+      <td class="mono">${t.callsign || "&mdash;"}</td>
       <td style="font-weight:600">${m.naam}</td>
-      <td class="muted">${m.discordId || "&mdash;"}</td>
-      <td><span class="chip ${rolChipClass(m.rol)}">${rolLabel(m.rol)}</span></td>
-      <td>${m.specialisaties.join(", ") || "&mdash;"}</td>
+      <td class="muted" style="word-break:break-all">${m.discordId || "&mdash;"}</td>
+      <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
+      <td>${t.specialisaties.join(", ") || "&mdash;"}</td>
       <td style="text-align:right">${level !== "none" ? `<button class="btn btn-ghost btn-sm edit-m" data-id="${m.id}">${level === "status" ? "Status wijzigen" : "Bewerken"}</button>` : `<span class="muted" style="font-size:11px">Geen toegang</span>`}</td>
     </tr>`);
     if (level !== "none") tr.querySelector(".edit-m").addEventListener("click", () => openMemberForm(m, session));
     if (viewerIsAdmin){
       const upBtn = tr.querySelector(".move-up");
       const downBtn = tr.querySelector(".move-down");
-      if (i > 0) upBtn.addEventListener("click", () => swapVolgorde(sorted, i, i - 1));
-      if (i < sorted.length - 1) downBtn.addEventListener("click", () => swapVolgorde(sorted, i, i + 1));
+      if (i > 0) upBtn.addEventListener("click", () => swapVolgorde(sorted.map(r => r.member), i, i - 1));
+      if (i < sorted.length - 1) downBtn.addEventListener("click", () => swapVolgorde(sorted.map(r => r.member), i, i + 1));
     }
     body.appendChild(tr);
   });
-  if (viewerIsLeiding) wrap.querySelector("#addMemberBtn").addEventListener("click", () => openMemberForm(null, session));
+  return wrap;
+}
+
+function beheerLeden(session){
+  const viewerIsAdmin = isAdmin(session);
+  const viewerMagToevoegen = heeftRol(session, ["leiding"]);
+  const zichtbareEenheden = zichtbareEenhedenVoor(session);
+  // Of de groepskop (Recherche/AE) getoond wordt: zodra deze viewer meer dan één eenheid te zien
+  // krijgt (de admin, of een lid dat zelf zowel Recherche als AE combineert) is dat onderscheid
+  // nuttig; ziet iemand toch maar één eenheid, dan is een kop boven de enige tabel overbodig.
+  const toonGroepsKop = zichtbareEenheden.length > 1;
+  const alleZichtbaar = zichtbareLeden();
+  const wrap = el(`<div>
+    ${viewerMagToevoegen ? `<button class="btn btn-gold btn-sm" id="addMemberBtn" style="margin-bottom:16px">+ Lid toevoegen</button>` : ""}
+    <div id="ledenbeheerGroepen"></div>
+  </div>`);
+  const groepenWrap = wrap.querySelector("#ledenbeheerGroepen");
+  // Eén groep (Recherche of AE) toevoegen; AE wordt daarbinnen nog eens opgesplitst in haar twee
+  // afdelingen (elk met hun eigen rollen/specialisaties), ook wanneer de viewer geen admin is &mdash;
+  // dat onderscheid is voor een AE-leiding/teamleider altijd nuttig, niet enkel voor de admin.
+  const voegGroepToe = (eenheidKey, titel) => {
+    if (eenheidKey === "ae"){
+      let aeKopGetoond = false;
+      ["tactisch", "interventie"].forEach(afdelingKey => {
+        const rijen = ledenRijenVoor(alleZichtbaar, "ae", afdelingKey);
+        if (!rijen.length) return;
+        if (toonGroepsKop && !aeKopGetoond){
+          groepenWrap.appendChild(el(`<div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:${groepenWrap.children.length ? "20px" : "0"} 0 8px">${titel}</div>`));
+          aeKopGetoond = true;
+        }
+        groepenWrap.appendChild(el(`<div class="muted" style="font-size:11px;font-weight:600;margin:${groepenWrap.children.length ? "14px" : "0"} 0 6px">${AE_AFDELING_LABEL[afdelingKey]}</div>`));
+        groepenWrap.appendChild(ledenbeheerTabelHtml(session, rijen, viewerIsAdmin));
+      });
+    } else {
+      const rijen = ledenRijenVoor(alleZichtbaar, "recherche");
+      if (!rijen.length) return;
+      if (toonGroepsKop) groepenWrap.appendChild(el(`<div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:${groepenWrap.children.length ? "20px" : "0"} 0 8px">${titel}</div>`));
+      groepenWrap.appendChild(ledenbeheerTabelHtml(session, rijen, viewerIsAdmin));
+    }
+  };
+  // AE-integratie: net als bij Dossiers mag dit niet door elkaar staan &mdash; eerst alle
+  // Recherche-leden onder een duidelijke kop, daaronder de AE-leden (zelf nog opgesplitst).
+  zichtbareEenheden.forEach(eenheidKey => voegGroepToe(eenheidKey, eenheidKey === "ae" ? "AE" : "Recherche"));
+  if (viewerMagToevoegen) wrap.querySelector("#addMemberBtn").addEventListener("click", () => openMemberForm(null, session));
   return wrap;
 }
 
@@ -4536,26 +4910,89 @@ function genereerUniekeToegangscode(){
   return code;
 }
 
+// Nieuwe, lege toewijzing voor een gegeven eenheid, met zinvolle standaardwaarden per eenheid
+// (zelfde standaard-rol als voorheen: "Rechercheur in opleiding" bij Recherche, "Operator" bij AE).
+function nieuweToewijzing(eenheidKey){
+  return { eenheid: eenheidKey, afdeling: eenheidKey === "ae" ? "tactisch" : null, rol: eenheidKey === "ae" ? "lid" : "opleiding", specialisaties: [], callsign: "" };
+}
 function openMemberForm(member, viewerSession){
   // Zie openSimpleDocForm hierboven: enkel het ID bewaren, bij opslaan altijd live opzoeken.
   const memberId = member ? member.id : null;
   const isNew = !member;
-  // Nieuwe leden starten standaard als "Rechercheur in opleiding" en actief; leiding kan dit
-  // bij promotie/wijziging aanpassen.
-  const m = member || { id: null, naam: "", callsign: "", discordId: "", rol: "opleiding", status: "Actief", admin: false, specialisaties: [] };
-  const specOptions = ["OBN", "CSI", "GO"];
+  const m = member || { id: null, naam: "", discordId: "", status: "Actief", admin: false, toewijzingen: [] };
   const viewerIsAdmin = isAdmin(viewerSession);
   // Enkel leiding kan een nieuw lid aanmaken (zie beheerLeden), dus bij "isNew" mag alles.
   // Bij een bestaand lid bepaalt memberManageLevel of de viewer alles mag, of enkel de status
-  // (hoofdrechercheur t.o.v. de rechercheurs/opleiding onder hem).
+  // (teamleider/hoofdrechercheur t.o.v. de leden onder hem).
   const level = isNew ? "full" : memberManageLevel(viewerSession, m);
   const statusOnly = level === "status";
+  // Een niet-admin leiding/hoofdrechercheur die zijn EIGEN profiel bewerkt (zie memberManageLevel
+  // hierboven) mag zijn bestaande toewijzingen aanpassen, maar geen gloednieuwe toewijzing aan
+  // zichzelf toekennen (dat blijft iets voor leiding t.o.v. ANDEREN, of voor de admin) &mdash; dus
+  // geen "+ Toewijzing toevoegen"-knop in dat geval.
+  const isSelfEdit = !isNew && viewerSession.id === m.id;
+  const magToewijzingToevoegen = viewerIsAdmin || !isSelfEdit;
+  // Welke eenhe(i)d(en) heeft de viewer zelf? Gebruikt om te bepalen welke toewijzingen van een
+  // bestaand lid deze viewer mag zien/bewerken (verderop, toewijzingenVoorViewer).
+  const viewerEenheden = eenhedenVan(viewerSession);
+  // De standaardeenheid voor een GEHEEL NIEUWE toewijzing (nieuw lid, of "+ Toewijzing toevoegen")
+  // moet specifiek de eenheid zijn waar deze viewer zelf leiding is &mdash; niet zomaar de eerste
+  // eenheid waar ze toevallig een (lagere) toewijzing in heeft. Enkel de admin kan vrij kiezen.
+  const viewerEigenEenheid = eenhedenMetLeidingVan(viewerSession)[0] || viewerEenheden[0] || "recherche";
+  // AE-integratie: een lid kan tegelijk Recherche- en AE-toewijzingen hebben (of binnen de AE beide
+  // afdelingen) &mdash; elk met een eigen rol/specialisaties/callsign. Net als bij Dossiers/
+  // Statistieken/Ledenbeheer blijft dat "niet door elkaar": een niet-admin viewer ziet/bewerkt hier
+  // enkel de toewijzingen in een eenheid die hij zelf ook heeft; een toewijzing van de andere dienst
+  // bestaat voor hem gewoon niet in dit formulier. De admin ziet/bewerkt altijd alles.
+  const toewijzingenVoorViewer = viewerIsAdmin ? (m.toewijzingen || []) : (m.toewijzingen || []).filter(t => viewerEenheden.includes(t.eenheid));
+  // Werkkopie waarop dit formulier verder bouwt; een nieuw lid (of een lid zonder voor deze viewer
+  // zichtbare toewijzing) start met één lege toewijzing in de eigen eenheid van de viewer.
+  const werkToewijzingen = statusOnly ? [] : (toewijzingenVoorViewer.length
+    ? toewijzingenVoorViewer.map(t => ({ ...t, specialisaties: (t.specialisaties || []).slice() }))
+    : [nieuweToewijzing(viewerIsAdmin ? "recherche" : viewerEigenEenheid)]);
+
+  function rolOptiesVoor(eenheidKey){
+    if (eenheidKey === "ae") return [{ v: "lid", l: "Operator" }, { v: "hoofdrechercheur", l: "Teamleider" }].concat(viewerIsAdmin ? [{ v: "leiding", l: "Leiding" }] : []);
+    return [{ v: "opleiding", l: "Rechercheur in opleiding" }, { v: "lid", l: "Rechercheur" }, { v: "hoofdrechercheur", l: "Hoofdrechercheur" }].concat(viewerIsAdmin ? [{ v: "leiding", l: "Leiding" }] : []);
+  }
+  function toewijzingBlokHtml(t, idx){
+    const isAe = t.eenheid === "ae";
+    const canEditEenheid = viewerIsAdmin; // niet-admin voegt altijd toe binnen de eigen eenheid
+    const specOpties = isAe ? (AE_SPECIALISATIES[t.afdeling || "tactisch"] || AE_SPECIALISATIES.tactisch) : RECHERCHE_SPECIALISATIES;
+    return `
+      <div class="card" data-toewijzing-idx="${idx}" style="margin-bottom:12px">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
+          <div class="field" style="flex:1;min-width:140px;margin:0"><label>Eenheid</label>
+            ${canEditEenheid
+              ? `<select class="tEenheid"><option value="recherche" ${!isAe ? "selected" : ""}>Recherche</option><option value="ae" ${isAe ? "selected" : ""}>AE</option></select>`
+              : `<div class="muted" style="font-size:14px;padding:10px 0">${isAe ? "AE" : "Recherche"}</div>`}
+          </div>
+          ${isAe ? `<div class="field" style="flex:1;min-width:170px;margin:0"><label>Afdeling</label>
+            <select class="tAfdeling">
+              <option value="tactisch" ${(t.afdeling || "tactisch") === "tactisch" ? "selected" : ""}>${AE_AFDELING_LABEL.tactisch}</option>
+              <option value="interventie" ${t.afdeling === "interventie" ? "selected" : ""}>${AE_AFDELING_LABEL.interventie}</option>
+            </select></div>` : ""}
+          <div class="field" style="flex:1;min-width:150px;margin:0"><label>Rol</label>
+            ${(t.rol === "leiding" && !viewerIsAdmin)
+              ? `<div class="muted" style="font-size:14px;padding:10px 0">Leiding</div>`
+              : `<select class="tRol">${rolOptiesVoor(t.eenheid).map(o => `<option value="${o.v}" ${t.rol === o.v ? "selected" : ""}>${o.l}</option>`).join("")}</select>`}
+          </div>
+          <div class="field" style="flex:1;min-width:160px;margin:0"><label>Callsign / roepnaam (optioneel)</label>
+            <input class="tCallsign mono" value="${t.callsign || ""}" placeholder="${callsignPlaceholder(t.eenheid, isAe ? (t.afdeling || "tactisch") : null, t.rol)}">
+          </div>
+        </div>
+        ${!viewerIsAdmin ? `<div class="hint" style="margin:-4px 0 10px">Enkel admin kan iemand leiding maken.</div>` : ""}
+        <div class="field" style="margin-bottom:0"><label>Specialisatie(s)</label>
+          <div>${specOpties.map(s => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="tSpec" value="${s}" ${t.specialisaties.includes(s) ? "checked" : ""}> ${s}</label>`).join("")}</div>
+        </div>
+        ${werkToewijzingen.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm verwijder-toewijzing" style="margin-top:10px;color:#e2a0a0">Deze toewijzing verwijderen</button>` : ""}
+      </div>`;
+  }
 
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Lid toevoegen" : (statusOnly ? "Status wijzigen" : "Lid bewerken")}</h2><button class="modal-close" id="mClose">&times;</button></div>
     ${statusOnly ? `<div class="hint" style="margin-bottom:14px">${m.naam} &mdash; je mag enkel de status van dit lid wijzigen.</div>` : ""}
     ${!statusOnly ? `
-    <div class="field"><label>Callsign (optioneel)</label><input id="fCallsign" class="mono" value="${m.callsign || ""}" placeholder="Bv. COBRA-3"></div>
     <div class="field"><label>Naam</label><input id="fNaam" value="${m.naam}"></div>
     <div class="field"><label>Discord ID (optioneel)</label><input id="fDiscordId" class="mono" value="${m.discordId || ""}" placeholder="Bv. 412345678901234567"></div>` : ""}
     <div class="field"><label>Status</label>
@@ -4566,34 +5003,90 @@ function openMemberForm(member, viewerSession){
       </select>
     </div>
     ${!statusOnly ? `
-    <div class="field"><label>Rol</label>
-      <select id="fRol">
-        <option value="opleiding" ${m.rol === "opleiding" ? "selected" : ""}>Rechercheur in opleiding</option>
-        <option value="lid" ${m.rol === "lid" ? "selected" : ""}>Rechercheur</option>
-        <option value="hoofdrechercheur" ${m.rol === "hoofdrechercheur" ? "selected" : ""}>Hoofdrechercheur</option>
-        ${viewerIsAdmin ? `<option value="leiding" ${m.rol === "leiding" ? "selected" : ""}>Leiding</option>` : ""}
-      </select>
-      ${!viewerIsAdmin ? `<div class="hint" style="margin-top:6px">Enkel admin kan iemand leiding maken.</div>` : ""}
-    </div>
-    ${viewerIsAdmin ? `
-    <div class="field" id="adminField" style="display:${m.rol === "leiding" ? "flex" : "none"}">
+    <div class="section-title" style="font-size:14px;margin:18px 0 10px">Toewijzingen</div>
+    <div class="hint" style="margin-bottom:12px">Eén lid kan actief zijn binnen meerdere diensten tegelijk (bv. zowel Recherche als AE), of binnen beide AE-afdelingen &mdash; voeg dan gewoon een extra toewijzing toe, elk met een eigen rol, specialisatie(s) en callsign.</div>
+    <div id="toewijzingenWrap"></div>
+    ${magToewijzingToevoegen ? `<button type="button" class="btn btn-ghost btn-sm" id="addToewijzingBtn" style="margin-bottom:16px">+ Toewijzing toevoegen</button>` : ""}
+    ${viewerIsAdmin ? `<div class="field" id="adminField" style="display:none">
       <label>Adminrechten</label>
-      <label style="font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fAdmin" ${m.admin ? "checked" : ""}> Leiding met adminrechten &mdash; mag dossiers volledig bewerken (gewone leiding niet)</label>
-    </div>` : ""}
-    <div class="field"><label>Specialisatie(s) &mdash; max 3</label>
-      <div>${specOptions.map(s => `<label style="margin-right:14px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="fSpec" value="${s}" ${m.specialisaties.includes(s) ? "checked" : ""}> ${s}</label>`).join("")}</div>
-    </div>` : ""}
+      <label style="font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fAdmin" ${m.admin ? "checked" : ""}> Leiding met adminrechten &mdash; mag dossiers/leden van beide eenheden volledig bewerken</label>
+    </div>` : ""}` : ""}
     <div style="display:flex;gap:10px;margin-top:10px">
       <button class="btn btn-gold" id="saveMember">Opslaan</button>
       ${!isNew && !statusOnly ? `<button class="btn btn-danger" id="deleteMember">Verwijderen</button>` : ""}
     </div>
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
-  if (viewerIsAdmin && !statusOnly){
-    document.getElementById("fRol").addEventListener("change", (e) => {
-      document.getElementById("adminField").style.display = e.target.value === "leiding" ? "flex" : "none";
+
+  // Leest de huidige DOM-waarden van elk toewijzingsblok terug in werkToewijzingen, zodat die niet
+  // verloren gaan wanneer we (door een andere wijziging elders) de hele lijst herbouwen.
+  function syncWerkToewijzingenVanuitDom(){
+    if (!toewijzingenWrapEl) return;
+    toewijzingenWrapEl.querySelectorAll("[data-toewijzing-idx]").forEach(blok => {
+      const idx = Number(blok.dataset.toewijzingIdx);
+      const t = werkToewijzingen[idx];
+      if (!t) return;
+      const eenheidSel = blok.querySelector(".tEenheid");
+      if (eenheidSel) t.eenheid = eenheidSel.value;
+      const afdelingSel = blok.querySelector(".tAfdeling");
+      if (afdelingSel) t.afdeling = afdelingSel.value;
+      const rolSel = blok.querySelector(".tRol");
+      if (rolSel) t.rol = rolSel.value;
+      const callsignInput = blok.querySelector(".tCallsign");
+      if (callsignInput) t.callsign = callsignInput.value;
+      t.specialisaties = Array.from(blok.querySelectorAll(".tSpec:checked")).map(c => c.value);
     });
   }
+
+  let toewijzingenWrapEl = null;
+  let adminFieldEl = null;
+  if (!statusOnly){
+    toewijzingenWrapEl = document.getElementById("toewijzingenWrap");
+    adminFieldEl = document.getElementById("adminField"); // enkel aanwezig voor de admin
+
+    function hertekenToewijzingen(){
+      toewijzingenWrapEl.innerHTML = werkToewijzingen.map((t, idx) => toewijzingBlokHtml(t, idx)).join("");
+      toewijzingenWrapEl.querySelectorAll("[data-toewijzing-idx]").forEach(blok => {
+        const idx = Number(blok.dataset.toewijzingIdx);
+        const eenheidSel = blok.querySelector(".tEenheid");
+        if (eenheidSel) eenheidSel.addEventListener("change", () => {
+          syncWerkToewijzingenVanuitDom();
+          // Bij wissel van eenheid zijn afdeling/rol/specialisaties van de vorige eenheid niet meer
+          // geldig; terugvallen op een zinvolle standaard voor de nieuw gekozen eenheid.
+          Object.assign(werkToewijzingen[idx], nieuweToewijzing(eenheidSel.value));
+          hertekenToewijzingen();
+        });
+        const afdelingSel = blok.querySelector(".tAfdeling");
+        if (afdelingSel) afdelingSel.addEventListener("change", () => {
+          syncWerkToewijzingenVanuitDom();
+          werkToewijzingen[idx].specialisaties = [];
+          hertekenToewijzingen();
+        });
+        const rolSel = blok.querySelector(".tRol");
+        if (rolSel) rolSel.addEventListener("change", () => {
+          syncWerkToewijzingenVanuitDom();
+          if (adminFieldEl) adminFieldEl.style.display = werkToewijzingen.some(x => x.rol === "leiding") ? "flex" : "none";
+          hertekenToewijzingen();
+        });
+        const verwijderBtn = blok.querySelector(".verwijder-toewijzing");
+        if (verwijderBtn) verwijderBtn.addEventListener("click", () => {
+          syncWerkToewijzingenVanuitDom();
+          werkToewijzingen.splice(idx, 1);
+          hertekenToewijzingen();
+        });
+      });
+      if (adminFieldEl) adminFieldEl.style.display = werkToewijzingen.some(t => t.rol === "leiding") ? "flex" : "none";
+    }
+    hertekenToewijzingen();
+
+    const addToewijzingBtn = document.getElementById("addToewijzingBtn");
+    if (addToewijzingBtn) addToewijzingBtn.addEventListener("click", () => {
+      syncWerkToewijzingenVanuitDom();
+      werkToewijzingen.push(nieuweToewijzing(viewerIsAdmin ? "recherche" : viewerEigenEenheid));
+      hertekenToewijzingen();
+    });
+  }
+
   document.getElementById("saveMember").addEventListener("click", () => {
     const status = document.getElementById("fStatus").value;
     if (statusOnly){
@@ -4607,20 +5100,30 @@ function openMemberForm(member, viewerSession){
       render();
       return;
     }
+    syncWerkToewijzingenVanuitDom();
     const naam = document.getElementById("fNaam").value.trim();
-    const callsign = document.getElementById("fCallsign").value.trim();
     const discordId = document.getElementById("fDiscordId").value.trim();
-    const rol = document.getElementById("fRol").value;
-    // Enkel een admin-viewer mag adminrechten toekennen of afnemen; anders blijft de bestaande waarde ongewijzigd.
-    const admin = viewerIsAdmin
-      ? (rol === "leiding" && document.getElementById("fAdmin").checked)
-      : (rol === "leiding" && !!m.admin);
-    const specs = Array.from(document.querySelectorAll(".fSpec:checked")).map(c => c.value).slice(0, 3);
     if (!naam) return;
+    if (!werkToewijzingen.length){ alert("Een lid moet minstens één toewijzing hebben (Recherche en/of AE)."); return; }
+    // De cap van 3 specialisaties is een Recherche-conventie (OBN/CSI/GO); bij de AE kan een lid
+    // meerdere van de 7 (Tactisch) of 4 (Interventie) specialisaties combineren.
+    const schoneToewijzingen = werkToewijzingen.map(t => ({
+      eenheid: t.eenheid,
+      afdeling: t.eenheid === "ae" ? (t.afdeling || "tactisch") : null,
+      rol: t.rol,
+      specialisaties: t.eenheid === "recherche" ? t.specialisaties.slice(0, 3) : t.specialisaties,
+      callsign: (t.callsign || "").trim()
+    }));
+    // Enkel een admin-viewer mag adminrechten toekennen of afnemen; anders blijft de bestaande
+    // waarde ongewijzigd. Adminrechten zijn enkel zinvol als er ergens een "leiding"-toewijzing is.
+    const heeftLeiding = schoneToewijzingen.some(t => t.rol === "leiding");
+    const admin = viewerIsAdmin
+      ? (heeftLeiding && document.getElementById("fAdmin").checked)
+      : (heeftLeiding && !!m.admin);
     if (isNew){
       const volgorde = Math.max(0, ...db.members.map(x => x.volgorde ?? 0)) + 1;
       const newId = db.nextMemberId++;
-      db.members.push({ id: newId, naam, callsign, discordId, status, rol, admin, specialisaties: specs, volgorde });
+      db.members.push({ id: newId, naam, discordId, status, admin, volgorde, toewijzingen: schoneToewijzingen });
       // Elk lid krijgt meteen zijn eigen toegangscode aangemaakt &mdash; een lid heeft nooit
       // meerdere codes tegelijk (zie ook de filter in beheerCodes).
       db.accessCodes.push({ code: genereerUniekeToegangscode(), memberId: newId });
@@ -4628,7 +5131,16 @@ function openMemberForm(member, viewerSession){
     } else {
       const liveMember = vindLeefMember(memberId);
       if (!liveMember){ alert("Dit lid bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
-      liveMember.naam = naam; liveMember.callsign = callsign; liveMember.discordId = discordId; liveMember.status = status; liveMember.rol = rol; liveMember.admin = admin; liveMember.specialisaties = specs;
+      liveMember.naam = naam; liveMember.discordId = discordId; liveMember.status = status; liveMember.admin = admin;
+      // Een niet-admin viewer ziet/bewerkt hier enkel de toewijzingen van zijn eigen eenhe(i)d(en)
+      // (zie toewijzingenVoorViewer hierboven); de toewijzingen van de andere dienst, die hij hier
+      // nooit te zien kreeg, blijven dus exact zoals ze waren.
+      if (viewerIsAdmin){
+        liveMember.toewijzingen = schoneToewijzingen;
+      } else {
+        const andereToewijzingen = (liveMember.toewijzingen || []).filter(t => !viewerEenheden.includes(t.eenheid));
+        liveMember.toewijzingen = andereToewijzingen.concat(schoneToewijzingen);
+      }
       logActiviteit(viewerSession, `Lid bewerkt: "${naam}"`);
     }
     DB.save(db);
@@ -4649,21 +5161,31 @@ function openMemberForm(member, viewerSession){
   }
 }
 
-// Berekent, per lid, hoeveel documenten ze opstelden, hoeveel aanvullingen ze toevoegden, en
-// hoe vaak ze als "aanwezig" aangeduid staan &mdash; over alle dossiers heen. Auteur/aanvulling
-// worden gematcht op naam (zoals overal in de app, een momentopname bij het opstellen); aanwezig
-// wordt gematcht op lid-ID (blijft dus kloppen ook na een naamswijziging).
+// AE-integratie: statistieken worden per eenheid berekend/getoond (zie beheerStatistieken), dus
+// onderstaande helpers filteren leden/dossiers altijd eerst op eenheid.
+function zichtbareLedenVanEenheid(eenheidKey){
+  return zichtbareLeden().filter(m => toewijzingenVoorEenheid(m, eenheidKey).length > 0);
+}
+function dossiersVanEenheid(eenheidKey){
+  return db.dossiers.filter(d => (d.eenheid || "recherche") === eenheidKey);
+}
+// Berekent, per lid (van één eenheid), hoeveel documenten ze opstelden, hoeveel aanvullingen ze
+// toevoegden, en hoe vaak ze als "aanwezig" aangeduid staan &mdash; over alle dossiers van die
+// eenheid heen. Auteur/aanvulling worden gematcht op naam (zoals overal in de app, een
+// momentopname bij het opstellen); aanwezig wordt gematcht op lid-ID (blijft dus kloppen ook na
+// een naamswijziging).
 // dossierId: optioneel &mdash; als meegegeven, tellen enkel documenten/aanvullingen/aanwezigheden
-// van dát ene dossier mee (zie beheerStatistieken-filter), anders over alle dossiers heen.
-function computeMemberStats(dossierId){
+// van dát ene dossier mee (zie beheerStatistieken-filter), anders over alle dossiers van de eenheid.
+function computeMemberStats(dossierId, eenheidKey){
   // byNaam loopt over ALLE leden (ook verborgen), anders klopt de matching niet meer zodra een
-  // verborgen lid ooit een document/aanvulling opstelde; stats zelf bevat enkel zichtbare leden,
-  // dus die bijdrages tellen simpelweg niet mee in de (zichtbare) statistieken hieronder.
+  // verborgen lid ooit een document/aanvulling opstelde; stats zelf bevat enkel zichtbare leden
+  // van de gevraagde eenheid, dus andere bijdrages tellen simpelweg niet mee hieronder.
   const byNaam = {};
   db.members.forEach(m => { byNaam[m.naam] = m.id; });
   const stats = {};
-  zichtbareLeden().forEach(m => { stats[m.id] = { member: m, documenten: 0, aanvullingen: 0, aanwezig: 0 }; });
-  const dossiersVoorStats = dossierId ? db.dossiers.filter(d => d.id === dossierId) : db.dossiers;
+  zichtbareLedenVanEenheid(eenheidKey).forEach(m => { stats[m.id] = { member: m, documenten: 0, aanvullingen: 0, aanwezig: 0 }; });
+  const dossiersVanDezeEenheid = dossiersVanEenheid(eenheidKey);
+  const dossiersVoorStats = dossierId ? dossiersVanDezeEenheid.filter(d => d.id === dossierId) : dossiersVanDezeEenheid;
   dossiersVoorStats.forEach(d => {
     (d.documenten || []).forEach(doc => {
       if (doc.auteur && byNaam[doc.auteur] !== undefined && stats[byNaam[doc.auteur]]) stats[byNaam[doc.auteur]].documenten++;
@@ -4677,8 +5199,10 @@ function computeMemberStats(dossierId){
 }
 // Telt het aantal documenten per brede categorie (niet per los type, anders wordt een taartdiagram
 // met 10 flinterdunne taartpunten onleesbaar). Een "Melding" telt bewust niet mee in deze grafiek
-// &mdash; dat is geen eigen werk van een lid, maar het vertrekpunt van het dossier.
-function computeDocKindStats(dossierId){
+// &mdash; dat is geen eigen werk van een lid, maar het vertrekpunt van het dossier. Enkel over de
+// dossiers van de gevraagde eenheid (AE-dossiers hebben vooralsnog geen documenten, zie
+// dossierOverzichtTijdlijn, dus die grafiek staat daar tot dan gewoon op 0).
+function computeDocKindStats(dossierId, eenheidKey){
   const tellingen = {
     "Algemene verslagen & bijkomende informatie": 0,
     "Verslagen (OBN, CSI en GO)": 0,
@@ -4686,7 +5210,8 @@ function computeDocKindStats(dossierId){
     "Bijstandsaanvragen": 0,
     "Beschikbare resultaten & TAP-dossier": 0
   };
-  const dossiersVoorStats = dossierId ? db.dossiers.filter(d => d.id === dossierId) : db.dossiers;
+  const dossiersVanDezeEenheid = dossiersVanEenheid(eenheidKey);
+  const dossiersVoorStats = dossierId ? dossiersVanDezeEenheid.filter(d => d.id === dossierId) : dossiersVanDezeEenheid;
   dossiersVoorStats.forEach(d => (d.documenten || []).forEach(doc => {
     if (doc.type === "Melding") return;
     if (doc.type === "Algemeen verslag" || doc.type === "Bijkomende informatie") tellingen["Algemene verslagen & bijkomende informatie"]++;
@@ -4758,23 +5283,27 @@ function barChartHtml(title, rows, getValue){
       }).join("")}
     </div>`;
 }
-function beheerStatistieken(session){
-  // Optioneel filter op één dossier (zie dropdown hieronder); view.statistiekenDossierId blijft
-  // bewaard in de globale "view" zodat de keuze overeind blijft bij een her-render (bv. na een
-  // Firestore-synchronisatie), net zoals view.dossierTab dat doet voor het dossier-tabblad.
-  const geselecteerdDossierId = view.statistiekenDossierId || "";
-  const gefilterdDossier = geselecteerdDossierId ? db.dossiers.find(d => d.id === geselecteerdDossierId) : null;
+// Bouwt het volledige statistiekenblok voor één eenheid op (LRD of AE) &mdash; zie beheerStatistieken
+// hieronder, die dit blok ofwel enkel voor de eigen eenheid, ofwel (voor de admin) voor beide
+// eenheden na elkaar toont. Elk blok heeft zijn eigen "Filter op dossier"-keuze (enkel dossiers
+// van die eenheid), bewaard per eenheid in view.statistiekenDossierId zodat ze elkaar niet overschrijven.
+function beheerStatistiekenVoorEenheid(session, eenheidKey, titel, metDivider){
+  if (!view.statistiekenDossierId || typeof view.statistiekenDossierId !== "object") view.statistiekenDossierId = {};
+  const geselecteerdDossierId = view.statistiekenDossierId[eenheidKey] || "";
+  const dossiersVanDezeEenheid = dossiersVanEenheid(eenheidKey);
+  const gefilterdDossier = geselecteerdDossierId ? dossiersVanDezeEenheid.find(d => d.id === geselecteerdDossierId) : null;
   // Als het geselecteerde dossier intussen verwijderd is, terugvallen op "Alle dossiers".
   const actieveDossierId = gefilterdDossier ? geselecteerdDossierId : "";
 
-  const stats = computeMemberStats(actieveDossierId || undefined);
-  const totaalDossiers = gefilterdDossier ? 1 : db.dossiers.length;
-  const totaalOpen = gefilterdDossier ? (gefilterdDossier.status === "open" ? 1 : 0) : db.dossiers.filter(d => d.status === "open").length;
-  const dossiersVoorTotaal = gefilterdDossier ? [gefilterdDossier] : db.dossiers;
+  const ledenVanEenheid = zichtbareLedenVanEenheid(eenheidKey);
+  const stats = computeMemberStats(actieveDossierId || undefined, eenheidKey);
+  const totaalDossiers = gefilterdDossier ? 1 : dossiersVanDezeEenheid.length;
+  const totaalOpen = gefilterdDossier ? (gefilterdDossier.status === "open" ? 1 : 0) : dossiersVanDezeEenheid.filter(d => d.status === "open").length;
+  const dossiersVoorTotaal = gefilterdDossier ? [gefilterdDossier] : dossiersVanDezeEenheid;
   const totaalDocumenten = dossiersVoorTotaal.reduce((sum, d) => sum + (d.documenten || []).length, 0);
-  const totaalActief = zichtbareLeden().filter(m => (m.status || "Actief") === "Actief").length;
+  const totaalActief = ledenVanEenheid.filter(m => (m.status || "Actief") === "Actief").length;
 
-  const docKindStats = computeDocKindStats(actieveDossierId || undefined);
+  const docKindStats = computeDocKindStats(actieveDossierId || undefined, eenheidKey);
   const docKindSegments = [
     { label: "Algemene verslagen &amp; bijkomende informatie", value: docKindStats["Algemene verslagen & bijkomende informatie"], color: "var(--gold)" },
     { label: "Verslagen (OBN, CSI en GO)", value: docKindStats["Verslagen (OBN, CSI en GO)"], color: "var(--blue)" },
@@ -4783,7 +5312,7 @@ function beheerStatistieken(session){
     { label: "Beschikbare resultaten &amp; TAP-dossier", value: docKindStats["Beschikbare resultaten & TAP-dossier"], color: "var(--muted2)" }
   ];
   const statusCounts = { Actief: 0, Inactief: 0, Verlof: 0 };
-  zichtbareLeden().forEach(m => { const s = m.status || "Actief"; statusCounts[s] = (statusCounts[s] || 0) + 1; });
+  ledenVanEenheid.forEach(m => { const s = m.status || "Actief"; statusCounts[s] = (statusCounts[s] || 0) + 1; });
   const statusSegments = [
     { label: "Actief", value: statusCounts.Actief, color: "var(--green)" },
     { label: "Inactief", value: statusCounts.Inactief, color: "#e2a0a0" },
@@ -4791,15 +5320,17 @@ function beheerStatistieken(session){
   ];
 
   // Dossiers alfabetisch in de dropdown, los van hun volgorde in de lijstweergave.
-  const dossierOpties = db.dossiers.slice().sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
+  const dossierOpties = dossiersVanDezeEenheid.slice().sort((a, b) => a.naam.localeCompare(b.naam, "nl"));
+  const filterId = `statFilterDossier_${eenheidKey}`;
 
-  const wrap = el(`<div>
+  const wrap = el(`<div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
+    <div class="section-title" style="margin-bottom:16px">${titel}</div>
     <div class="hint" style="margin-bottom:16px">
       Aantal documenten/aanvullingen is wie het meeste opstelt of aanvult; aanwezigheid is wie fysiek bij een actie betrokken was &mdash; dit zijn twee verschillende dingen, geen rangschikking van "inzet".
     </div>
     <div class="field" style="max-width:360px;margin-bottom:16px">
       <label>Filter op dossier</label>
-      <select id="statFilterDossier">
+      <select id="${filterId}">
         <option value="">Alle dossiers</option>
         ${dossierOpties.map(d => `<option value="${d.id}" ${actieveDossierId === d.id ? "selected" : ""}>${d.naam}</option>`).join("")}
       </select>
@@ -4818,7 +5349,7 @@ function beheerStatistieken(session){
       <div class="card" style="text-align:center">
         <div class="lbl" style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px">Actieve leden</div>
         <div style="font-size:22px;font-weight:700">${totaalActief}</div>
-        <div class="muted" style="font-size:11px">van ${zichtbareLeden().length} totaal</div>
+        <div class="muted" style="font-size:11px">van ${ledenVanEenheid.length} totaal</div>
       </div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:4px">
@@ -4826,31 +5357,24 @@ function beheerStatistieken(session){
       ${donutChartHtml("Status leden", statusSegments)}
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:4px">
-      ${barChartHtml("Documenten opgesteld per lid", stats, r => r.documenten)}
-      ${donutChartHtml("Documenten per lid", memberDonutSegments(stats, r => r.documenten))}
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:4px">
       ${barChartHtml("Keer aanwezig aangeduid per lid", stats, r => r.aanwezig)}
       ${donutChartHtml("Keer aanwezig per lid", memberDonutSegments(stats, r => r.aanwezig))}
     </div>
-    <div class="card" style="padding:0;overflow:hidden">
-      <table class="simple">
-        <thead><tr><th>Lid</th><th>Documenten</th><th>Aanvullingen</th><th>Aanwezig</th></tr></thead>
-        <tbody>
-          ${stats.slice().sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0)).map(r => `
-            <tr>
-              <td>${r.member.naam}</td>
-              <td>${r.documenten}</td>
-              <td>${r.aanvullingen}</td>
-              <td>${r.aanwezig}</td>
-            </tr>`).join("")}
-        </tbody>
-      </table>
-    </div>
   </div>`);
-  wrap.querySelector("#statFilterDossier").addEventListener("change", (e) => {
-    view.statistiekenDossierId = e.target.value || null;
+  wrap.querySelector(`#${filterId}`).addEventListener("change", (e) => {
+    view.statistiekenDossierId[eenheidKey] = e.target.value || null;
     render();
+  });
+  return wrap;
+}
+function beheerStatistieken(session){
+  // AE-integratie: LRD-statistieken bovenaan, AE-statistieken eronder, volledig afgeschermd per
+  // eenheid &mdash; een niet-admin ziet enkel het blok van zijn eigen eenheid, de admin ziet beide.
+  const wrap = el(`<div></div>`);
+  // Net als bij Dossiers/Opleidingen/Ledenbeheer: niet enkel de admin kan meerdere eenheden zien,
+  // ook een lid met toewijzingen in zowel Recherche als AE ziet hier beide blokken (gescheiden).
+  zichtbareEenhedenVoor(session).forEach(eenheidKey => {
+    wrap.appendChild(beheerStatistiekenVoorEenheid(session, eenheidKey, eenheidKey === "ae" ? "AE" : "LRD", eenheidKey === "ae"));
   });
   return wrap;
 }

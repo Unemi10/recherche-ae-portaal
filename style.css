@@ -2,6 +2,11 @@
   --bg:#05080f; --panel:#0c1220; --panel2:#0e1527; --border:#1b2236; --border2:#273048;
   --text:#e7ecf6; --muted:#8d97ac; --muted2:#5b6579; --gold:#d8b36a; --gold-dark:#1a1306;
   --blue:#7fb8ff; --green:#5fd38a; --red:#e05f5f; --purple:#b48ae0;
+  /* AE-huisaccent: analoog aan --gold/--gold-dark hierboven, maar dan in de blauwtint die de AE
+     elders al gebruikt (hero-badge-single.is-ae, de org-chart-iconen) &mdash; zodat de AE-kant van
+     elk dubbel onderdeel (Over ons, organogram, ...) evenveel visuele nadruk krijgt als de
+     Recherche-kant, enkel in haar eigen kleur i.p.v. in goud. */
+  --ae-blue:#6a9ed8; --ae-blue-dark:#0d1726;
 }
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
@@ -21,7 +26,11 @@ button{font-family:inherit}
   position:sticky; top:0; z-index:20;
 }
 .brand{display:flex; align-items:center; gap:12px}
+/* Beide dienstlogo's naast elkaar in de header, licht overlappend zodat het als één geheel oogt
+   i.p.v. twee losse, ver uit elkaar staande icoontjes naast de smalle "RECHERCHE & AE"-naam. */
+.brand-marks{display:flex; align-items:center}
 .brand-mark{width:36px;height:36px;object-fit:contain}
+.brand-marks .brand-mark:last-child{margin-left:-8px}
 .brand-name{font-size:15px; font-weight:800; letter-spacing:.04em}
 .navlinks{display:flex; align-items:center; gap:28px}
 .navlink{font-size:13px; font-weight:600; color:var(--muted); cursor:pointer; background:none; border:none; padding:4px 0}
@@ -49,7 +58,7 @@ button{font-family:inherit}
 
 /* ---------- cards / chips ---------- */
 .card{background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:22px}
-.chip{display:inline-flex; border-radius:999px; padding:4px 12px; font-size:11px; font-weight:700; letter-spacing:.03em}
+.chip{display:inline-flex; border-radius:999px; padding:4px 12px; font-size:11px; font-weight:700; letter-spacing:.03em; white-space:nowrap}
 .chip-open{background:#102a40; color:var(--blue); border:1px solid #1f4e6b}
 .chip-closed{background:#1a1f2e; color:var(--muted); border:1px solid var(--border2)}
 /* Dossierstatus (apart van de documenttype-chips hieronder): open = groen, gesloten = grijs (chip-closed). */
@@ -226,6 +235,14 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .hero-text{flex:1 1 480px; position:relative; z-index:1}
 .hero-title{font-size:40px; font-weight:800; line-height:1.14; margin:16px 0 0; letter-spacing:-.01em}
 .hero-badge{position:relative; z-index:1; display:flex; align-items:center; justify-content:center; width:200px; height:200px; border-radius:50%; background:radial-gradient(circle, #10182b, transparent 72%)}
+/* Twee diensten, zij aan zij: de hero toont voortaan beide logo's i.p.v. enkel dat van de
+   Recherche, met een dunne verticale scheiding ertussen &mdash; elk logo heeft zijn eigen gloed
+   (goud voor Recherche, blauw voor AE) zodat meteen duidelijk is dat het over twee diensten gaat. */
+.hero-badges{position:relative; z-index:1; display:flex; align-items:center; gap:18px}
+.hero-badge-single{display:flex; align-items:center; justify-content:center; width:150px; height:150px; border-radius:50%}
+.hero-badge-single.is-recherche{background:radial-gradient(circle, rgba(216,179,106,.16), transparent 72%)}
+.hero-badge-single.is-ae{background:radial-gradient(circle, rgba(106,158,216,.18), transparent 72%)}
+.hero-badge-divider{width:1px; height:90px; background:var(--border2)}
 
 .stat-row{display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:14px; margin-bottom:36px}
 .stat-card{background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px 20px}
@@ -240,11 +257,20 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .process-num{width:30px; height:30px; border-radius:50%; background:var(--gold-dark); border:1px solid var(--gold); color:var(--gold); font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; margin-bottom:12px; position:relative; z-index:1}
 .process-title{font-size:14px; font-weight:700; margin-bottom:4px}
 .about-icon{width:40px; height:40px; border-radius:10px; background:#1a1306; border:1px solid #4a3a16; display:flex; align-items:center; justify-content:center; flex:0 0 40px}
+/* "Over de Recherche" / "Over de AE": voortaan zij aan zij op een breed scherm, elk met het eigen
+   dienstlogo i.p.v. een generiek icoontje &mdash; op smal scherm vallen ze gewoon onder elkaar. */
+.about-grid{display:grid; grid-template-columns:1fr 1fr; gap:20px; margin:28px 0 36px}
+.about-logo{width:48px; height:48px; border-radius:50%; object-fit:contain; flex:0 0 48px; background:radial-gradient(circle, rgba(255,255,255,.04), transparent 72%)}
+/* Kleine dienstlogo's naast de organogram-titel ("Basisrecherche" / "Arrestatie-eenheid"), zelfde
+   herbruikbare reden als .about-logo hierboven: duidelijke, consistente dienstherkenning. */
+.org-top-logo{width:34px; height:34px; object-fit:contain; margin-bottom:8px}
 
 @media (max-width: 720px){
   .process-row{flex-direction:column; gap:20px}
   .process-step::after{display:none}
   .hero-badge{display:none}
+  .hero-badges{display:none}
+  .about-grid{grid-template-columns:1fr}
 }
 
 /* ---------- organogram (specialisaties op startscherm) ---------- */
@@ -255,9 +281,38 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .org-stem{width:2px; height:22px; background:var(--border2)}
 .org-row{display:flex; gap:0; position:relative; width:100%; margin-top:0}
 .org-row::before{content:""; position:absolute; top:0; left:calc(100%/6); right:calc(100%/6); height:2px; background:var(--border2)}
+/* .org-row-2: variant voor een rij met 2 takken i.p.v. 3 (bv. AE-Tactisch/AE-Interventie) — de
+   verbindingslijn moet dan precies tussen de twee takken (op 25%/75%) lopen i.p.v. de 1/6-marges
+   die voor een rij van 3 takken berekend zijn, anders hangt de lijn scheef/te breed uit. */
+.org-row-2::before{left:25%; right:25%}
 .org-branch{flex:1; display:flex; justify-content:center; padding:22px 10px 0; position:relative; min-width:200px}
 .org-branch::before{content:""; position:absolute; top:0; left:50%; width:2px; height:22px; background:var(--border2)}
 .org-branch .card{width:100%; text-align:center}
+/* AE-variant van het organogram: zelfde opbouw/nadruk als de (standaard, gouden) Recherche-kant
+   hierboven, maar in de AE-huiskleur i.p.v. goud, zodat het "startpunt"-vak bovenaan bij de AE
+   even prominent oogt als bij de Recherche i.p.v. als een gewoon (plat) kaartje. */
+/* Enkel het "startpunt"-vak bovenaan krijgt de accentrand (net als bij Recherche, waar OBN/CSI/GO
+   ook een gewone, niet-gouden rand hebben) -- zo oogt enkel de wortel van de boom uitgelicht, niet
+   elk vakje. */
+.org-wrap.is-ae .org-top-card{border-color:var(--ae-blue); background:linear-gradient(180deg,var(--ae-blue-dark),var(--panel))}
+.org-wrap.is-ae .org-subtitle{color:var(--ae-blue)}
+
+/* De twee organogrammen (Recherche/AE) zij aan zij i.p.v. onder elkaar, elk onder zijn eigen
+   "Specialisaties — ..."-titel. Binnen elke kolom is er minder breedte dan voorheen (de pagina is
+   max. 1200px breed), dus de takken daar krijgen een kleinere minimumbreedte zodat Recherche's 3
+   takken (OBN/CSI/GO) nog naast elkaar passen i.p.v. over de kolom heen te lopen; de %-gebaseerde
+   verbindingslijnen (org-row::before/.org-row-2::before) blijven correct staan, die hangen immers
+   af van de verhouding, niet van de absolute breedte. Op smal scherm valt dit gewoon terug naar
+   onder elkaar, net als voorheen. */
+.org-split{display:grid; grid-template-columns:1fr 1fr; gap:32px; margin-top:36px}
+.org-split .org-top-card{max-width:100%}
+.org-split .org-branch{min-width:0; padding:18px 6px 0}
+.org-split .org-branch .card{padding:16px 12px}
+@media (max-width: 980px){
+  .org-split{grid-template-columns:1fr; gap:36px}
+  .org-split .org-branch{min-width:200px; padding:22px 10px 0}
+  .org-split .org-branch .card{padding:22px}
+}
 
 /* ---------- agenda: korte oplichting bij aankomst via een diepe link ---------- */
 .agenda-highlight{border-color:var(--gold) !important; box-shadow:0 0 0 2px rgba(216,179,106,.35); transition:box-shadow .3s, border-color .3s}
