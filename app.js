@@ -1169,7 +1169,11 @@ function zichtbareLeden(){
 // Weergave van een lid-rol (ook "Rechercheur in opleiding") en de bijhorende chipkleur, en
 // hetzelfde voor de ledenstatus &mdash; gedeeld tussen de publieke Ledenlijst en Ledenbeheer.
 const ROL_LABEL = { leiding: "Leiding", opleiding: "Rechercheur in opleiding", lid: "Rechercheur", hoofdrechercheur: "Hoofdrechercheur" };
-const ROL_CHIP_CLASS = { leiding: "chip-gold", opleiding: "chip-pending", lid: "chip-bronze", hoofdrechercheur: "chip-silver" };
+// "lid" (Rechercheur/Operator) kreeg eerder chip-bronze, maar die kleur ligt te dicht bij chip-gold
+// (allebei een warme bruin/okergele tint) om in één oogopslag Leiding van Rechercheur/Operator te
+// onderscheiden. chip-muted-light is een koele blauwgrijze tint, duidelijk los van zowel het goud
+// van Leiding als het zilver van Hoofdrechercheur/Teamleider.
+const ROL_CHIP_CLASS = { leiding: "chip-gold", opleiding: "chip-pending", lid: "chip-muted-light", hoofdrechercheur: "chip-silver" };
 // AE-integratie: de AE heeft een eigen rolindeling (Leiding/Teamleider/Operator i.p.v. de
 // Recherche-benamingen) en is opgesplitst in twee afdelingen met elk hun eigen specialisaties en
 // roepnaamconventie. Onder de motorkap hergebruiken we dezelfde onderliggende rol-waarden
