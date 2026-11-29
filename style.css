@@ -258,3 +258,6 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .org-branch{flex:1; display:flex; justify-content:center; padding:22px 10px 0; position:relative; min-width:200px}
 .org-branch::before{content:""; position:absolute; top:0; left:50%; width:2px; height:22px; background:var(--border2)}
 .org-branch .card{width:100%; text-align:center}
+
+/* ---------- agenda: korte oplichting bij aankomst via een diepe link ---------- */
+.agenda-highlight{border-color:var(--gold) !important; box-shadow:0 0 0 2px rgba(216,179,106,.35); transition:box-shadow .3s, border-color .3s}
