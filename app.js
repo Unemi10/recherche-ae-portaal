@@ -21,11 +21,12 @@ let fotosCollectionRef = null;
 try {
   if (typeof firebase === "undefined") throw new Error("Firebase-script niet geladen (CDN onbereikbaar?).");
   firebase.initializeApp(firebaseConfig);
-  // Live productiedocument/-collectie: dit portaal is de echte site en raakt dus de echte,
-  // bestaande Recherche-data aan (de oude leden/dossiers worden bij het laden automatisch
-  // gemigreerd naar het nieuwe toewijzingen-systeem, zie migreerData hieronder).
-  firestoreDocRef = firebase.firestore().collection("recherche").doc("hoofddata");
-  fotosCollectionRef = firebase.firestore().collection("recherche_fotos");
+  // TEST-/BACK-UPPORTAAL: bewust een ander document ("test_hoofddata" i.p.v. "hoofddata") en een
+  // andere fotocollectie, zodat dit portaal nooit de echte, live Recherche-data aanraakt of
+  // overschrijft. Pas wanneer iets hier volledig getest en goedgekeurd is, wordt het overgezet
+  // naar de echte site (die wel gewoon "hoofddata"/"recherche_fotos" blijft gebruiken).
+  firestoreDocRef = firebase.firestore().collection("recherche").doc("test_hoofddata");
+  fotosCollectionRef = firebase.firestore().collection("recherche_fotos_test");
 } catch (err){
   console.error("Firebase-initialisatie mislukt:", err);
   document.addEventListener("DOMContentLoaded", () => {
@@ -4812,7 +4813,7 @@ function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
   const sorted = rijen.slice().sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0));
   // Vaste kolombreedtes (table-layout:fixed), zelfde reden als in ledenTabelHtml hierboven.
   const wrap = el(`<div class="card" style="padding:0;overflow:hidden"><table class="simple" style="table-layout:fixed">
-    <colgroup>${viewerIsAdmin ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:110px"><col style="width:140px"><col style="width:140px"><col style="width:230px"><col><col style="width:140px"></colgroup>
+    <colgroup>${viewerIsAdmin ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:90px"><col style="width:140px"><col style="width:190px"><col style="width:200px"><col><col style="width:140px"></colgroup>
     <thead><tr>${viewerIsAdmin ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
     <tbody></tbody>
   </table></div>`);
@@ -4827,7 +4828,7 @@ function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
       <td><span class="chip ${statusChipClass(m.status)}">${m.status || "Actief"}</span></td>
       <td class="mono">${t.callsign || "&mdash;"}</td>
       <td style="font-weight:600">${m.naam}</td>
-      <td class="muted" style="word-break:break-all">${m.discordId || "&mdash;"}</td>
+      <td class="muted mono" style="word-break:break-all;font-size:12.5px">${m.discordId || "&mdash;"}</td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
       <td>${t.specialisaties.join(", ") || "&mdash;"}</td>
       <td style="text-align:right">${level !== "none" ? `<button class="btn btn-ghost btn-sm edit-m" data-id="${m.id}">${level === "status" ? "Status wijzigen" : "Bewerken"}</button>` : `<span class="muted" style="font-size:11px">Geen toegang</span>`}</td>
