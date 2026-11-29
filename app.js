@@ -1556,10 +1556,10 @@ function agendaKalenderHtml(jaar, maand, alleItems){
     </div>`;
   }
   return `
-    <div class="card" style="margin-bottom:18px">
+    <div class="card agenda-kalender" style="margin-bottom:18px">
       <div class="row" style="margin-bottom:12px">
         <button class="btn btn-ghost btn-sm" id="agendaKalPrev">&larr;</button>
-        <div style="font-weight:700">${maandNamen[maand]} ${jaar}</div>
+        <div style="font-weight:700;font-size:13px;text-align:center;flex:1">${maandNamen[maand]} ${jaar}</div>
         <button class="btn btn-ghost btn-sm" id="agendaKalNext">&rarr;</button>
       </div>
       <div class="agenda-kal-weekdagen"><span>ma</span><span>di</span><span>wo</span><span>do</span><span>vr</span><span>za</span><span>zo</span></div>
@@ -1632,9 +1632,13 @@ function renderAgenda(session){
       <div class="section-title" style="margin:0">Agenda</div>
       ${canBeheer ? `<button class="btn btn-gold btn-sm" id="newAgendaBtn">+ Agendapunt toevoegen</button>` : ""}
     </div>
-    <div id="agendaKalenderWrap"></div>
-    <div style="display:flex;flex-direction:column;gap:10px" id="agendaAankomend"></div>
-    ${afgelopen.length ? `<div style="margin-top:22px"><a href="#" id="toonAfgelopenAgenda" class="muted" style="font-size:12px">Toon afgelopen (${afgelopen.length})</a><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;display:none" id="agendaAfgelopen"></div></div>` : ""}
+    <div style="display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap">
+      <div style="flex:1;min-width:280px">
+        <div style="display:flex;flex-direction:column;gap:10px" id="agendaAankomend"></div>
+        ${afgelopen.length ? `<div style="margin-top:22px"><a href="#" id="toonAfgelopenAgenda" class="muted" style="font-size:12px">Toon afgelopen (${afgelopen.length})</a><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;display:none" id="agendaAfgelopen"></div></div>` : ""}
+      </div>
+      <div id="agendaKalenderWrap" style="flex:0 0 auto"></div>
+    </div>
   </div>`);
 
   const kalenderWrap = wrap.querySelector("#agendaKalenderWrap");
