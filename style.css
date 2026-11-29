@@ -280,13 +280,18 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .org-subtitle{font-size:12px; font-weight:600; color:var(--gold); margin-bottom:8px}
 .org-stem{width:2px; height:22px; background:var(--border2)}
 .org-row{display:flex; gap:0; position:relative; width:100%; margin-top:0}
-.org-row::before{content:""; position:absolute; top:0; left:calc(100%/6); right:calc(100%/6); height:2px; background:var(--border2)}
-/* .org-row-2: variant voor een rij met 2 takken i.p.v. 3 (bv. AE-Tactisch/AE-Interventie) — de
-   verbindingslijn moet dan precies tussen de twee takken (op 25%/75%) lopen i.p.v. de 1/6-marges
-   die voor een rij van 3 takken berekend zijn, anders hangt de lijn scheef/te breed uit. */
-.org-row-2::before{left:25%; right:25%}
 .org-branch{flex:1; display:flex; justify-content:center; padding:22px 10px 0; position:relative; min-width:200px}
 .org-branch::before{content:""; position:absolute; top:0; left:50%; width:2px; height:22px; background:var(--border2)}
+/* Horizontale verbindingslijn: per tak getekend (i.p.v. één lijn over de hele rij op vaste
+   fracties als calc(100%/6)), zodat ze altijd exact aansluit op de verticale steel van diezelfde
+   tak (ook left:50% hierboven) — geen rond-af-verschillen meer tussen "1/6 van de rij" en "midden
+   van de tak" die bij smallere/bredere kolommen een paar pixels uit elkaar konden liggen. Werkt
+   voor elk aantal takken (2, 3, ...), dus de aparte .org-row-2-variant is niet meer nodig. */
+.org-branch::after{content:""; position:absolute; top:0; height:2px; background:var(--border2)}
+.org-branch:first-child::after{left:50%; width:50%}
+.org-branch:last-child::after{left:0; width:50%}
+.org-branch:not(:first-child):not(:last-child)::after{left:0; width:100%}
+.org-branch:only-child::after{display:none}
 .org-branch .card{width:100%; text-align:center}
 /* AE-variant van het organogram: zelfde opbouw/nadruk als de (standaard, gouden) Recherche-kant
    hierboven, maar in de AE-huiskleur i.p.v. goud, zodat het "startpunt"-vak bovenaan bij de AE
