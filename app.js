@@ -1570,7 +1570,7 @@ function renderOverOns(){
             <div class="card org-top-card">
               <img src="assets/logo.png" alt="" class="org-top-logo" aria-hidden="true">
               <div class="org-title">Recherche</div>
-              <div class="org-subtitle">Startpunt voor elk lid</div>
+              <div class="org-subtitle">Leiding &middot; Hoofdrechercheur &middot; Rechercheur</div>
               <div class="muted" style="font-size:13px;line-height:1.6">Doorgedreven onderzoek en dossieropbouw.<br>De fundering waaruit elke specialisatie verder kan groeien.</div>
             </div>
             <div class="org-stem"></div>
