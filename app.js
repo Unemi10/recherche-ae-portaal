@@ -389,9 +389,18 @@ function migrateDb(data){
     (d.documenten || []).forEach(doc => {
       // "Beschikbare resultaten" en specialisatie-verslagen (locaties) blijven ongemoeid; enkel de
       // eenvoudige documenttypes (Melding, Algemeen verslag, Bijkomende informatie, Opdracht) kregen
-      // vroeger enkel "inhoud" en krijgen nu hun eerste sectie daaruit.
-      if (doc.type !== "Beschikbare resultaten" && !doc.locaties && !doc.secties && doc.inhoud !== undefined){
+      // vroeger enkel "inhoud" en krijgen nu hun eerste sectie daaruit. TAP-dossier en Bijstandsaanvraag
+      // gebruiken net als "Beschikbare resultaten" de rijen-opbouw (doc.rows), geen secties &mdash;
+      // die moeten hier dus ook uitgesloten worden, anders krijgen ze bij een leeg "inhoud"-veld
+      // (bv. een Bijstandsaanvraag, die "inhoud" nooit gebruikt) per ongeluk een lege sectie, die
+      // elders (bv. de postcode-herkenning op de kaart) dan stilzwijgend voorrang krijgt op de rijen.
+      if (doc.type !== "Beschikbare resultaten" && doc.type !== "TAP-dossier" && doc.type !== "Bijstandsaanvraag" && !doc.locaties && !doc.secties && doc.inhoud !== undefined){
         doc.secties = [{ kop: "", tekst: doc.inhoud || "" }];
+      }
+      // Opruimen van bestaande data die door bovenstaande (voor deze twee types te ruime) conditie
+      // al eerder per ongeluk een lege sectie meekreeg.
+      if ((doc.type === "TAP-dossier" || doc.type === "Bijstandsaanvraag") && doc.secties){
+        delete doc.secties;
       }
     });
   });
@@ -2306,12 +2315,22 @@ function renderDossierDetail(id){
 // postcode-veld van een tussenkomst als de losse locaties van een OBN-verslag), telt hoe vaak
 // elke postcode voorkomt, en koppelt ze aan de x/y-plekken uit assets/postcodes.js (dezelfde
 // kaart/postcodebestand als de DISPATCHING/miniCAD-tool) om pins op de kaart te tonen.
+// Een Bijstandsaanvraag (en TAP-dossier) heeft geen apart postcode-veld, maar typisch een rij
+// met label "Postcode tussenkomst" (zie defaultRows in openResultatenForm) &mdash; die rij is wel
+// een vrij label/waarde-veld, dus enkel meetellen bij een exacte labelmatch.
+function rijPostcode(doc){
+  if (!doc.rows) return null;
+  const r = doc.rows.find(r => (r.label || "").trim() === "Postcode tussenkomst");
+  return (r && r.waarde && r.waarde.trim()) ? r.waarde.trim() : null;
+}
 function dossierPostcodeTellingen(d){
   const telling = {};
   (d.documenten || []).forEach(doc => {
     if (doc.postcode) telling[doc.postcode] = (telling[doc.postcode] || 0) + 1;
     if (doc.locaties) doc.locaties.forEach(l => { if (l.postcode) telling[l.postcode] = (telling[l.postcode] || 0) + 1; });
     if (doc.secties) doc.secties.forEach(s => { if (s.postcode) telling[s.postcode] = (telling[s.postcode] || 0) + 1; });
+    const rp = rijPostcode(doc);
+    if (rp) telling[rp] = (telling[rp] || 0) + 1;
   });
   return telling;
 }
@@ -2437,7 +2456,7 @@ function dossierKaartTab(d, session){
   const inner = wrap.querySelector("#kaartInner");
   const uitlegWrap = wrap.querySelector("#kaartUitleg");
   function docsVoorPostcode(pc){
-    return (d.documenten || []).filter(doc => doc.postcode === pc || (doc.locaties && doc.locaties.some(l => l.postcode === pc)) || (doc.secties && doc.secties.some(s => s.postcode === pc)));
+    return (d.documenten || []).filter(doc => doc.postcode === pc || (doc.locaties && doc.locaties.some(l => l.postcode === pc)) || (doc.secties && doc.secties.some(s => s.postcode === pc)) || rijPostcode(doc) === pc);
   }
   // Toont meteen de inhoud die specifiek over deze postcode gaat (de tekst/foto's van die
   // locatie of sectie, of de bevindingen bij een tussenkomst), in plaats van enkel een kaartje
@@ -2466,6 +2485,14 @@ function dossierKaartTab(d, session){
         <div style="margin-bottom:10px">
           <div class="verslag-tekst">${renderOpgemaakteTekst(doc.bevindingen) || `<span class="muted">Geen bevindingen ingevuld.</span>`}</div>
           ${fotosGalerijHtml(doc.foto_s, "")}
+          ${rowsHtml ? `<div style="margin-top:8px">${rowsHtml}</div>` : ""}
+        </div>`;
+    }
+    if (rijPostcode(doc) === pc){
+      const rowsHtml = (doc.rows || []).filter(r => r.label || r.waarde).map(r => `<div style="font-size:13px;margin-bottom:2px"><strong>${escapeHtml(r.label)}</strong>${r.label && r.waarde ? " &mdash; " : ""}${escapeHtml(r.waarde)}</div>`).join("");
+      return `
+        <div style="margin-bottom:10px">
+          ${doc.reden ? `<div class="verslag-tekst">${renderOpgemaakteTekst(doc.reden)}</div>` : ""}
           ${rowsHtml ? `<div style="margin-top:8px">${rowsHtml}</div>` : ""}
         </div>`;
     }
