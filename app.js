@@ -2277,7 +2277,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
   const rubriekTileHtml = (r) => {
     const magKlikken = magRechercheRubriekZien(session, r);
     return `
-      <div class="card opleiding-rubriek-tile" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}">
+      <div class="card opleiding-rubriek-tile${magKlikken ? " card-klik" : ""}" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
           <div class="section-title" style="margin:0">${r.titel}</div>
           ${magKlikken ? "" : `<span class="chip chip-muted">Vergrendeld</span>`}
@@ -2332,7 +2332,7 @@ function renderDossierLijst(session){
   const statusRank = x => (x.status === "open" ? 0 : 2) - (x.status === "open" && x.opsporing ? 1 : 0);
   const renderDossierRow = d => {
     const isClosed = d.status !== "open";
-    const row = el(`<div class="card row ${isClosed ? "card-closed" : ""}" style="cursor:pointer;${d.opsporing ? "border-color:#5a2222" : ""}">
+    const row = el(`<div class="card row card-klik ${isClosed ? "card-closed" : ""}" style="cursor:pointer;${d.opsporing ? "border-color:#5a2222" : ""}">
       <div style="display:flex;align-items:center;gap:16px">
         <div style="width:40px;height:40px;border-radius:10px;background:${d.opsporing ? "#2e1212" : "#1a1306"};display:flex;align-items:center;justify-content:center">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="10" cy="10" r="6" stroke="${d.opsporing ? "#e05f5f" : "#d8b36a"}" stroke-width="2"/><line x1="14.5" y1="14.5" x2="20" y2="20" stroke="${d.opsporing ? "#e05f5f" : "#d8b36a"}" stroke-width="2.4" stroke-linecap="round"/></svg>
@@ -3276,7 +3276,7 @@ function docTypeChipClass(type){
 function docRow(doc, dossierObj, session){
   const ongelezen = isDocOngelezen(doc, session);
   const toonVerstuurBtn = doc.type === "Bijstandsaanvraag" && !doc.verstuurdNaarAE && magDocBewerken(doc, session, dossierObj.eenheid);
-  const row = el(`<div class="card ${ongelezen ? "doc-unread" : ""}" style="display:flex;gap:16px;align-items:flex-start;${doc.pending ? "border-style:dashed;opacity:.75" : ""};margin-bottom:8px;cursor:pointer">
+  const row = el(`<div class="card card-klik ${ongelezen ? "doc-unread" : ""}" style="display:flex;gap:16px;align-items:flex-start;${doc.pending ? "border-style:dashed;opacity:.75" : ""};margin-bottom:8px;cursor:pointer">
     <div style="flex:0 0 92px">
       <div style="font-size:12px;font-weight:600">${doc.datum}</div>
       <div class="muted" style="font-size:11px">${doc.tijd || ""}</div>
