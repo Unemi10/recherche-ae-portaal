@@ -3123,6 +3123,9 @@ function renderOpleidingsHistoriek(session){
   });
   return wrap;
 }
+// Slotje vóór een (nog) niet-toegankelijk subtabblad (zie subtabs.forEach hieronder) — zelfde
+// SVG-lijnstijl als de rest van de app (vgl. MELDINGENBEL_SVG) i.p.v. het vorige emoji-slotje.
+const OPLEIDING_SLOT_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12" style="vertical-align:-1px;margin-right:4px" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
 function renderRechercheOpleidingenBlok(session, metDivider){
   // Opleidingshistoriek: losstaand van een specifieke rubriek, dus een eigen view-vlag i.p.v.
   // opleidingRubriek &mdash; enkel bereikbaar voor Leiding (magOpleidingenBeheren); een rechtstreekse
@@ -3204,7 +3207,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     }
     const tabBar = detail.querySelector("#opleidingSubtabs");
     subtabs.forEach(t => {
-      const b = el(`<button class="navlink" style="padding:10px 14px;${view.opleidingSubtab === t.key ? "color:var(--text);border-bottom:2px solid var(--gold)" : ""}">${t.open ? "" : "&#128274; "}${t.label}</button>`);
+      const b = el(`<button class="navlink" style="padding:10px 14px;${view.opleidingSubtab === t.key ? "color:var(--text);border-bottom:2px solid var(--gold)" : ""}">${t.open ? "" : OPLEIDING_SLOT_SVG}${t.label}</button>`);
       b.addEventListener("click", () => go("opleidingen", { opleidingRubriek: actieveRubriek.key, opleidingSubtab: t.key }));
       tabBar.appendChild(b);
     });
