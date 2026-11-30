@@ -1231,6 +1231,12 @@ const RECHERCHE_ROL_RANG = { opleiding: 0, lid: 1, hoofdrechercheur: 2, leiding:
 // praktijkevaluatie kent Leiding de echte rol/specialisatie toe. Voor "basis" is de kandidaatstatus
 // gewoon de bestaande rol "opleiding" (de standaardrol bij toetreding tot de Recherche); voor de
 // specialisaties (obn/csi/go) is dat het aparte kandidaatSpecialisaties-veld hieronder.
+// Houdt bij voor welke examenpogingen de eenmalige "resultaten beschikbaar"-banner al getoond is
+// TIJDENS DEZE BROWSERSESSIE. Nodig omdat het markeren van kandidaatGezien (DB.save) een Firestore-
+// rondje triggert dat enkele ms later een automatische re-render veroorzaakt (zie onSnapshot); zonder
+// deze lokale set zou de banner daardoor meteen weer verdwijnen voor de kandidaat ze kon lezen. Bij
+// een volgend bezoek (nieuwe paginalaad) beslist enkel het opgeslagen kandidaatGezien-veld nog.
+const resultatenBannerGetoond = new Set();
 const RECHERCHE_OPLEIDING_RUBRIEKEN = [
   { key: "basis", titel: "Basisopleiding rechercheur", type: "basis" },
   { key: "obn", titel: "Opleiding OBN", type: "specialisatie", specialisatie: "OBN" },
@@ -1279,10 +1285,10 @@ function ensureOpleidingRecord(m, rubriekKey){
 // Fase van deze sessie binnen een rubriek, bepaalt welke van de 3 onderdelen (Examen/Handleiding/
 // Resultaten) toegankelijk zijn op de detailpagina. De admin zonder eigen Recherche-toewijzing
 // wordt behandeld als "behaald" (ziet alles), net als overal elders in de app. Naast "behaald",
-// "kandidaat" en "geen-toegang" (fase 1) komen er hier twee extra tussenfases bij, telkens na het
-// indienen van een theoretisch examen: "wacht-op-verwerking" (Leiding moet nog bevestigen, zie
-// fase 3) en "niet-geslaagd-wacht-herkansing" (Leiding heeft een herkansingsdatum ingesteld die nog
-// niet bereikt is).
+// "kandidaat" en "geen-toegang" (fase 1) zijn er drie tussenfases, telkens na het indienen van een
+// theoretisch examen: "wacht-op-verwerking" (Leiding moet nog bevestigen), "niet-geslaagd-wacht-
+// herkansing" (Leiding heeft een herkansingsdatum ingesteld die nog niet bereikt is) en
+// "theorie-geslaagd" (theorie behaald, wacht op praktijkevaluatie &mdash; zie fase 4).
 function rechercheOpleidingFase(session, rubriek){
   if (isAdmin(session) && !toewijzingVoorEenheid(session, "recherche")) return "behaald";
   if (rechercheRubriekIsBehaald(session, rubriek)) return "behaald";
@@ -1290,9 +1296,26 @@ function rechercheOpleidingFase(session, rubriek){
   const liveM = db.members.find(x => x.id === session.id);
   const rec = opleidingRecord(liveM, rubriek.key);
   const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
-  if (laatste && !laatste.gecontroleerdOp) return "wacht-op-verwerking";
-  if (laatste && laatste.gecontroleerdOp && !laatste.geslaagd && laatste.herkansingVanaf && dateSortKey(nuAlsDatum()) < dateSortKey(laatste.herkansingVanaf)) return "niet-geslaagd-wacht-herkansing";
-  return "kandidaat";
+  if (!laatste) return "kandidaat";
+  if (!laatste.gecontroleerdOp) return "wacht-op-verwerking";
+  if (!laatste.geslaagd){
+    if (laatste.herkansingVanaf && dateSortKey(nuAlsDatum()) < dateSortKey(laatste.herkansingVanaf)) return "niet-geslaagd-wacht-herkansing";
+    return "kandidaat";
+  }
+  return "theorie-geslaagd";
+}
+// Alle nog niet verwerkte (ingediende, maar nog niet door Leiding bevestigde) examenpogingen,
+// over alle rubrieken en Recherche-leden heen &mdash; gebruikt voor de telbadge in de hoofdnavigatie
+// en kan later ook per rubriek gefilterd worden (zie renderOpenstaandeExamens).
+function openstaandeExamenControles(session){
+  if (!magOpleidingenBeheren(session)) return [];
+  const result = [];
+  zichtbareLedenVanEenheid("recherche").forEach(m => {
+    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+      opleidingRecord(m, r.key).pogingen.forEach(p => { if (!p.gecontroleerdOp) result.push({ member: m, rubriek: r, poging: p }); });
+    });
+  });
+  return result;
 }
 // Vaste slaagdrempel voor elk theoretisch examen (zie opbouw-gesprek met Leiding): 60%.
 const EXAMEN_SLAAGDREMPEL = 60;
@@ -1544,7 +1567,11 @@ function renderNav(){
   if (session){
     items.push({ key: "dossiers", label: "Dossiers" });
     items.push({ key: "agenda", label: "Agenda" });
-    items.push({ key: "opleidingen", label: "Opleidingen" });
+    // Telbadge op "Opleidingen" voor Leiding (enkel "Leiding", zie magOpleidingenBeheren): aantal
+    // ingediende theoretische examens dat nog gecontroleerd/bevestigd moet worden, over alle
+    // Recherche-rubrieken heen.
+    const nOpenstaandeExamens = openstaandeExamenControles(session).length;
+    items.push({ key: "opleidingen", label: "Opleidingen" + (nOpenstaandeExamens ? ` (${nOpenstaandeExamens})` : "") });
     // "Meldingen": enkel voor AE (daar komen de bijstandsaanvragen van de recherche binnen),
     // met het aantal nog niet-behandelde aanvragen als telbadge, zodat AE-leiding meteen ziet
     // of er iets openstaat zonder de tab te moeten openen.
@@ -2433,11 +2460,104 @@ function openExamenVraagForm(rubriek, vraagId){
   });
 }
 // Examenvragenbeheer + instellingen voor een specialisatierubriek (Leiding-only).
+// Lijst van nog niet verwerkte (ingediende, maar nog niet door Leiding bevestigde) examenpogingen
+// voor deze ene rubriek &mdash; bovenaan het beheerscherm, zodat Leiding meteen ziet wie er wacht.
+function renderOpenstaandeExamens(rubriek){
+  const openstaande = zichtbareLedenVanEenheid("recherche").flatMap(m =>
+    opleidingRecord(m, rubriek.key).pogingen
+      .filter(p => !p.gecontroleerdOp)
+      .map(p => ({ member: m, poging: p }))
+  );
+  if (!openstaande.length) return el(`<div></div>`);
+  const wrap = el(`
+    <div class="card" style="margin-bottom:16px;border-color:var(--gold)">
+      <div class="section-title" style="margin-bottom:10px">Openstaande examens (${openstaande.length})</div>
+      <div id="openstaandeLijst" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+  `);
+  const lijst = wrap.querySelector("#openstaandeLijst");
+  openstaande.forEach(({ member, poging }) => {
+    const row = el(`
+      <div class="row">
+        <div>
+          <div style="font-weight:600">${escapeHtml(member.naam || member.id)}</div>
+          <div class="muted" style="font-size:12px">Ingediend op ${poging.afgelegdOp}</div>
+        </div>
+        <button class="btn btn-gold btn-sm">Controleren</button>
+      </div>
+    `);
+    row.querySelector("button").addEventListener("click", () => openExamenControleForm(rubriek, member.id, poging.id));
+    lijst.appendChild(row);
+  });
+  return wrap;
+}
+// Controlemodal voor Leiding: toont alle vragen met het gegeven antwoord, het juiste antwoord en de
+// eindscore, en vereist een expliciete bevestiging. Bij "niet geslaagd" is een herkansingsdatum
+// verplicht in te vullen voor de bevestiging mogelijk is (Leiding kiest deze datum zelf per geval).
+function openExamenControleForm(rubriek, memberId, pogingId){
+  const m = db.members.find(x => x.id === memberId);
+  if (!m) return;
+  const rec = opleidingRecord(m, rubriek.key);
+  const poging = rec.pogingen.find(p => p.id === pogingId);
+  if (!poging) return;
+  const vragenHtml = poging.vragen.map((v, i) => `
+    <div class="card" style="margin-bottom:8px">
+      <div style="font-weight:600;margin-bottom:8px">${i + 1}. ${escapeHtml(v.vraag)}</div>
+      ${v.opties.map((o, oi) => {
+        const isJuist = oi === v.juisteIndex;
+        const isGegeven = oi === v.gegevenIndex;
+        let kleur = "var(--muted)";
+        if (isJuist) kleur = "var(--green)";
+        else if (isGegeven) kleur = "#e05f5f";
+        return `<div style="font-size:12px;color:${kleur};${isJuist || isGegeven ? "font-weight:700" : ""}">${isJuist ? "&#10003; " : (isGegeven ? "&#10007; " : "")}${escapeHtml(o)}${isGegeven && !isJuist ? " (gegeven antwoord)" : ""}</div>`;
+      }).join("")}
+      ${v.gegevenIndex === null || v.gegevenIndex === undefined ? `<div style="font-size:12px;color:#e05f5f;margin-top:4px">Niet beantwoord</div>` : ""}
+    </div>
+  `).join("");
+  openModal(`
+    <div id="examenControleBody">
+      <div class="section-title" style="margin-bottom:10px">${rubriek.titel} &mdash; examen van ${escapeHtml(m.naam || m.id)}</div>
+      <div class="card" style="margin-bottom:14px;display:flex;gap:24px">
+        <div><div class="muted" style="font-size:11px">Score</div><div style="font-weight:700;font-size:16px">${poging.percentage}%</div></div>
+        <div><div class="muted" style="font-size:11px">Resultaat</div><div style="font-weight:700;font-size:16px;color:${poging.geslaagd ? "var(--green)" : "#e05f5f"}">${poging.geslaagd ? "Geslaagd" : "Niet geslaagd"}</div></div>
+        <div><div class="muted" style="font-size:11px">Afgelegd op</div><div style="font-weight:700;font-size:16px">${poging.afgelegdOp}</div></div>
+      </div>
+      ${vragenHtml}
+      ${!poging.geslaagd ? `
+        <div class="field" style="margin-top:10px"><label>Herkansing mogelijk vanaf</label><input id="fHerkansing" placeholder="DD/MM/JJJJ"></div>
+        <div id="herkansingError" style="display:none;margin-bottom:6px;color:#e05f5f;font-size:12px">Vul een geldige datum in.</div>
+      ` : ""}
+      <button class="btn btn-gold" id="bevestigExamenBtn" style="margin-top:10px">Bevestigen</button>
+    </div>
+  `, true);
+  document.getElementById("bevestigExamenBtn").addEventListener("click", () => {
+    let herkansingVanaf = null;
+    if (!poging.geslaagd){
+      const inputEl = document.getElementById("fHerkansing");
+      const val = inputEl.value.trim();
+      if (!val || !datumIsGeldig(val) || val === ""){
+        document.getElementById("herkansingError").style.display = "block";
+        return;
+      }
+      herkansingVanaf = val;
+    }
+    confirmModal(`Resultaat bevestigen (${poging.geslaagd ? "geslaagd" : "niet geslaagd"})? De kandidaat krijgt hierna toegang tot de resultaten.`, () => {
+      poging.gecontroleerdDoor = getSession().naam || getSession().id;
+      poging.gecontroleerdOp = nuAlsDatumTijd();
+      if (herkansingVanaf) poging.herkansingVanaf = herkansingVanaf;
+      logActiviteit(getSession(), `Theoretisch examen ${rubriek.titel} van ${m.naam || m.id} bevestigd (${poging.geslaagd ? "geslaagd" : "niet geslaagd"})`);
+      DB.save(db);
+      closeModal();
+      render();
+    }, "Bevestigen", "positief");
+  });
+}
 function renderExamenVragenBeheer(rubriek){
   const vragen = db.examenVragen[rubriek.key] || [];
   const instelling = examenInstellingVoorRubriek(rubriek.key);
   const wrap = el(`
     <div>
+      <div id="openstaandeExamensSlot"></div>
       <div class="card" style="margin-bottom:16px">
         <div class="section-title" style="margin-bottom:10px">Instellingen</div>
         <div class="field" style="max-width:220px"><label>Tijdslimiet (minuten)</label><input id="fTijdslimiet" type="number" min="1" value="${instelling.tijdslimietMinuten}"></div>
@@ -2449,6 +2569,7 @@ function renderExamenVragenBeheer(rubriek){
       <div id="vragenLijst"></div>
     </div>
   `);
+  wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
   wrap.querySelector("#saveInstellingBtn").addEventListener("click", () => {
     const n = Math.max(1, Number(document.getElementById("fTijdslimiet").value) || 20);
     db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n };
@@ -2508,7 +2629,10 @@ function dienExamenIn(rubriek, liveM, rec, antwoorden){
     geslaagd: resultaat.geslaagd,
     gecontroleerdDoor: null,
     gecontroleerdOp: null,
-    herkansingVanaf: null
+    herkansingVanaf: null,
+    // Blijft false tot de kandidaat de Resultaten-pagina één keer bekeken heeft ná bevestiging door
+    // Leiding; stuurt de eenmalige "resultaten beschikbaar"-banner (zie renderRechercheOpleidingenBlok).
+    kandidaatGezien: false
   });
   rec.actieveSessie = null;
   logActiviteit(getSession(), `Theoretisch examen ${rubriek.titel} ingediend, wacht op verwerking door Leiding`);
@@ -2646,16 +2770,22 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       detailLopend.querySelector("#examenAfnameSlot").appendChild(renderExamenAfleggen(actieveRubriek, session));
       return detailLopend;
     }
-    // Examen is enkel zinvol zolang je kandidaat bent; Handleiding/Resultaten enkel zodra behaald.
-    // Leiding (magOpleidingenBeheren) ziet alle 3 altijd open, los van de eigen fase, want die moet
-    // kunnen beheren ongeacht of ze zelf deze specialisatie al hebben.
+    // Examen is enkel zinvol zolang je kandidaat bent; Handleiding/Resultaten komen al vrij zodra het
+    // theoretisch examen door Leiding bevestigd is &mdash; geslaagd of niet geslaagd, want de kandidaat
+    // mag na bevestiging hoe dan ook zijn resultaat en (bij geslaagd, als naslagwerk) de handleiding
+    // raadplegen; enkel het Examen zelf blijft dan nog (tijdelijk of definitief) vergrendeld. Leiding
+    // (magOpleidingenBeheren) ziet alle 3 altijd open, los van de eigen fase, want die moet kunnen
+    // beheren ongeacht of ze zelf deze specialisatie al hebben.
+    const theorieKlaar = fase === "behaald" || fase === "theorie-geslaagd" || fase === "niet-geslaagd-wacht-herkansing";
     const subtabs = [
       { key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren },
-      { key: "handleiding", label: "Opleiding / Handleiding", open: fase === "behaald" || kanBeheren },
-      { key: "resultaten", label: "Resultaten", open: fase === "behaald" || kanBeheren }
+      { key: "handleiding", label: "Opleiding / Handleiding", open: theorieKlaar || kanBeheren },
+      { key: "resultaten", label: "Resultaten", open: theorieKlaar || kanBeheren }
     ];
     if (!view.opleidingSubtab || !subtabs.some(t => t.key === view.opleidingSubtab)){
-      view.opleidingSubtab = fase === "behaald" ? "handleiding" : "examen";
+      if (fase === "behaald") view.opleidingSubtab = "handleiding";
+      else if (fase === "theorie-geslaagd" || fase === "niet-geslaagd-wacht-herkansing") view.opleidingSubtab = "resultaten";
+      else view.opleidingSubtab = "examen";
     }
     const detail = el(`
       <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
@@ -2688,6 +2818,8 @@ function renderRechercheOpleidingenBlok(session, metDivider){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Uw examen werd ingediend en wacht op verwerking door Leiding.</div></div>`));
       } else if (fase === "niet-geslaagd-wacht-herkansing"){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Een nieuwe poging is nog niet mogelijk. Raadpleeg de Resultaten voor de datum waarop een herkansing kan.</div></div>`));
+      } else if (fase === "theorie-geslaagd"){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is reeds geslaagd. Raadpleeg de Resultaten; de praktijkevaluatie volgt via Leiding.</div></div>`));
       } else {
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is niet (meer) van toepassing &mdash; deze rubriek is al behaald.</div></div>`));
       }
@@ -2707,8 +2839,46 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     } else if (huidigeTab.key === "resultaten"){
       if (!huidigeTab.open){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Resultaten worden zichtbaar na het afleggen en verwerken van het theoretisch examen.</div></div>`));
+      } else if (kanBeheren && !liveM){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Resultaten zijn per kandidaat te raadplegen via diens opleidingshistoriek.</div></div>`));
       } else {
-        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Nog geen examenresultaten geregistreerd.</div></div>`));
+        // liveM is hier altijd gekend (theorieKlaar is enkel bereikbaar voor een kandidaat/lid met
+        // minstens één gecontroleerde poging) &mdash; behalve voor Leiding die zelf geen kandidaat is,
+        // hierboven al afgehandeld.
+        const rec = liveM ? opleidingRecord(liveM, actieveRubriek.key) : { pogingen: [] };
+        const gecontroleerd = rec.pogingen.filter(p => p.gecontroleerdOp);
+        const laatste = gecontroleerd.length ? gecontroleerd[gecontroleerd.length - 1] : null;
+        if (!laatste){
+          content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Nog geen examenresultaten geregistreerd.</div></div>`));
+        } else {
+          const toonBanner = !kanBeheren && (!laatste.kandidaatGezien || resultatenBannerGetoond.has(laatste.id));
+          const banner = toonBanner
+            ? `<div class="card" style="margin-bottom:14px;border-color:var(--gold)">De resultaten van uw examen zijn beschikbaar.</div>`
+            : "";
+          const resultaatHtml = el(`
+            <div>
+              ${banner}
+              <div class="card">
+                <div style="display:flex;gap:24px;flex-wrap:wrap">
+                  <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${laatste.geslaagd ? "var(--green)" : "#e05f5f"}">${laatste.geslaagd ? "Geslaagd" : "Niet geslaagd"}</div></div>
+                  <div><div class="muted" style="font-size:11px">Score</div><div style="font-weight:700;font-size:16px">${laatste.percentage}%</div></div>
+                  <div><div class="muted" style="font-size:11px">Datum van aflegging</div><div style="font-weight:700;font-size:16px">${laatste.afgelegdOp}</div></div>
+                  ${!laatste.geslaagd && laatste.herkansingVanaf ? `<div><div class="muted" style="font-size:11px">Herkansing mogelijk vanaf</div><div style="font-weight:700;font-size:16px">${laatste.herkansingVanaf}</div></div>` : ""}
+                </div>
+              </div>
+            </div>
+          `);
+          content.appendChild(resultaatHtml);
+          if (!kanBeheren && !laatste.kandidaatGezien){
+            // Blijft nog even in de set staan na het opslaan: DB.save triggert enkele ms later een
+            // automatische re-render (via onSnapshot) met de nu al opgeslagen kandidaatGezien=true,
+            // wat de banner anders meteen weer zou laten verdwijnen voor de kandidaat ze kon lezen.
+            resultatenBannerGetoond.add(laatste.id);
+            setTimeout(() => resultatenBannerGetoond.delete(laatste.id), 3000);
+            laatste.kandidaatGezien = true;
+            DB.save(db);
+          }
+        }
       }
     }
     return detail;
