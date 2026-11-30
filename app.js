@@ -240,6 +240,13 @@ function migrateDb(data){
       }];
       delete m.eenheid; delete m.afdeling; delete m.rol; delete m.specialisaties; delete m.callsign;
     }
+    // "Piloot (Dava)" heet voortaan "Piloot (DAFA)"; een lid dat deze specialisatie al had
+    // aangevinkt vóór de naamswijziging, krijgt hier eenmalig de nieuwe naam op dezelfde plek.
+    m.toewijzingen.forEach(t => {
+      if (t.specialisaties && t.specialisaties.includes("Piloot (Dava)")){
+        t.specialisaties = t.specialisaties.map(s => s === "Piloot (Dava)" ? "Piloot (DAFA)" : s);
+      }
+    });
   });
   // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
   // zichtbaar/bewerkbaar voor leden van diezelfde eenheid (zie renderDossierLijst/renderApp).
