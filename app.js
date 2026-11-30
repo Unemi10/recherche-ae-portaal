@@ -1556,9 +1556,14 @@ function memberLabel(id){
 function dossier(id){ return db.dossiers.find(d => d.id === id); }
 
 /* ---------------- modal ---------------- */
-function openModal(innerHtml, wide){
+// opts.geenWijzigingen: true voor een modal die enkel toont/leest (bv. een document bekijken) en
+// dus geen eigen invoerveld heeft waarvan de inhoud verloren kan gaan &mdash; zie
+// sluitModalMetBevestiging hieronder, die op basis hiervan de Esc-bevestiging overslaat. Standaard
+// false (dus WEL de bevestiging tonen), want verreweg de meeste modals zijn formulieren.
+function openModal(innerHtml, wide, opts){
   const root = document.getElementById("modal-root");
   root.innerHTML = "";
+  root.dataset.geenWijzigingen = (opts && opts.geenWijzigingen) ? "1" : "";
   // Bewust GEEN klik-naast-het-kader-sluit-de-modal meer: bij een formulier (bv. een document
   // opmaken) zorgde dat ervoor dat één verkeerde klik alle nog niet-opgeslagen invoer deed
   // verliezen. Sluiten kan voortaan enkel bewust: via het kruisje (modal-close) of een
@@ -1566,7 +1571,11 @@ function openModal(innerHtml, wide){
   const backdrop = el(`<div class="modal-backdrop"><div class="modal ${wide ? "wide" : ""}">${innerHtml}</div></div>`);
   root.appendChild(backdrop);
 }
-function closeModal(){ document.getElementById("modal-root").innerHTML = ""; }
+function closeModal(){
+  const root = document.getElementById("modal-root");
+  root.innerHTML = "";
+  root.dataset.geenWijzigingen = "";
+}
 // Toont een klein, los popupje bovenop een eventueel al openstaand formulier (bv. de
 // standaardtekst van de rechten bij een verhoor), zonder dat openstaande modal/formulier
 // (met zijn nog niet-opgeslagen invoer) daarbij verloren gaat: dit hangt, anders dan
@@ -1595,6 +1604,9 @@ function sluitModalMetBevestiging(){
   const annulerenBtn = document.getElementById("cancelConfirmBtn");
   if (annulerenBtn && document.getElementById("doConfirmBtn")){ annulerenBtn.click(); return; }
   if (document.querySelector(".modal-backdrop[style*='z-index:200']")) return; // infopopup vangt Esc hieronder zelf al af
+  // Pure "bekijk"-modal (zie openModal/opts.geenWijzigingen) zonder eigen invoerveld: niets om te
+  // verliezen, dus meteen sluiten zonder bevestiging (bv. een document gewoon openen om te lezen).
+  if (root.dataset.geenWijzigingen === "1"){ closeModal(); return; }
   const overlay = el(`<div class="modal-backdrop" style="z-index:200">
     <div class="modal">
       <div class="modal-head"><h2>Venster sluiten?</h2><button class="modal-close" id="escSluitClose">&times;</button></div>
@@ -4695,7 +4707,7 @@ function openDocDetail(doc, dossierObj, session){
         ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
-    `, true);
+    `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     wireAanvullingenKnoppen(doc, dossierObj, session);
@@ -4741,7 +4753,7 @@ function openDocDetail(doc, dossierObj, session){
         ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
-    `, true);
+    `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     wireAanvullingenKnoppen(doc, dossierObj, session);
@@ -4798,7 +4810,7 @@ function openDocDetail(doc, dossierObj, session){
         ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
-    `, true);
+    `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     wireAanvullingenKnoppen(doc, dossierObj, session);
@@ -4849,7 +4861,7 @@ function openDocDetail(doc, dossierObj, session){
         </div>
       </div>
       ${canEdit ? `<div style="display:flex;gap:10px;margin-top:16px"><button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button></div>` : ""}
-    `, true);
+    `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     if (canEdit){
@@ -4907,7 +4919,7 @@ function openDocDetail(doc, dossierObj, session){
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button>` : ""}
         ${canEdit ? `<button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
       </div>
-    `, true);
+    `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     if (isBijstandDoc){
@@ -4947,7 +4959,7 @@ function openDocDetail(doc, dossierObj, session){
     <div style="font-size:13px;margin-bottom:10px">${doc.titel}</div>
     <div class="muted" style="font-size:12px;margin-bottom:16px">${datumTijdHtml(doc)} &middot; ${doc.auteur || ""}</div>
     ${linkBlock}
-  `);
+  `, false, { geenWijzigingen: !canEdit });
   document.getElementById("mClose").addEventListener("click", closeModal);
   if (canEdit){
     document.getElementById("saveLink").addEventListener("click", () => {
@@ -5337,7 +5349,7 @@ function openDocTypePicker(dossierObj, session){
     <div style="display:flex;flex-direction:column;gap:8px">
       ${options.map(o => `<button class="btn btn-ghost" data-t="${o.type}" data-k="${o.kind}" style="justify-content:flex-start">${o.label}</button>`).join("")}
     </div>
-  `);
+  `, false, { geenWijzigingen: true });
   document.getElementById("mClose").addEventListener("click", closeModal);
   document.querySelectorAll("[data-t]").forEach(btn => btn.addEventListener("click", () => {
     const type = btn.dataset.t, kind = btn.dataset.k;
