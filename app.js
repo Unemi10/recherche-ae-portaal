@@ -2634,6 +2634,11 @@ function openExamenVraagForm(rubriek, vraagId){
 // Examenvragenbeheer + instellingen voor een specialisatierubriek (Leiding-only).
 // Lijst van nog niet verwerkte (ingediende, maar nog niet door Leiding bevestigde) examenpogingen
 // voor deze ene rubriek &mdash; bovenaan het beheerscherm, zodat Leiding meteen ziet wie er wacht.
+// Vink/kruis vóór een antwoordoptie (juist/fout, zie hieronder en renderExamenVragenBeheer) — SVG
+// i.p.v. de vorige &#10003;/&#10007;-tekentjes, zelfde lijnstijl als de rest van de app. Neemt de
+// tekstkleur van het omringende element over (stroke="currentColor").
+const CHECK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="12" height="12" style="vertical-align:-1px;margin-right:3px" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+const CROSS_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="12" height="12" style="vertical-align:-1px;margin-right:3px" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 function renderOpenstaandeExamens(rubriek){
   const openstaande = zichtbareLedenVanEenheid("recherche").flatMap(m =>
     opleidingRecord(m, rubriek.key).pogingen
@@ -2681,7 +2686,7 @@ function openExamenControleForm(rubriek, memberId, pogingId){
         let kleur = "var(--muted)";
         if (isJuist) kleur = "var(--green)";
         else if (isGegeven) kleur = "#e05f5f";
-        return `<div style="font-size:12px;color:${kleur};${isJuist || isGegeven ? "font-weight:700" : ""}">${isJuist ? "&#10003; " : (isGegeven ? "&#10007; " : "")}${escapeHtml(o)}${isGegeven && !isJuist ? " (gegeven antwoord)" : ""}</div>`;
+        return `<div style="font-size:12px;color:${kleur};${isJuist || isGegeven ? "font-weight:700" : ""}">${isJuist ? CHECK_SVG : (isGegeven ? CROSS_SVG : "")}${escapeHtml(o)}${isGegeven && !isJuist ? " (gegeven antwoord)" : ""}</div>`;
       }).join("")}
       ${v.gegevenIndex === null || v.gegevenIndex === undefined ? `<div style="font-size:12px;color:#e05f5f;margin-top:4px">Niet beantwoord</div>` : ""}
     </div>
@@ -2882,7 +2887,7 @@ function renderExamenVragenBeheer(rubriek){
     const row = el(`
       <div class="card" style="margin-bottom:8px">
         <div style="font-weight:600;margin-bottom:6px">${idx + 1}. ${escapeHtml(v.vraag)}</div>
-        ${v.opties.map((o, oi) => `<div style="font-size:12px;${oi === v.juisteIndex ? "color:var(--green);font-weight:700" : "color:var(--muted)"}">${oi === v.juisteIndex ? "&#10003; " : ""}${escapeHtml(o)}</div>`).join("")}
+        ${v.opties.map((o, oi) => `<div style="font-size:12px;${oi === v.juisteIndex ? "color:var(--green);font-weight:700" : "color:var(--muted)"}">${oi === v.juisteIndex ? CHECK_SVG : ""}${escapeHtml(o)}</div>`).join("")}
         <div style="margin-top:8px;display:flex;gap:8px">
           <button class="btn btn-ghost btn-sm edit-vraag">Bewerken</button>
           <button class="btn btn-danger btn-sm del-vraag">Verwijderen</button>
@@ -4371,6 +4376,9 @@ function dossierTijdlijn(d, session, showAddButton){
   if (!d.documenten.length) wrap.appendChild(el(`<div class="muted" style="font-size:13px">Nog geen documenten in dit dossier.</div>`));
   return wrap;
 }
+// Placeholder-icoon in .persoonthumb (zie style.css) voor een betrokkene zonder foto — SVG i.p.v.
+// het vorige emoji-poppetje, zelfde lijnstijl als de rest van de app.
+const PERSOON_THUMB_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="22" height="22" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
 function dossierBetrokkenen(d, session){
   // Bewerken/verwijderen van een bestaande betrokkene is beperkt tot admin en leiding van de eigen
   // eenheid, maar elk ingelogd lid mag een nieuwe betrokkene toevoegen (bv. na een vaststelling of
@@ -4384,7 +4392,7 @@ function dossierBetrokkenen(d, session){
   if (!d.betrokkenen.length) wrap.appendChild(el(`<div class="muted" style="font-size:13px">Geen betrokkenen geregistreerd.</div>`));
   sortBetrokkenen(d.betrokkenen).forEach(b => {
     const row = el(`<div class="card" style="display:flex;gap:14px;align-items:flex-start;margin-bottom:8px">
-      <div class="persoonthumb">&#128100;</div>
+      <div class="persoonthumb">${PERSOON_THUMB_SVG}</div>
       <div style="flex:1">
         <div class="row" style="margin-bottom:0">
           <div><div style="font-weight:600;font-size:13px">${b.naam}</div><div class="muted" style="font-size:11px">${b.detail}</div></div>
@@ -4491,6 +4499,9 @@ function openBetrokkeneForm(d, betrokkene){
 // eigen eenheid mogen bewerken/verwijderen. Een voertuig kan gelinkt worden aan een betrokkene (op
 // naam, net zoals een document zijn auteur op naam bijhoudt &mdash; er bestaat geen apart
 // id-systeem voor betrokkenen).
+// Placeholder-icoon in .persoonthumb (zie style.css) voor een voertuig zonder foto — zelfde opzet
+// als PERSOON_THUMB_SVG hierboven.
+const VOERTUIG_THUMB_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="22" height="22" aria-hidden="true"><path d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>`;
 function dossierVoertuigen(d, session){
   const canEdit = magDossierBewerken(d, session);
   const dossierId = d.id;
@@ -4501,7 +4512,7 @@ function dossierVoertuigen(d, session){
   if (!d.voertuigen.length) wrap.appendChild(el(`<div class="muted" style="font-size:13px">Geen voertuigen geregistreerd.</div>`));
   d.voertuigen.forEach(v => {
     const row = el(`<div class="card" style="display:flex;gap:14px;align-items:flex-start;margin-bottom:8px">
-      <div class="persoonthumb">&#128663;</div>
+      <div class="persoonthumb">${VOERTUIG_THUMB_SVG}</div>
       <div style="flex:1">
         <div class="row" style="margin-bottom:0">
           <div><div style="font-weight:600;font-size:13px" class="mono">${v.kenteken || "&mdash;"}</div><div class="muted" style="font-size:11px">${v.merkModel}${v.kleur ? " &middot; " + v.kleur : ""}</div></div>
