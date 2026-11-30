@@ -2552,12 +2552,93 @@ function openExamenControleForm(rubriek, memberId, pogingId){
     }, "Bevestigen", "positief");
   });
 }
+// Praktijkstatus-labels (zie opleidingRecord().praktijk.status), gebruikt in zowel het
+// Leiding-beheerscherm hieronder als de latere opleidingshistoriek (fase 5).
+const PRAKTIJK_STATUS_LABEL = { gestart: "Gestart", lopende: "Lopende", geslaagd: "Geslaagd", "niet-geslaagd": "Niet geslaagd" };
+// Is de theorie voor dit lid (effectief, los van de sessie/viewer) geslaagd? Kijkt naar de laatst
+// gecontroleerde poging &mdash; zodra die geslaagd is, blijft dat zo (er komen geen nieuwe pogingen meer
+// bij zolang de kandidaat in de fase "theorie-geslaagd" zit, zie rechercheOpleidingFase).
+function theorieGeslaagdVoorLid(m, rubriek){
+  const rec = opleidingRecord(m, rubriek.key);
+  const gecontroleerd = rec.pogingen.filter(p => p.gecontroleerdOp);
+  const laatste = gecontroleerd.length ? gecontroleerd[gecontroleerd.length - 1] : null;
+  return !!(laatste && laatste.geslaagd);
+}
+// Specialisatie (of, bij de basisopleiding, de rol "Rechercheur") effectief toekennen. Pas mogelijk
+// nadat zowel de theorie als de praktijk geslaagd zijn (zie renderPraktijkEvaluatie, die deze functie
+// pas aanbiedt wanneer dat zo is). Na toekenning verdwijnt de kandidaatstatus vanzelf (de voorwaarde
+// in rechercheRubriekIsKandidaat is dan niet meer waar), terwijl de handleiding en het resultaat
+// raadpleegbaar blijven (rechercheRubriekIsBehaald is dan immers waar, dus fase "behaald").
+function kentRechercheRubriekToe(m, rubriek){
+  confirmModal(`${rubriek.titel} toekennen aan ${escapeHtml(m.naam)}? Dit kan niet ongedaan gemaakt worden vanaf hier.`, () => {
+    const t = toewijzingVoorEenheid(m, "recherche");
+    if (!t) return;
+    if (rubriek.type === "specialisatie"){
+      if (!Array.isArray(t.specialisaties)) t.specialisaties = [];
+      if (!t.specialisaties.includes(rubriek.specialisatie)) t.specialisaties.push(rubriek.specialisatie);
+      t.kandidaatSpecialisaties = (t.kandidaatSpecialisaties || []).filter(s => s !== rubriek.specialisatie);
+    } else if (rubriek.type === "basis" && t.rol === "opleiding"){
+      t.rol = "lid";
+    }
+    const rec = ensureOpleidingRecord(m, rubriek.key);
+    rec.toegekendOp = nuAlsDatum();
+    rec.toegekendDoor = getSession().naam || getSession().id;
+    logActiviteit(getSession(), `${rubriek.titel} toegekend aan ${m.naam}`);
+    DB.save(db);
+    render();
+  }, "Toekennen", "positief");
+}
+// Praktijkevaluatie-beheer voor Leiding: toont enkel kandidaten die de theorie al gehaald hebben en
+// nog niet de effectieve specialisatie (resp. rol) toegewezen kregen. Status wordt per kandidaat
+// bijgehouden (gestart/lopende/geslaagd/niet geslaagd); "Specialisatie toekennen" verschijnt pas
+// zodra de praktijk op "geslaagd" staat.
+function renderPraktijkEvaluatie(rubriek){
+  const kandidaten = zichtbareLedenVanEenheid("recherche").filter(m => {
+    const rec = opleidingRecord(m, rubriek.key);
+    return theorieGeslaagdVoorLid(m, rubriek) && !rec.toegekendOp;
+  });
+  if (!kandidaten.length) return el(`<div></div>`);
+  const wrap = el(`
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-title" style="margin-bottom:10px">Praktijkevaluatie</div>
+      <div id="praktijkLijst" style="display:flex;flex-direction:column;gap:10px"></div>
+    </div>
+  `);
+  const lijst = wrap.querySelector("#praktijkLijst");
+  kandidaten.forEach(m => {
+    const rec = ensureOpleidingRecord(m, rubriek.key);
+    const row = el(`
+      <div class="row" style="align-items:flex-start">
+        <div style="font-weight:600">${escapeHtml(m.naam)}</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <select class="praktijkStatusSelect" style="max-width:160px">
+            <option value="" ${!rec.praktijk.status ? "selected" : ""}>Nog niet gestart</option>
+            ${Object.entries(PRAKTIJK_STATUS_LABEL).map(([val, label]) => `<option value="${val}" ${rec.praktijk.status === val ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+          ${rec.praktijk.status === "geslaagd" ? `<button class="btn btn-gold btn-sm">Specialisatie toekennen</button>` : ""}
+        </div>
+      </div>
+    `);
+    row.querySelector(".praktijkStatusSelect").addEventListener("change", (e) => {
+      const nieuweStatus = e.target.value || null;
+      rec.praktijk = { status: nieuweStatus, datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id };
+      logActiviteit(getSession(), `Praktijkevaluatie ${rubriek.titel} van ${m.naam}: ${nieuweStatus ? PRAKTIJK_STATUS_LABEL[nieuweStatus] : "nog niet gestart"}`);
+      DB.save(db);
+      render();
+    });
+    const toekenBtn = row.querySelector("button");
+    if (toekenBtn) toekenBtn.addEventListener("click", () => kentRechercheRubriekToe(m, rubriek));
+    lijst.appendChild(row);
+  });
+  return wrap;
+}
 function renderExamenVragenBeheer(rubriek){
   const vragen = db.examenVragen[rubriek.key] || [];
   const instelling = examenInstellingVoorRubriek(rubriek.key);
   const wrap = el(`
     <div>
       <div id="openstaandeExamensSlot"></div>
+      <div id="praktijkEvaluatieSlot"></div>
       <div class="card" style="margin-bottom:16px">
         <div class="section-title" style="margin-bottom:10px">Instellingen</div>
         <div class="field" style="max-width:220px"><label>Tijdslimiet (minuten)</label><input id="fTijdslimiet" type="number" min="1" value="${instelling.tijdslimietMinuten}"></div>
@@ -2570,6 +2651,7 @@ function renderExamenVragenBeheer(rubriek){
     </div>
   `);
   wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
+  wrap.querySelector("#praktijkEvaluatieSlot").appendChild(renderPraktijkEvaluatie(rubriek));
   wrap.querySelector("#saveInstellingBtn").addEventListener("click", () => {
     const n = Math.max(1, Number(document.getElementById("fTijdslimiet").value) || 20);
     db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n };
@@ -2743,7 +2825,70 @@ function renderExamenAfleggen(rubriek, session){
 // niet klikbaar, met een korte uitleg waarom. Eenmaal geopend volgt de detailpagina met de 3
 // onderdelen (Theoretisch Examen / Opleiding-Handleiding / Resultaten), elk vergrendeld of niet
 // naargelang de fase van de sessie binnen deze rubriek (zie rechercheOpleidingFase).
+// Opleidingshistoriek (fase 5): enkel voor Leiding, los van één specifieke rubriek-pagina (zie
+// view.opleidingHistoriek hierboven), zodat alle 4 rubrieken in één overzicht raadpleegbaar zijn.
+// Eén tabel per rubriek, met telkens enkel de leden die er effectief gegevens voor hebben (minstens
+// één examenpoging, een praktijkregistratie, of een toekenning).
+function renderOpleidingsHistoriek(){
+  const wrap = el(`
+    <div>
+      <div class="section-title" style="margin-bottom:16px">LRD</div>
+      <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken" style="margin-bottom:16px">&larr; Terug naar opleidingen</button>
+      <div class="section-title" style="margin-bottom:16px;font-size:18px">Opleidingshistoriek</div>
+      <div id="historiekTabellen"></div>
+    </div>
+  `);
+  wrap.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
+  const container = wrap.querySelector("#historiekTabellen");
+  RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(rubriek => {
+    const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
+      const rec = m.opleidingen && m.opleidingen[rubriek.key];
+      return !!(rec && (rec.pogingen.length || rec.toegekendOp || (rec.praktijk && rec.praktijk.status)));
+    });
+    const tabel = el(`
+      <div style="margin-bottom:28px">
+        <div class="section-title" style="margin-bottom:12px">${rubriek.titel}</div>
+        <div class="card" style="padding:0;overflow:hidden">
+          <table class="simple">
+            <thead><tr><th>Naam</th><th>Datum examen</th><th>Score</th><th>Resultaat</th><th>Praktijk</th><th>Evaluator</th><th>Toegekend op</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    `);
+    const body = tabel.querySelector("tbody");
+    if (!leden.length){
+      body.appendChild(el(`<tr><td colspan="7" class="muted" style="font-size:13px">Nog geen gegevens voor deze rubriek.</td></tr>`));
+    } else {
+      leden.sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0)).forEach(m => {
+        const rec = m.opleidingen[rubriek.key];
+        const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
+        const resultaatLabel = !laatste ? "&mdash;" : (!laatste.gecontroleerdOp ? "In behandeling" : (laatste.geslaagd ? "Geslaagd" : "Niet geslaagd"));
+        const praktijkLabel = (rec.praktijk && rec.praktijk.status) ? `${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}${rec.praktijk.datum ? " (" + rec.praktijk.datum + ")" : ""}` : "&mdash;";
+        body.appendChild(el(`<tr>
+          <td style="font-weight:600">${escapeHtml(m.naam)}</td>
+          <td>${laatste ? laatste.afgelegdOp : "&mdash;"}</td>
+          <td>${laatste && laatste.gecontroleerdOp ? laatste.percentage + "%" : "&mdash;"}</td>
+          <td>${resultaatLabel}</td>
+          <td>${praktijkLabel}</td>
+          <td>${rec.praktijk && rec.praktijk.evaluator ? escapeHtml(rec.praktijk.evaluator) : "&mdash;"}</td>
+          <td>${rec.toegekendOp || "&mdash;"}</td>
+        </tr>`));
+      });
+    }
+    container.appendChild(tabel);
+  });
+  return wrap;
+}
 function renderRechercheOpleidingenBlok(session, metDivider){
+  // Opleidingshistoriek: losstaand van een specifieke rubriek, dus een eigen view-vlag i.p.v.
+  // opleidingRubriek &mdash; enkel bereikbaar voor Leiding (magOpleidingenBeheren); een rechtstreekse
+  // URL ernaartoe voor wie dat niet mag valt gewoon terug op de gewone tegeltjeslijst.
+  if (view.tab === "opleidingen" && view.opleidingHistoriek && magOpleidingenBeheren(session)){
+    const historiekWrap = el(`<div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}"></div>`);
+    historiekWrap.appendChild(renderOpleidingsHistoriek());
+    return historiekWrap;
+  }
   const gevraagdeRubriek = (view.tab === "opleidingen" && view.opleidingRubriek)
     ? RECHERCHE_OPLEIDING_RUBRIEKEN.find(r => r.key === view.opleidingRubriek)
     : null;
@@ -2894,12 +3039,17 @@ function renderRechercheOpleidingenBlok(session, metDivider){
         <div class="muted" style="font-size:12px">${magKlikken ? "Klik om te openen" : rechercheRubriekVereisteLabel(r)}</div>
       </div>`;
   };
+  const kanBeherenTegellijst = magOpleidingenBeheren(session);
   const wrap = el(`
     <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
-      <div class="section-title" style="margin-bottom:16px">LRD</div>
+      <div class="row" style="margin-bottom:16px">
+        <div class="section-title" style="margin:0">LRD</div>
+        ${kanBeherenTegellijst ? `<button class="btn btn-ghost btn-sm" id="opleidingHistoriekBtn">Opleidingshistoriek</button>` : ""}
+      </div>
       ${RECHERCHE_OPLEIDING_RUBRIEKEN.map(rubriekTileHtml).join("")}
     </div>
   `);
+  if (kanBeherenTegellijst) wrap.querySelector("#opleidingHistoriekBtn").addEventListener("click", () => go("opleidingen", { opleidingHistoriek: true }));
   wrap.querySelectorAll(".opleiding-rubriek-tile[data-klikbaar='1']").forEach(tile => {
     tile.addEventListener("click", () => go("opleidingen", { opleidingRubriek: tile.dataset.key }));
   });
