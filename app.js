@@ -2588,47 +2588,56 @@ function kentRechercheRubriekToe(m, rubriek){
     render();
   }, "Toekennen", "positief");
 }
-// Praktijkevaluatie-beheer voor Leiding: toont enkel kandidaten die de theorie al gehaald hebben en
-// nog niet de effectieve specialisatie (resp. rol) toegewezen kregen. Status wordt per kandidaat
-// bijgehouden (gestart/lopende/geslaagd/niet geslaagd); "Specialisatie toekennen" verschijnt pas
-// zodra de praktijk op "geslaagd" staat.
-function renderPraktijkEvaluatie(rubriek){
-  const kandidaten = zichtbareLedenVanEenheid("recherche").filter(m => {
+// Kandidaten die voor deze rubriek in de praktijkevaluatie-fase zitten: theorie behaald, nog niet
+// toegekend. Apart gezet (i.p.v. enkel in renderPraktijkEvaluatie zelf) zodat ook de subtab-label
+// (zie renderRechercheOpleidingenBlok) hetzelfde aantal kan tonen als telbadge.
+function praktijkKandidatenVoorRubriek(rubriek){
+  return zichtbareLedenVanEenheid("recherche").filter(m => {
     const rec = opleidingRecord(m, rubriek.key);
     return theorieGeslaagdVoorLid(m, rubriek) && !rec.toegekendOp;
   });
-  if (!kandidaten.length) return el(`<div></div>`);
-  const wrap = el(`
-    <div class="card" style="margin-bottom:16px">
-      <div class="section-title" style="margin-bottom:10px">Praktijkevaluatie</div>
-      <div id="praktijkLijst" style="display:flex;flex-direction:column;gap:10px"></div>
-    </div>
-  `);
-  const lijst = wrap.querySelector("#praktijkLijst");
+}
+// Praktijkevaluatie-beheer voor Leiding: eigen tabblad (zie renderRechercheOpleidingenBlok), los van
+// het Theoretisch Examen, want dit is een duidelijk aparte stap die pas relevant wordt nadat de
+// theorie al bevestigd is. Toont alle kandidaten die de theorie al gehaald hebben en nog niet de
+// effectieve specialisatie (resp. rol) toegewezen kregen. Status wordt per kandidaat bijgehouden
+// (gestart/lopende/geslaagd/niet geslaagd); "Specialisatie toekennen" verschijnt pas zodra de
+// praktijk op "geslaagd" staat.
+function renderPraktijkEvaluatie(rubriek){
+  const kandidaten = praktijkKandidatenVoorRubriek(rubriek);
+  const wrap = el(`<div></div>`);
+  if (!kandidaten.length){
+    wrap.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Geen kandidaten in de praktijkevaluatie voor deze rubriek op dit moment.</div></div>`));
+    return wrap;
+  }
   kandidaten.forEach(m => {
     const rec = ensureOpleidingRecord(m, rubriek.key);
-    const row = el(`
-      <div class="row" style="align-items:flex-start">
-        <div style="font-weight:600">${escapeHtml(m.naam)}</div>
-        <div style="display:flex;gap:8px;align-items:center">
-          <select class="praktijkStatusSelect" style="max-width:160px">
+    const kaart = el(`
+      <div class="card" style="margin-bottom:12px">
+        <div class="row" style="margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">
+          <div style="font-weight:700">${escapeHtml(m.naam)}</div>
+          <button class="btn btn-gold btn-sm" style="display:${rec.praktijk.status === "geslaagd" ? "inline-flex" : "none"}">Specialisatie toekennen</button>
+        </div>
+        <div class="field" style="max-width:220px;margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">
+          <label>Status praktijk</label>
+          <select class="praktijkStatusSelect">
             <option value="" ${!rec.praktijk.status ? "selected" : ""}>Nog niet gestart</option>
             ${Object.entries(PRAKTIJK_STATUS_LABEL).map(([val, label]) => `<option value="${val}" ${rec.praktijk.status === val ? "selected" : ""}>${label}</option>`).join("")}
           </select>
-          ${rec.praktijk.status === "geslaagd" ? `<button class="btn btn-gold btn-sm">Specialisatie toekennen</button>` : ""}
         </div>
+        <div class="muted praktijkMeta" style="font-size:12px;${rec.praktijk.evaluator ? "" : "display:none"}">Laatst bijgewerkt door ${escapeHtml(rec.praktijk.evaluator || "")} op ${rec.praktijk.datum || ""}</div>
       </div>
     `);
-    row.querySelector(".praktijkStatusSelect").addEventListener("change", (e) => {
+    kaart.querySelector(".praktijkStatusSelect").addEventListener("change", (e) => {
       const nieuweStatus = e.target.value || null;
       rec.praktijk = { status: nieuweStatus, datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id };
       logActiviteit(getSession(), `Praktijkevaluatie ${rubriek.titel} van ${m.naam}: ${nieuweStatus ? PRAKTIJK_STATUS_LABEL[nieuweStatus] : "nog niet gestart"}`);
       DB.save(db);
       render();
     });
-    const toekenBtn = row.querySelector("button");
-    if (toekenBtn) toekenBtn.addEventListener("click", () => kentRechercheRubriekToe(m, rubriek));
-    lijst.appendChild(row);
+    const toekenBtn = kaart.querySelector("button");
+    toekenBtn.addEventListener("click", () => kentRechercheRubriekToe(m, rubriek));
+    wrap.appendChild(kaart);
   });
   return wrap;
 }
@@ -2638,7 +2647,6 @@ function renderExamenVragenBeheer(rubriek){
   const wrap = el(`
     <div>
       <div id="openstaandeExamensSlot"></div>
-      <div id="praktijkEvaluatieSlot"></div>
       <div class="card" style="margin-bottom:16px">
         <div class="section-title" style="margin-bottom:10px">Instellingen</div>
         <div class="field" style="max-width:220px"><label>Tijdslimiet (minuten)</label><input id="fTijdslimiet" type="number" min="1" value="${instelling.tijdslimietMinuten}"></div>
@@ -2651,7 +2659,6 @@ function renderExamenVragenBeheer(rubriek){
     </div>
   `);
   wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
-  wrap.querySelector("#praktijkEvaluatieSlot").appendChild(renderPraktijkEvaluatie(rubriek));
   wrap.querySelector("#saveInstellingBtn").addEventListener("click", () => {
     const n = Math.max(1, Number(document.getElementById("fTijdslimiet").value) || 20);
     db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n };
@@ -2949,10 +2956,15 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     // die moet kunnen beheren ongeacht of ze zelf deze specialisatie al hebben.
     const handleidingKlaar = fase === "behaald" || fase === "theorie-geslaagd";
     const resultatenKlaar = handleidingKlaar || fase === "niet-geslaagd-wacht-herkansing";
+    // Praktijkevaluatie is pas relevant zodra de theorie behaald is (zelfde voorwaarde als Handleiding);
+    // het aantal kandidaten dat er nog in zit komt, enkel voor Leiding, als telbadge op de tab zelf te
+    // staan, zodat dit niet langer "verstopt" zit binnen het Theoretisch-Examen-tabblad.
+    const praktijkAantal = kanBeheren ? praktijkKandidatenVoorRubriek(actieveRubriek).length : 0;
     const subtabs = [
       { key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren },
       { key: "handleiding", label: "Opleiding / Handleiding", open: handleidingKlaar || kanBeheren },
-      { key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren }
+      { key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren },
+      { key: "praktijk", label: "Praktijkevaluatie" + (praktijkAantal ? ` (${praktijkAantal})` : ""), open: handleidingKlaar || kanBeheren }
     ];
     if (!view.opleidingSubtab || !subtabs.some(t => t.key === view.opleidingSubtab)){
       if (fase === "behaald") view.opleidingSubtab = "handleiding";
@@ -3051,6 +3063,26 @@ function renderRechercheOpleidingenBlok(session, metDivider){
             DB.save(db);
           }
         }
+      }
+    } else if (huidigeTab.key === "praktijk"){
+      if (!huidigeTab.open){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">De praktijkevaluatie komt beschikbaar zodra het theoretisch examen met succes is afgelegd.</div></div>`));
+      } else if (kanBeheren){
+        content.appendChild(renderPraktijkEvaluatie(actieveRubriek));
+      } else if (!liveM){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Praktijkevaluaties zijn per kandidaat te raadplegen via de opleidingshistoriek.</div></div>`));
+      } else {
+        const rec = opleidingRecord(liveM, actieveRubriek.key);
+        const status = rec.praktijk && rec.praktijk.status;
+        content.appendChild(el(`
+          <div class="card">
+            <div style="display:flex;gap:24px;flex-wrap:wrap">
+              <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px">${status ? PRAKTIJK_STATUS_LABEL[status] : "Nog niet gestart"}</div></div>
+              ${status ? `<div><div class="muted" style="font-size:11px">Datum</div><div style="font-weight:700;font-size:16px">${rec.praktijk.datum || "&mdash;"}</div></div>` : ""}
+              ${status ? `<div><div class="muted" style="font-size:11px">Evaluator</div><div style="font-weight:700;font-size:16px">${escapeHtml(rec.praktijk.evaluator || "")}</div></div>` : ""}
+            </div>
+          </div>
+        `));
       }
     }
     return detail;
