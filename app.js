@@ -2641,12 +2641,38 @@ function renderPraktijkEvaluatie(rubriek){
   });
   return wrap;
 }
+// Rechtstreekse toekenning voor de basisopleiding: geen praktijkevaluatie (zie subtabs hierboven),
+// dus zodra de theorie geslaagd is kan de rol "Rechercheur" meteen toegekend worden. Enkel gebruikt
+// voor rubriek.type === "basis" &mdash; de specialisaties lopen via renderPraktijkEvaluatie.
+function renderKlaarVoorToekenningBasis(rubriek){
+  const kandidaten = praktijkKandidatenVoorRubriek(rubriek);
+  if (!kandidaten.length) return el(`<div></div>`);
+  const wrap = el(`
+    <div class="card" style="margin-bottom:16px;border-color:var(--gold)">
+      <div class="section-title" style="margin-bottom:10px">Klaar voor toekenning (${kandidaten.length})</div>
+      <div id="toekenningLijst" style="display:flex;flex-direction:column;gap:8px"></div>
+    </div>
+  `);
+  const lijst = wrap.querySelector("#toekenningLijst");
+  kandidaten.forEach(m => {
+    const row = el(`
+      <div class="row">
+        <div style="font-weight:600">${escapeHtml(m.naam)}</div>
+        <button class="btn btn-gold btn-sm">Rol toekennen</button>
+      </div>
+    `);
+    row.querySelector("button").addEventListener("click", () => kentRechercheRubriekToe(m, rubriek));
+    lijst.appendChild(row);
+  });
+  return wrap;
+}
 function renderExamenVragenBeheer(rubriek){
   const vragen = db.examenVragen[rubriek.key] || [];
   const instelling = examenInstellingVoorRubriek(rubriek.key);
   const wrap = el(`
     <div>
       <div id="openstaandeExamensSlot"></div>
+      <div id="toekenningBasisSlot"></div>
       <div class="card" style="margin-bottom:16px">
         <div class="section-title" style="margin-bottom:10px">Instellingen</div>
         <div class="field" style="max-width:220px"><label>Tijdslimiet (minuten)</label><input id="fTijdslimiet" type="number" min="1" value="${instelling.tijdslimietMinuten}"></div>
@@ -2659,6 +2685,7 @@ function renderExamenVragenBeheer(rubriek){
     </div>
   `);
   wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
+  if (rubriek.type === "basis") wrap.querySelector("#toekenningBasisSlot").appendChild(renderKlaarVoorToekenningBasis(rubriek));
   wrap.querySelector("#saveInstellingBtn").addEventListener("click", () => {
     const n = Math.max(1, Number(document.getElementById("fTijdslimiet").value) || 20);
     db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n };
@@ -2959,13 +2986,19 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     // Praktijkevaluatie is pas relevant zodra de theorie behaald is (zelfde voorwaarde als Handleiding);
     // het aantal kandidaten dat er nog in zit komt, enkel voor Leiding, als telbadge op de tab zelf te
     // staan, zodat dit niet langer "verstopt" zit binnen het Theoretisch-Examen-tabblad.
-    const praktijkAantal = kanBeheren ? praktijkKandidatenVoorRubriek(actieveRubriek).length : 0;
+    // De basisopleiding rechercheur kent geen praktijkevaluatie (enkel een theoretisch examen,
+    // gevolgd door een rechtstreekse toekenning van de rol "Rechercheur") &mdash; dit tabblad bestaat
+    // daarom enkel voor de specialisatie-rubrieken (OBN/CSI/GO). Voor de basisopleiding gebeurt de
+    // toekenning rechtstreeks vanuit het Theoretisch-Examen-tabblad (zie renderExamenVragenBeheer).
+    const praktijkAantal = (kanBeheren && actieveRubriek.type === "specialisatie") ? praktijkKandidatenVoorRubriek(actieveRubriek).length : 0;
     const subtabs = [
       { key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren },
       { key: "handleiding", label: "Opleiding / Handleiding", open: handleidingKlaar || kanBeheren },
-      { key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren },
-      { key: "praktijk", label: "Praktijkevaluatie" + (praktijkAantal ? ` (${praktijkAantal})` : ""), open: handleidingKlaar || kanBeheren }
+      { key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren }
     ];
+    if (actieveRubriek.type === "specialisatie"){
+      subtabs.push({ key: "praktijk", label: "Praktijkevaluatie" + (praktijkAantal ? ` (${praktijkAantal})` : ""), open: handleidingKlaar || kanBeheren });
+    }
     if (!view.opleidingSubtab || !subtabs.some(t => t.key === view.opleidingSubtab)){
       if (fase === "behaald") view.opleidingSubtab = "handleiding";
       else if (fase === "theorie-geslaagd" || fase === "niet-geslaagd-wacht-herkansing") view.opleidingSubtab = "resultaten";
@@ -3003,7 +3036,8 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       } else if (fase === "niet-geslaagd-wacht-herkansing"){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Een nieuwe poging is nog niet mogelijk. Raadpleeg de Resultaten voor de datum waarop een herkansing kan.</div></div>`));
       } else if (fase === "theorie-geslaagd"){
-        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is reeds geslaagd. Raadpleeg de Resultaten; de praktijkevaluatie volgt via Leiding.</div></div>`));
+        const vervolgTekst = actieveRubriek.type === "basis" ? "de toekenning volgt via Leiding" : "de praktijkevaluatie volgt via Leiding";
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is reeds geslaagd. Raadpleeg de Resultaten; ${vervolgTekst}.</div></div>`));
       } else {
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is niet (meer) van toepassing &mdash; deze rubriek is al behaald.</div></div>`));
       }
