@@ -2829,7 +2829,29 @@ function renderExamenAfleggen(rubriek, session){
 // view.opleidingHistoriek hierboven), zodat alle 4 rubrieken in één overzicht raadpleegbaar zijn.
 // Eén tabel per rubriek, met telkens enkel de leden die er effectief gegevens voor hebben (minstens
 // één examenpoging, een praktijkregistratie, of een toekenning).
-function renderOpleidingsHistoriek(){
+// Verwijdert alle opleidingsgegevens van een lid voor één rubriek (examenpogingen, praktijk,
+// toekenning) en zet een eventueel al toegekende specialisatie/rol weer terug &mdash; enkel bedoeld
+// om testgegevens op te ruimen, dus bewust beperkt tot admin (zie renderOpleidingsHistoriek) en niet
+// tot "Leiding" in het algemeen.
+function verwijderOpleidingsRecord(m, rubriek){
+  confirmModal(`Alle opleidingsgegevens voor "${rubriek.titel}" van ${escapeHtml(m.naam)} verwijderen? Dit verwijdert examenpogingen, praktijkregistratie en een eventuele toekenning, en trekt een reeds toegekende specialisatie/rol terug in. Dit is enkel bedoeld om testgegevens op te ruimen en kan niet ongedaan gemaakt worden.`, () => {
+    const t = toewijzingVoorEenheid(m, "recherche");
+    if (t){
+      if (rubriek.type === "specialisatie"){
+        t.specialisaties = (t.specialisaties || []).filter(s => s !== rubriek.specialisatie);
+        t.kandidaatSpecialisaties = (t.kandidaatSpecialisaties || []).filter(s => s !== rubriek.specialisatie);
+      } else if (rubriek.type === "basis" && t.rol === "lid"){
+        t.rol = "opleiding";
+      }
+    }
+    if (m.opleidingen) delete m.opleidingen[rubriek.key];
+    logActiviteit(getSession(), `Opleidingsgegevens "${rubriek.titel}" van ${m.naam} verwijderd (opkuis testgegevens)`);
+    DB.save(db);
+    render();
+  });
+}
+function renderOpleidingsHistoriek(session){
+  const kanVerwijderen = isAdmin(session);
   const wrap = el(`
     <div>
       <div class="section-title" style="margin-bottom:16px">LRD</div>
@@ -2850,7 +2872,7 @@ function renderOpleidingsHistoriek(){
         <div class="section-title" style="margin-bottom:12px">${rubriek.titel}</div>
         <div class="card" style="padding:0;overflow:hidden">
           <table class="simple">
-            <thead><tr><th>Naam</th><th>Datum examen</th><th>Score</th><th>Resultaat</th><th>Praktijk</th><th>Evaluator</th><th>Toegekend op</th></tr></thead>
+            <thead><tr><th>Naam</th><th>Datum examen</th><th>Score</th><th>Resultaat</th><th>Praktijk</th><th>Evaluator</th><th>Toegekend op</th>${kanVerwijderen ? "<th></th>" : ""}</tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -2858,14 +2880,14 @@ function renderOpleidingsHistoriek(){
     `);
     const body = tabel.querySelector("tbody");
     if (!leden.length){
-      body.appendChild(el(`<tr><td colspan="7" class="muted" style="font-size:13px">Nog geen gegevens voor deze rubriek.</td></tr>`));
+      body.appendChild(el(`<tr><td colspan="${kanVerwijderen ? 8 : 7}" class="muted" style="font-size:13px">Nog geen gegevens voor deze rubriek.</td></tr>`));
     } else {
       leden.sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0)).forEach(m => {
         const rec = m.opleidingen[rubriek.key];
         const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
         const resultaatLabel = !laatste ? "&mdash;" : (!laatste.gecontroleerdOp ? "In behandeling" : (laatste.geslaagd ? "Geslaagd" : "Niet geslaagd"));
         const praktijkLabel = (rec.praktijk && rec.praktijk.status) ? `${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}${rec.praktijk.datum ? " (" + rec.praktijk.datum + ")" : ""}` : "&mdash;";
-        body.appendChild(el(`<tr>
+        const row = el(`<tr>
           <td style="font-weight:600">${escapeHtml(m.naam)}</td>
           <td>${laatste ? laatste.afgelegdOp : "&mdash;"}</td>
           <td>${laatste && laatste.gecontroleerdOp ? laatste.percentage + "%" : "&mdash;"}</td>
@@ -2873,7 +2895,10 @@ function renderOpleidingsHistoriek(){
           <td>${praktijkLabel}</td>
           <td>${rec.praktijk && rec.praktijk.evaluator ? escapeHtml(rec.praktijk.evaluator) : "&mdash;"}</td>
           <td>${rec.toegekendOp || "&mdash;"}</td>
-        </tr>`));
+          ${kanVerwijderen ? `<td><button class="btn btn-danger btn-sm verwijderHistoriekBtn">Verwijderen</button></td>` : ""}
+        </tr>`);
+        if (kanVerwijderen) row.querySelector(".verwijderHistoriekBtn").addEventListener("click", () => verwijderOpleidingsRecord(m, rubriek));
+        body.appendChild(row);
       });
     }
     container.appendChild(tabel);
@@ -2886,7 +2911,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
   // URL ernaartoe voor wie dat niet mag valt gewoon terug op de gewone tegeltjeslijst.
   if (view.tab === "opleidingen" && view.opleidingHistoriek && magOpleidingenBeheren(session)){
     const historiekWrap = el(`<div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}"></div>`);
-    historiekWrap.appendChild(renderOpleidingsHistoriek());
+    historiekWrap.appendChild(renderOpleidingsHistoriek(session));
     return historiekWrap;
   }
   const gevraagdeRubriek = (view.tab === "opleidingen" && view.opleidingRubriek)
@@ -2915,17 +2940,19 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       detailLopend.querySelector("#examenAfnameSlot").appendChild(renderExamenAfleggen(actieveRubriek, session));
       return detailLopend;
     }
-    // Examen is enkel zinvol zolang je kandidaat bent; Handleiding/Resultaten komen al vrij zodra het
-    // theoretisch examen door Leiding bevestigd is &mdash; geslaagd of niet geslaagd, want de kandidaat
-    // mag na bevestiging hoe dan ook zijn resultaat en (bij geslaagd, als naslagwerk) de handleiding
-    // raadplegen; enkel het Examen zelf blijft dan nog (tijdelijk of definitief) vergrendeld. Leiding
-    // (magOpleidingenBeheren) ziet alle 3 altijd open, los van de eigen fase, want die moet kunnen
-    // beheren ongeacht of ze zelf deze specialisatie al hebben.
-    const theorieKlaar = fase === "behaald" || fase === "theorie-geslaagd" || fase === "niet-geslaagd-wacht-herkansing";
+    // Examen is enkel zinvol zolang je kandidaat bent. Handleiding komt enkel vrij bij een effectief
+    // geslaagde theorie (als naslagwerk) &mdash; bij een niet geslaagd examen blijft ze op slot, ook
+    // tijdens het wachten op een herkansing. Resultaten komen al vrij na elke bevestiging door Leiding
+    // (geslaagd of niet geslaagd), maar gaan weer op slot zodra de herkansingsdatum bereikt is en de
+    // kandidaat dus terug kan starten (fase valt dan terug op "kandidaat"): dan is enkel het Examen nog
+    // relevant. Leiding (magOpleidingenBeheren) ziet alle 3 altijd open, los van de eigen fase, want
+    // die moet kunnen beheren ongeacht of ze zelf deze specialisatie al hebben.
+    const handleidingKlaar = fase === "behaald" || fase === "theorie-geslaagd";
+    const resultatenKlaar = handleidingKlaar || fase === "niet-geslaagd-wacht-herkansing";
     const subtabs = [
       { key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren },
-      { key: "handleiding", label: "Opleiding / Handleiding", open: theorieKlaar || kanBeheren },
-      { key: "resultaten", label: "Resultaten", open: theorieKlaar || kanBeheren }
+      { key: "handleiding", label: "Opleiding / Handleiding", open: handleidingKlaar || kanBeheren },
+      { key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren }
     ];
     if (!view.opleidingSubtab || !subtabs.some(t => t.key === view.opleidingSubtab)){
       if (fase === "behaald") view.opleidingSubtab = "handleiding";
@@ -2970,7 +2997,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       }
     } else if (huidigeTab.key === "handleiding"){
       if (!huidigeTab.open){
-        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Deze handleiding komt beschikbaar zodra het theoretisch examen en de praktijkevaluatie met succes afgelegd zijn.</div></div>`));
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Deze handleiding komt pas beschikbaar als naslagwerk zodra het theoretisch examen met succes is afgelegd.</div></div>`));
       } else {
         const tekst = db.opleidingHandleidingen[actieveRubriek.key] || "";
         content.appendChild(el(`
@@ -2987,7 +3014,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       } else if (kanBeheren && !liveM){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Resultaten zijn per kandidaat te raadplegen via diens opleidingshistoriek.</div></div>`));
       } else {
-        // liveM is hier altijd gekend (theorieKlaar is enkel bereikbaar voor een kandidaat/lid met
+        // liveM is hier altijd gekend (resultatenKlaar is enkel bereikbaar voor een kandidaat/lid met
         // minstens één gecontroleerde poging) &mdash; behalve voor Leiding die zelf geen kandidaat is,
         // hierboven al afgehandeld.
         const rec = liveM ? opleidingRecord(liveM, actieveRubriek.key) : { pogingen: [] };
@@ -3028,18 +3055,29 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     }
     return detail;
   }
+  const kanBeherenTegellijst = magOpleidingenBeheren(session);
+  // Telling per rubriek van de nog niet verwerkte examens (zie openstaandeExamenControles), zodat
+  // Leiding meteen op de tegel zelf ziet in WELKE rubriek er iets te controleren staat, i.p.v. enkel
+  // het totaal op de navigatiebadge en dan elke rubriek apart te moeten openen om te zoeken waar.
+  const openstaandePerRubriek = {};
+  if (kanBeherenTegellijst){
+    openstaandeExamenControles(session).forEach(o => {
+      openstaandePerRubriek[o.rubriek.key] = (openstaandePerRubriek[o.rubriek.key] || 0) + 1;
+    });
+  }
   const rubriekTileHtml = (r) => {
     const magKlikken = magRechercheRubriekZien(session, r);
+    const teControleren = openstaandePerRubriek[r.key] || 0;
     return `
-      <div class="card opleiding-rubriek-tile${magKlikken ? " card-klik" : ""}" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}">
+      <div class="card opleiding-rubriek-tile${magKlikken ? " card-klik" : ""}" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}${teControleren ? ";border-color:var(--gold)" : ""}">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
           <div class="section-title" style="margin:0">${r.titel}</div>
           ${magKlikken ? "" : `<span class="chip chip-muted">Vergrendeld</span>`}
+          ${teControleren ? `<span class="chip chip-gold">${teControleren} te controleren</span>` : ""}
         </div>
         <div class="muted" style="font-size:12px">${magKlikken ? "Klik om te openen" : rechercheRubriekVereisteLabel(r)}</div>
       </div>`;
   };
-  const kanBeherenTegellijst = magOpleidingenBeheren(session);
   const wrap = el(`
     <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
       <div class="row" style="margin-bottom:16px">
