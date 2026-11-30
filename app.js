@@ -1326,8 +1326,8 @@ function rechercheOpleidingFase(session, rubriek){
 // meldingenbelletje in de hoofdnavigatie (zie renderMeldingenBel). Dit is bewust een aparte,
 // sessie-brede verzameling i.p.v. enkel de bestaande telbadges (die zitten elk vast op één
 // tabblad/rubriek) zodat iedereen in één oogopslag ziet wat er op hen wacht, zonder eerst elke
-// rubriek apart te moeten openen. Let op: dit is een kandidaatfunctie voor latere uitbreiding
-// (bv. een takenlijst-feature) — momenteel dekt het enkel opleidingen, zie hieronder.
+// rubriek of elk dossier apart te moeten openen. Dekt momenteel opleidingen (1-3) en toegewezen
+// dossieracties (4, zie renderActiesCard) — nieuwe categorieën kunnen hier later gewoon bijkomen.
 function openstaandeMeldingen(session){
   if (!session) return [];
   const items = [];
@@ -1371,6 +1371,32 @@ function openstaandeMeldingen(session){
           ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "resultaten" })
         });
       }
+    });
+  }
+  // 4) Eigen toegewezen, nog niet voltooide acties binnen open dossiers (zie renderActiesCard) —
+  // gegroepeerd per dossier, los van wie het dossier zelf aanmaakte: dit toont enkel wat AAN deze
+  // sessie zelf toegewezen is (toegewezenId), niet alle openstaande acties van het dossier.
+  const zichtbareEenheden = zichtbareEenhedenVoor(session);
+  db.dossiers
+    .filter(d => d.status === "open" && zichtbareEenheden.includes(d.eenheid || "recherche"))
+    .forEach(d => {
+      const nOpen = (d.acties || []).filter(a => !a.voltooid && a.toegewezenId === session.id).length;
+      if (nOpen) items.push({
+        titel: `${d.naam}: actie${nOpen > 1 ? "s" : ""} toegewezen`,
+        aantal: nOpen,
+        ga: () => go("dossiers", { dossierId: d.id, dossierTab: "overzicht" })
+      });
+    });
+  // 5) Bijstandsaanvragen van de Recherche die de AE nog moet behandelen (accepteren/afwijzen) —
+  // enkel voor wie daar ook effectief iets mee kan doen (AE-leiding/admin, zie
+  // magBijstandsmeldingenBeslissen); zie ook renderNav, waar de teltekst op de "Meldingen"-tab zelf
+  // bewust verdwijnt voor diezelfde doelgroep, om dit niet dubbel te laten staan.
+  if (magBijstandsmeldingenBeslissen(session)){
+    const nOpenMeldingen = openstaandeBijstandsmeldingen().length;
+    if (nOpenMeldingen) items.push({
+      titel: `Bijstandsaanvraag${nOpenMeldingen > 1 ? "en" : ""} AE: te behandelen`,
+      aantal: nOpenMeldingen,
+      ga: () => go("meldingen")
     });
   }
   return items;
@@ -1446,6 +1472,12 @@ function eenhedenMetLeidingVan(session){
   if (!session) return [];
   const set = new Set((session.toewijzingen || []).filter(t => t.rol === "leiding").map(t => t.eenheid));
   return ["recherche", "ae"].filter(e => set.has(e));
+}
+// Mag deze sessie bijstandsaanvragen van de Recherche effectief beslissen (accepteren/afwijzen) —
+// AE-leiding en admin, zie renderMeldingen. Ook gebruikt om te bepalen of het meldingenbelletje
+// (renderMeldingenBel) deze telling toont: enkel voor wie er ook effectief iets mee kan doen.
+function magBijstandsmeldingenBeslissen(session){
+  return eenhedenMetLeidingVan(session).includes("ae") || isAdmin(session);
 }
 // Welke eenhe(i)d(en) deze sessie te zien krijgt in een per-eenheid opgesplitste weergave (Dossiers,
 // Statistieken, Opleidingen, Ledenbeheer): de admin ziet altijd allebei, een gewoon lid ziet exact de
@@ -1628,16 +1660,22 @@ function confirmModal(message, onConfirm, confirmLabel, variant){
    ============================================================ */
 // Meldingenbelletje in de hoofdnavigatie: toont het totaal van openstaandeMeldingen() als
 // telbadge, en een klik opent een dropdown met elke categorie apart (aantal + rechtstreekse
-// doorklik naar de juiste rubriek/subtab via go()). Bewust los van de bestaande telbadges op
-// "Opleidingen" en de subtabs zelf (die blijven staan) — dit is het overzicht-op-één-plek.
+// doorklik naar de juiste rubriek/subtab/dossier via go()). Dit is bewust de ENE centrale plek
+// voor "waar moet ik nog iets doen" — de overeenkomstige telbadges die vroeger los op "Opleidingen"
+// en "Meldingen" zelf stonden, zijn er intussen uitgehaald (zie renderNav/magBijstandsmeldingenBeslissen)
+// om niets dubbel te laten staan. De contextuele badges verderop in elke pagina zelf (bv. "X te
+// controleren" op een opleidingsrubriek-tegel, of "X openstaande acties" op een dossierkaart)
+// blijven wel staan: dat zijn geen aparte meldingen, maar info die je al ziet terwijl je toch al
+// in dat onderdeel aan het kijken bent.
+const MELDINGENBEL_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`;
 function renderMeldingenBel(session){
   sluitMeldingenDropdown();
   const items = openstaandeMeldingen(session);
   const totaal = items.reduce((som, i) => som + i.aantal, 0);
   const wrap = el(`
     <div class="meldingenBel-wrap">
-      <button class="meldingenBel-btn" title="Meldingen" aria-label="Meldingen">
-        <span aria-hidden="true">&#128276;</span>
+      <button class="meldingenBel-btn ${totaal ? "heeft-meldingen" : ""}" title="Meldingen" aria-label="Meldingen">
+        ${MELDINGENBEL_SVG}
         ${totaal ? `<span class="meldingenBel-badge">${totaal > 99 ? "99+" : totaal}</span>` : ""}
       </button>
     </div>
@@ -1691,17 +1729,20 @@ function renderNav(){
   if (session){
     items.push({ key: "dossiers", label: "Dossiers" });
     items.push({ key: "agenda", label: "Agenda" });
-    // Telbadge op "Opleidingen" voor Leiding (enkel "Leiding", zie magOpleidingenBeheren): aantal
-    // ingediende theoretische examens dat nog gecontroleerd/bevestigd moet worden, over alle
-    // Recherche-rubrieken heen.
-    const nOpenstaandeExamens = openstaandeExamenControles(session).length;
-    items.push({ key: "opleidingen", label: "Opleidingen" + (nOpenstaandeExamens ? ` (${nOpenstaandeExamens})` : "") });
+    // Geen aparte telbadge meer op deze tab zelf: die zat enkel voor Leiding (openstaandeExamenControles
+    // is leeg voor iedereen anders), en diezelfde telling staat nu al in het meldingenbelletje (zie
+    // renderMeldingenBel) — dat is voortaan de ene, centrale plek voor "waar moet ik nog iets doen".
+    items.push({ key: "opleidingen", label: "Opleidingen" });
     // "Meldingen": enkel voor AE (daar komen de bijstandsaanvragen van de recherche binnen),
-    // met het aantal nog niet-behandelde aanvragen als telbadge, zodat AE-leiding meteen ziet
-    // of er iets openstaat zonder de tab te moeten openen.
+    // met het aantal nog niet-behandelde aanvragen als telbadge, zodat wie het ziet meteen weet of
+    // er iets openstaat zonder de tab te moeten openen. Voor AE-leiding/admin zit diezelfde telling
+    // intussen ook al in het meldingenbelletje (zie renderMeldingenBel/magBijstandsmeldingenBeslissen);
+    // om dat niet dubbel te laten staan, toont de teltekst hier enkel voor wie dat belletje NIET
+    // krijgt (een gewoon AE-lid, dat zelf niets met de aanvraag kan doen, maar wel mag opvolgen).
     if (eenhedenVan(session).includes("ae")){
       const nOpen = openstaandeBijstandsmeldingen().length;
-      items.push({ key: "meldingen", label: "Meldingen" + (nOpen ? ` (${nOpen})` : "") });
+      const toontAlInBelletje = magBijstandsmeldingenBeslissen(session);
+      items.push({ key: "meldingen", label: "Meldingen" + (nOpen && !toontAlInBelletje ? ` (${nOpen})` : "") });
     }
     if (magBeheerZien(session)) items.push({ key: "beheer", label: "Beheer" });
   }
@@ -2415,7 +2456,7 @@ function opleidingenBlokVoorEenheid(titel, metDivider){
 // openstaande aanvragen (met Accepteren/Afwijzen voor AE-leiding), eronder een ingeklapt overzicht
 // van al behandelde aanvragen als geheugensteun.
 function renderMeldingen(session){
-  const magBeslissen = eenhedenMetLeidingVan(session).includes("ae") || isAdmin(session);
+  const magBeslissen = magBijstandsmeldingenBeslissen(session);
   const openstaand = openstaandeBijstandsmeldingen();
   const behandeld = behandeldeBijstandsmeldingen();
   const meldingKaartHtml = ({ doc, dossierObj }, toonActies) => `
