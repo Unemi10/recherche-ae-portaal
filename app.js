@@ -1342,6 +1342,41 @@ function openInfoPopup(titel, bodyHtml){
   overlay.querySelector("#infoPopupClose").addEventListener("click", () => overlay.remove());
   document.body.appendChild(overlay);
 }
+// Esc sluit de openstaande modal &mdash; maar, net als bij de klik-naast-het-kader hierboven, niet
+// zomaar meteen: bij een formulier zou dat anders alsnog alle nog niet-opgeslagen invoer in één
+// toetsaanslag laten verdwijnen. Daarom eerst een bevestiging, als EXTRA laag bovenop de pagina
+// (zelfde aanpak als openInfoPopup) in plaats van via openModal/confirmModal, want die maken
+// modal-root leeg en zouden het onderliggende formulier dus al vernietigen nog vóór er bevestigd
+// is. Een confirmModal zelf (het kleine "Bevestigen"-venstertje) heeft geen invoer om te verliezen,
+// dus daar laat Esc gewoon de Annuleren-knop werken, zonder nog een extra bevestiging erbovenop.
+function sluitModalMetBevestiging(){
+  const root = document.getElementById("modal-root");
+  if (!root || !root.hasChildNodes()) return;
+  const annulerenBtn = document.getElementById("cancelConfirmBtn");
+  if (annulerenBtn && document.getElementById("doConfirmBtn")){ annulerenBtn.click(); return; }
+  if (document.querySelector(".modal-backdrop[style*='z-index:200']")) return; // infopopup vangt Esc hieronder zelf al af
+  const overlay = el(`<div class="modal-backdrop" style="z-index:200">
+    <div class="modal">
+      <div class="modal-head"><h2>Venster sluiten?</h2><button class="modal-close" id="escSluitClose">&times;</button></div>
+      <div style="font-size:13px;line-height:1.6;margin-bottom:20px">Nog niet-opgeslagen wijzigingen gaan hierbij verloren.</div>
+      <div style="display:flex;gap:10px">
+        <button class="btn btn-danger" id="escAnnuleren">Annuleren</button>
+        <button class="btn btn-green" id="escSluiten">Sluiten</button>
+      </div>
+    </div>
+  </div>`);
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+  overlay.querySelector("#escSluitClose").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#escAnnuleren").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#escSluiten").addEventListener("click", () => { overlay.remove(); closeModal(); });
+  document.body.appendChild(overlay);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const infoPopup = document.querySelector(".modal-backdrop[style*='z-index:200']");
+  if (infoPopup){ infoPopup.remove(); return; }
+  sluitModalMetBevestiging();
+});
 // Korte, in eigen woorden samengevatte herinnering aan de rechten die een verdachte/ondervraagde
 // voorafgaand aan een verhoor moet krijgen (gebaseerd op art. 47bis Wetboek van Strafvordering,
 // de Belgische "Salduz"-regeling) &mdash; een geheugensteun, geen letterlijke wettekst.
