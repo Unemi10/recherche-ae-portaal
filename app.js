@@ -1182,7 +1182,7 @@ const ROL_CHIP_CLASS = { leiding: "chip-gold", opleiding: "chip-pending", lid: "
 const AE_ROL_LABEL = { leiding: "Leiding", hoofdrechercheur: "Teamleider", lid: "Operator" };
 const AE_AFDELING_LABEL = { tactisch: "AE-Tactisch (EAGLE)", interventie: "AE-Interventie (FALCON)" };
 const AE_SPECIALISATIES = {
-  tactisch: ["Basis", "Medic", "EOD", "Sniper", "Piloot (Dava)", "K9", "Breacher"],
+  tactisch: ["Basis", "Medic", "EOD", "Sniper", "Piloot (DAFA)", "K9", "Breacher"],
   interventie: ["Basis", "Medic", "ERT", "First Speaker"]
 };
 const RECHERCHE_SPECIALISATIES = ["OBN", "CSI", "GO"];
@@ -1376,6 +1376,13 @@ function renderNav(){
     items.push({ key: "dossiers", label: "Dossiers" });
     items.push({ key: "agenda", label: "Agenda" });
     items.push({ key: "opleidingen", label: "Opleidingen" });
+    // "Meldingen": enkel voor AE (daar komen de bijstandsaanvragen van de recherche binnen),
+    // met het aantal nog niet-behandelde aanvragen als telbadge, zodat AE-leiding meteen ziet
+    // of er iets openstaat zonder de tab te moeten openen.
+    if (eenhedenVan(session).includes("ae")){
+      const nOpen = openstaandeBijstandsmeldingen().length;
+      items.push({ key: "meldingen", label: "Meldingen" + (nOpen ? ` (${nOpen})` : "") });
+    }
     if (magBeheerZien(session)) items.push({ key: "beheer", label: "Beheer" });
   }
 
@@ -1472,6 +1479,7 @@ function renderApp(){
   else if (view.tab === "dossiers") app.appendChild(view.dossierId ? renderDossierToegang(view.dossierId, getSession()) : renderDossierLijst(getSession()));
   else if (view.tab === "agenda") app.appendChild(renderAgenda(getSession()));
   else if (view.tab === "opleidingen") app.appendChild(renderOpleidingen(getSession()));
+  else if (view.tab === "meldingen") app.appendChild(renderMeldingen(getSession()));
   else if (view.tab === "beheer") app.appendChild(renderBeheer(getSession()));
   else app.appendChild(renderOverOns());
 }
@@ -2083,6 +2091,72 @@ function opleidingenBlokVoorEenheid(titel, metDivider){
     </div>
   `);
 }
+// "Meldingen"-tab: bijstandsaanvragen die de recherche heeft doorgestuurd naar AE. Boven de
+// openstaande aanvragen (met Accepteren/Afwijzen voor AE-leiding), eronder een ingeklapt overzicht
+// van al behandelde aanvragen als geheugensteun.
+function renderMeldingen(session){
+  const magBeslissen = eenhedenMetLeidingVan(session).includes("ae") || isAdmin(session);
+  const openstaand = openstaandeBijstandsmeldingen();
+  const behandeld = behandeldeBijstandsmeldingen();
+  const meldingKaartHtml = ({ doc, dossierObj }, toonActies) => `
+    <div class="card" style="margin-bottom:10px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+            <span style="font-weight:700;font-size:13px">${dossierObj.naam}</span>
+            ${aeStatusChipHtml(doc)}
+          </div>
+          <div class="muted" style="font-size:12px">${doc.reden ? (doc.reden.length > 180 ? doc.reden.slice(0, 180) + "&hellip;" : doc.reden) : "&mdash;"}</div>
+          <div class="muted" style="font-size:11px;margin-top:4px">${doc.auteur || ""} &middot; verstuurd ${doc.verstuurdOp || doc.datum || ""}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost btn-sm bekijk-melding-btn" data-dossier="${dossierObj.id}" data-doc="${doc.id}">Bekijk volledige aanvraag</button>
+          ${toonActies && magBeslissen ? `
+            <button class="btn btn-gold btn-sm accept-melding-btn" data-dossier="${dossierObj.id}" data-doc="${doc.id}">Accepteren</button>
+            <button class="btn btn-danger btn-sm weiger-melding-btn" data-dossier="${dossierObj.id}" data-doc="${doc.id}">Afwijzen</button>
+          ` : ""}
+        </div>
+      </div>
+    </div>`;
+  const wrap = el(`<div>
+    <div class="section-title" style="margin-bottom:16px">Meldingen &mdash; bijstandsaanvragen van de Recherche</div>
+    ${openstaand.length ? openstaand.map(x => meldingKaartHtml(x, true)).join("") : `<div class="muted" style="font-size:13px;margin-bottom:20px">Geen openstaande bijstandsaanvragen.</div>`}
+    ${behandeld.length ? `
+      <div style="margin-top:28px">
+        <button class="btn btn-ghost btn-sm" id="toonBehandeldBtn">Eerder behandeld tonen (${behandeld.length})</button>
+        <div id="behandeldWrap" style="display:none;margin-top:14px">${behandeld.map(x => meldingKaartHtml(x, false)).join("")}</div>
+      </div>` : ""}
+  </div>`);
+  wrap.querySelectorAll(".bekijk-melding-btn").forEach(btn => btn.addEventListener("click", () => {
+    const dObj = db.dossiers.find(x => x.id === btn.dataset.dossier);
+    const docObj = dObj && (dObj.documenten || []).find(x => x.id === btn.dataset.doc);
+    if (dObj && docObj) openDocDetail(docObj, dObj, session);
+  }));
+  wrap.querySelectorAll(".accept-melding-btn").forEach(btn => btn.addEventListener("click", () => {
+    const dObj = db.dossiers.find(x => x.id === btn.dataset.dossier);
+    const docObj = dObj && (dObj.documenten || []).find(x => x.id === btn.dataset.doc);
+    if (!dObj || !docObj) return;
+    confirmModal(`Deze bijstandsaanvraag accepteren? Er wordt een AE-dossier "${dObj.naam}" aangemaakt (of hergebruikt als dat al bestaat).`, () => {
+      accepteerBijstandsaanvraag(docObj, dObj, session);
+    }, "Accepteren");
+  }));
+  wrap.querySelectorAll(".weiger-melding-btn").forEach(btn => btn.addEventListener("click", () => {
+    const dObj = db.dossiers.find(x => x.id === btn.dataset.dossier);
+    const docObj = dObj && (dObj.documenten || []).find(x => x.id === btn.dataset.doc);
+    if (!dObj || !docObj) return;
+    confirmModal("Deze bijstandsaanvraag afwijzen? De recherche ziet de status dan als \"Afgewezen\".", () => {
+      weigerBijstandsaanvraag(docObj, dObj, session);
+    }, "Afwijzen");
+  }));
+  const toonBehandeldBtn = wrap.querySelector("#toonBehandeldBtn");
+  if (toonBehandeldBtn) toonBehandeldBtn.addEventListener("click", () => {
+    const w = wrap.querySelector("#behandeldWrap");
+    const tonen = w.style.display === "none";
+    w.style.display = tonen ? "block" : "none";
+    toonBehandeldBtn.textContent = (tonen ? "Eerder behandeld verbergen" : `Eerder behandeld tonen (${behandeld.length})`);
+  });
+  return wrap;
+}
 function renderOpleidingen(session){
   // AE-integratie: LRD-opleidingen bovenaan, AE-opleidingen eronder, volledig afgeschermd per
   // eenheid &mdash; een lid ziet enkel het blok (of de blokken) van de eenhe(i)d(en) waar het zelf een
@@ -2549,9 +2623,10 @@ function dossierOverzichtTijdlijn(d, session){
       <div style="flex:2;min-width:300px">
         ${isAE ? `
         <div class="row" style="margin-bottom:16px"><div class="section-title" style="margin:0">Documenten</div></div>
+        ${ontvangenBijstandHtml(d)}
         <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel))">
           <span class="chip chip-gold">Work in progress</span>
-          <div class="muted" style="font-size:12px;margin-top:10px">De documentenwerking voor AE-dossiers volgt later, met een eigen opzet afgestemd op AE-Tactisch/AE-Interventie &mdash; de Recherche-documenttypes zijn hier bewust niet beschikbaar.</div>
+          <div class="muted" style="font-size:12px;margin-top:10px">De documentenwerking voor AE-dossiers volgt later, met een eigen opzet afgestemd op AE-Tactisch/AE-Interventie &mdash; de Recherche-documenttypes zijn hier bewust niet beschikbaar. Ontvangen bijstandsaanvragen van de Recherche staan wel al hierboven.</div>
         </div>
         ` : `
         <div class="row" style="margin-bottom:16px">
@@ -2568,6 +2643,7 @@ function dossierOverzichtTijdlijn(d, session){
   if (editBtn) editBtn.addEventListener("click", () => openOverzichtForm(d));
   const addDocBtn = wrap.querySelector("#addDocBtn");
   if (addDocBtn) addDocBtn.addEventListener("click", () => openDocTypePicker(d, session));
+  if (isAE) wireOntvangenBijstandKnoppen(wrap, session);
   renderActiesCard(wrap.querySelector("#actiesEmbed"), d, session);
   const tijdlijnEmbed = wrap.querySelector("#tijdlijnEmbed");
   if (tijdlijnEmbed) tijdlijnEmbed.appendChild(dossierTijdlijn(d, session, false));
@@ -2813,6 +2889,139 @@ function bijstandExtraHtml(doc){
     blok("Dossierbeheerder(s)", doc.dossierbeheerders)
   ].join("");
 }
+// --- Bijstandsaanvraag &rarr; AE: versturen, status, accepteren/afwijzen ---------------------
+// Een Bijstandsaanvraag blijft een gewoon document in het LRD-dossier; pas wanneer de recherche
+// "Versturen naar AE" klikt, wordt hij zichtbaar in de meldingenlijst van AE-leiding (zie
+// openstaandeBijstandsmeldingen/renderMeldingen). Zolang hij nog niet verstuurd is, verandert er
+// dus niets aan het bestaande gedrag van dit documenttype.
+function aeStatusChipHtml(doc){
+  if (!doc.verstuurdNaarAE) return "";
+  if (doc.aeStatus === "geaccepteerd") return `<span class="chip chip-status-open" title="${doc.aeBeslissingDoor ? "Geaccepteerd door " + doc.aeBeslissingDoor : ""}">AE: Geaccepteerd</span>`;
+  if (doc.aeStatus === "afgewezen") return `<span class="chip chip-wanted" title="${doc.aeBeslissingDoor ? "Afgewezen door " + doc.aeBeslissingDoor : ""}">AE: Afgewezen</span>`;
+  return `<span class="chip chip-open">AE: In behandeling</span>`;
+}
+// Stuurt een Bijstandsaanvraag door naar AE: vanaf dan verschijnt hij in de meldingenlijst van
+// AE-leiding (zie openstaandeBijstandsmeldingen). Blijft beperkt tot wie dit document ook mag
+// bewerken (zelfde canEdit als de rest van dit documenttype).
+function verstuurBijstandsaanvraagNaarAE(doc, dossierObj, session){
+  const live = vindLeefDoc(dossierObj.id, doc.id);
+  if (!live){ alert("Dit document bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); render(); return; }
+  if (!magDocBewerken(live.doc, session, live.dossierObj.eenheid)) return;
+  live.doc.verstuurdNaarAE = true;
+  live.doc.verstuurdOp = nuAlsDatum();
+  live.doc.aeStatus = "in_behandeling";
+  logActiviteit(session, "Bijstandsaanvraag verstuurd naar AE", live.dossierObj.naam);
+  DB.save(db);
+  render();
+}
+// Alle Bijstandsaanvragen die verstuurd zijn naar AE en nog "in_behandeling" staan, over alle
+// LRD-dossiers heen &mdash; de bron voor de "Meldingen"-tab van AE. Geeft telkens zowel het
+// document als het (levende) dossier terug.
+function openstaandeBijstandsmeldingen(){
+  const out = [];
+  db.dossiers.forEach(d => {
+    if ((d.eenheid || "recherche") !== "recherche") return;
+    (d.documenten || []).forEach(doc => {
+      if (doc.type === "Bijstandsaanvraag" && doc.verstuurdNaarAE && (doc.aeStatus || "in_behandeling") === "in_behandeling"){
+        out.push({ doc, dossierObj: d });
+      }
+    });
+  });
+  return sortChronologisch(out, x => x.doc.verstuurdOp || x.doc.datum, () => "").reverse();
+}
+// Zelfde, maar de al behandelde (geaccepteerd/afgewezen) aanvragen &mdash; voor het "Eerder
+// behandeld"-overzicht in de Meldingen-tab.
+function behandeldeBijstandsmeldingen(){
+  const out = [];
+  db.dossiers.forEach(d => {
+    if ((d.eenheid || "recherche") !== "recherche") return;
+    (d.documenten || []).forEach(doc => {
+      if (doc.type === "Bijstandsaanvraag" && doc.verstuurdNaarAE && doc.aeStatus && doc.aeStatus !== "in_behandeling"){
+        out.push({ doc, dossierObj: d });
+      }
+    });
+  });
+  return sortChronologisch(out, x => x.doc.aeBeslissingOp || x.doc.datum, () => "").reverse();
+}
+// Accepteren: hergebruikt het al gekoppelde AE-dossier van dit LRD-dossier (gekoppeldAeDossierId)
+// als dat er al is &mdash; bv. een tweede bijstandsaanvraag binnen hetzelfde dossier komt dus NIET
+// in een apart AE-dossier terecht, maar wordt toegevoegd aan hetzelfde. Is er nog geen gekoppeld
+// AE-dossier, dan wordt er één aangemaakt met dezelfde naam als het LRD-dossier. De inhoud van de
+// aanvraag zelf wordt niet gekopieerd: enkel een verwijzing (lrdDossierId/lrdDocId) wordt
+// opgeslagen, zodat AE altijd de actuele/live versie te zien krijgt (incl. latere aanvullingen).
+function accepteerBijstandsaanvraag(doc, dossierObj, session){
+  if (!eenhedenMetLeidingVan(session).includes("ae") && !isAdmin(session)) return;
+  const live = vindLeefDoc(dossierObj.id, doc.id);
+  if (!live){ alert("Deze aanvraag bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); render(); return; }
+  const liveDoc = live.doc, liveDossier = live.dossierObj;
+  let aeDossier = liveDossier.gekoppeldAeDossierId
+    ? db.dossiers.find(x => x.id === liveDossier.gekoppeldAeDossierId && (x.eenheid || "recherche") === "ae")
+    : null;
+  if (!aeDossier){
+    aeDossier = {
+      id: slugifyDossierNaam(liveDossier.naam), naam: liveDossier.naam, typeDelict: liveDossier.typeDelict || "",
+      status: "open", verantwoordelijke: "", datumGeopend: nuAlsDatum(), samenvatting: "",
+      opsporing: false, eenheid: "ae",
+      betrokkenen: [], voertuigen: [], documenten: [], acties: [],
+      ontvangenBijstandsaanvragen: []
+    };
+    db.dossiers.push(aeDossier);
+    liveDossier.gekoppeldAeDossierId = aeDossier.id;
+  }
+  if (!aeDossier.ontvangenBijstandsaanvragen) aeDossier.ontvangenBijstandsaanvragen = [];
+  if (!aeDossier.ontvangenBijstandsaanvragen.some(x => x.lrdDossierId === liveDossier.id && x.lrdDocId === liveDoc.id)){
+    aeDossier.ontvangenBijstandsaanvragen.push({ lrdDossierId: liveDossier.id, lrdDocId: liveDoc.id, ontvangenOp: nuAlsDatum() });
+  }
+  liveDoc.aeStatus = "geaccepteerd";
+  liveDoc.aeDossierId = aeDossier.id;
+  liveDoc.aeBeslissingDoor = session.naam;
+  liveDoc.aeBeslissingOp = nuAlsDatum();
+  logActiviteit(session, `Bijstandsaanvraag geaccepteerd &mdash; AE-dossier "${aeDossier.naam}"`, liveDossier.naam);
+  DB.save(db);
+  render();
+}
+function weigerBijstandsaanvraag(doc, dossierObj, session){
+  if (!eenhedenMetLeidingVan(session).includes("ae") && !isAdmin(session)) return;
+  const live = vindLeefDoc(dossierObj.id, doc.id);
+  if (!live){ alert("Deze aanvraag bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); render(); return; }
+  live.doc.aeStatus = "afgewezen";
+  live.doc.aeBeslissingDoor = session.naam;
+  live.doc.aeBeslissingOp = nuAlsDatum();
+  logActiviteit(session, "Bijstandsaanvraag afgewezen", live.dossierObj.naam);
+  DB.save(db);
+  render();
+}
+// Het "Ontvangen bijstandsaanvragen"-blokje op een AE-dossier: enkel verwijzingen, dus telkens
+// live opzoeken; een intussen verwijderd LRD-dossier/document wordt gewoon overgeslagen.
+function ontvangenBijstandHtml(d){
+  const items = (d.ontvangenBijstandsaanvragen || []).map(ref => {
+    const live = vindLeefDoc(ref.lrdDossierId, ref.lrdDocId);
+    return live ? { doc: live.doc, dossierObj: live.dossierObj } : null;
+  }).filter(Boolean);
+  if (!items.length) return "";
+  const rijen = items.map(({ doc, dossierObj }) => `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;background:var(--panel2);border:1px solid var(--border2);border-radius:10px;margin-bottom:8px">
+      <div>
+        <div style="font-weight:700;font-size:13px">${dossierObj.naam}</div>
+        <div class="muted" style="font-size:12px;margin-top:2px">${doc.reden ? (doc.reden.length > 140 ? doc.reden.slice(0, 140) + "&hellip;" : doc.reden) : ""}</div>
+        <div class="muted" style="font-size:11px;margin-top:4px">Van de Recherche &middot; ${doc.auteur || ""} &middot; ${doc.datum || ""}</div>
+      </div>
+      <button class="btn btn-ghost btn-sm bekijk-bijstand-btn" data-dossier="${dossierObj.id}" data-doc="${doc.id}">Bekijk volledige aanvraag</button>
+    </div>`).join("");
+  return `
+    <div class="card" style="margin-bottom:16px">
+      <div class="section-title" style="margin-bottom:10px">Ontvangen bijstandsaanvragen van de Recherche</div>
+      ${rijen}
+    </div>`;
+}
+function wireOntvangenBijstandKnoppen(container, session){
+  container.querySelectorAll(".bekijk-bijstand-btn").forEach(btn => btn.addEventListener("click", () => {
+    const dObj = db.dossiers.find(x => x.id === btn.dataset.dossier);
+    const docObj = dObj && (dObj.documenten || []).find(x => x.id === btn.dataset.doc);
+    if (dObj && docObj) openDocDetail(docObj, dObj, session);
+  }));
+}
+
 // Icoon per documenttype, enkel om de Discord-melding meteen visueel herkenbaar te maken.
 const DISCORD_TYPE_EMOJI = {
   "Melding": "📣",
@@ -2889,6 +3098,7 @@ function docRow(doc, dossierObj, session){
         <span class="chip ${docTypeChipClass(doc.type)}">${doc.type === "Opdracht" && doc.afkomstigVan ? (doc.type + " &ndash; " + doc.afkomstigVan) : doc.type}</span>
         ${doc.pending ? `<span class="chip chip-pending">In afwachting</span>` : ""}
         ${ongelezen ? `<span class="chip chip-gold">Nieuw</span>` : ""}
+        ${doc.type === "Bijstandsaanvraag" ? aeStatusChipHtml(doc) : ""}
       </div>
       <div style="font-size:13px;font-weight:600">${docTitelKort(doc)}</div>
       <div class="muted" style="font-size:11px;margin-top:3px">${doc.auteur || ""}</div>
@@ -3412,8 +3622,9 @@ function openDocDetail(doc, dossierObj, session){
     const aanvullingen = sortChronologisch(doc.aanvullingen || [], x => x.datum, x => x.tijd);
     const aanvullingenHtml = aanvullingenSectieHtml(doc, session, dossierObj.eenheid);
     const linkLine = doc.externLink ? `<div style="margin-top:16px"><a href="${doc.externLink}" target="_blank" rel="noopener">Externe link &rarr;</a></div>` : "";
+    const isBijstandDoc = doc.type === "Bijstandsaanvraag";
     openModal(`
-      <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
+      <div class="modal-head"><h2>${doc.type} ${isBijstandDoc ? aeStatusChipHtml(doc) : ""}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
         ${pvHeadHtml(doc, dossierObj)}
         ${aanwezigenMetaHtml(doc)}
@@ -3432,7 +3643,8 @@ function openDocDetail(doc, dossierObj, session){
         </div>
       </div>
       <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
-        ${doc.type === "Bijstandsaanvraag" ? `<button class="btn btn-ghost btn-sm" id="exportDocBtn" title="Dit document apart als PDF exporteren, bv. om door te sturen naar een andere eenheid">Exporteer (PDF)</button>` : ""}
+        ${isBijstandDoc ? `<button class="btn btn-ghost btn-sm" id="exportDocBtn" title="Dit document apart als PDF exporteren, bv. om door te sturen naar een andere eenheid">Exporteer (PDF)</button>` : ""}
+        ${isBijstandDoc && canEdit && !doc.verstuurdNaarAE ? `<button class="btn btn-gold btn-sm" id="verstuurAeBtn" title="Stuurt deze aanvraag door naar de AE-leiding, die ze kan accepteren of afwijzen">Versturen naar AE</button>` : ""}
         ${addAanvullingBtnHtml(doc, session, dossierObj.eenheid)}
         ${canEdit ? `<button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button>` : ""}
         ${canEdit ? `<button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button>` : ""}
@@ -3440,8 +3652,15 @@ function openDocDetail(doc, dossierObj, session){
     `, true);
     wireFotosGalerij(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
-    if (doc.type === "Bijstandsaanvraag"){
+    if (isBijstandDoc){
       document.getElementById("exportDocBtn").addEventListener("click", () => exporteerDocumentAlsPdf(doc, dossierObj));
+      const verstuurBtn = document.getElementById("verstuurAeBtn");
+      if (verstuurBtn) verstuurBtn.addEventListener("click", () => {
+        confirmModal("Deze bijstandsaanvraag doorsturen naar AE? De AE-leiding kan ze nadien accepteren of afwijzen.", () => {
+          closeModal();
+          verstuurBijstandsaanvraagNaarAE(doc, dossierObj, session);
+        }, "Versturen");
+      });
     }
     wireAanvullingenKnoppen(doc, dossierObj, session);
     if (canEdit){
@@ -5330,9 +5549,6 @@ function beheerStatistiekenVoorEenheid(session, eenheidKey, titel, metDivider){
 
   const wrap = el(`<div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
     <div class="section-title" style="margin-bottom:16px">${titel}</div>
-    <div class="hint" style="margin-bottom:16px">
-      Aantal documenten/aanvullingen is wie het meeste opstelt of aanvult; aanwezigheid is wie fysiek bij een actie betrokken was &mdash; dit zijn twee verschillende dingen, geen rangschikking van "inzet".
-    </div>
     <div class="field" style="max-width:360px;margin-bottom:16px">
       <label>Filter op dossier</label>
       <select id="${filterId}">
@@ -5535,9 +5751,10 @@ function render(){
 
   // guard: if logged-out user is on a tab that requires login, send home
   const session = getSession();
-  const protectedTabs = ["dossiers", "agenda", "opleidingen", "beheer"];
+  const protectedTabs = ["dossiers", "agenda", "opleidingen", "beheer", "meldingen"];
   if (!session && protectedTabs.includes(view.tab)) view.tab = "overons";
   if (session && !magBeheerZien(session) && view.tab === "beheer") view.tab = "dossiers";
+  if (session && !eenhedenVan(session).includes("ae") && view.tab === "meldingen") view.tab = "dossiers";
 
   // Diepe link (bv. vanuit een Discord-melding) meteen afhandelen zodra db en sessie klaarstaan;
   // zonder sessie eerst de aanmeldmodal tonen (enkel als die nog niet al openstaat, anders zou elke
