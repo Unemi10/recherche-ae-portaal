@@ -37,6 +37,33 @@ button{font-family:inherit}
 .navlink:hover{color:var(--text)}
 .navlink.active{color:var(--text); border-bottom:2px solid var(--gold)}
 
+/* ---------- meldingenbelletje (hoofdnavigatie) ---------- */
+.meldingenBel-wrap{position:relative}
+.meldingenBel-btn{
+  position:relative; background:none; border:none; cursor:pointer; color:var(--muted);
+  font-size:18px; line-height:1; padding:6px; border-radius:8px; display:flex; align-items:center;
+}
+.meldingenBel-btn:hover{color:var(--text); background:var(--panel2)}
+.meldingenBel-badge{
+  position:absolute; top:-2px; right:-2px; background:var(--gold); color:var(--gold-dark);
+  font-size:10px; font-weight:800; line-height:1; border-radius:999px; padding:3px 5px;
+  min-width:15px; text-align:center;
+}
+.meldingenDropdown{
+  position:absolute; top:calc(100% + 10px); right:0; width:300px; max-height:360px; overflow-y:auto;
+  background:var(--panel); border:1px solid var(--border2); border-radius:12px;
+  box-shadow:0 12px 32px rgba(0,0,0,.45); z-index:30; padding:8px;
+}
+.meldingenDropdown-titel{font-size:11px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2); padding:8px 10px 6px}
+.meldingenLeeg{font-size:13px; color:var(--muted); padding:10px}
+.meldingenItem{
+  display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%;
+  text-align:left; background:none; border:none; cursor:pointer; color:var(--text);
+  font-family:inherit; font-size:13px; padding:10px; border-radius:8px;
+}
+.meldingenItem:hover{background:var(--panel2)}
+.meldingenItem span:first-child{flex:1}
+
 .tijdlijn-scroll-box{max-height:65vh; overflow-y:auto; padding-right:8px; margin-right:-8px}
 .tijdlijn-scroll-box::-webkit-scrollbar{width:8px}
 .tijdlijn-scroll-box::-webkit-scrollbar-track{background:transparent}
