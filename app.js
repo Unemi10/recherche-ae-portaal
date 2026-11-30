@@ -162,7 +162,11 @@ function seedData(){
       { id: "ag2", type: "Opleiding", titel: "Opleiding basis verhoortechnieken", datum: "10/12/2026", tijd: "19:00",
         omschrijving: "Interne opleiding voor nieuwe rechercheurs in opleiding: opbouw van een verhoor, cautieplicht en verslaggeving.",
         organisator: "Dex", dossierId: null, aangemaaktDoor: "Dex", aangemaaktOp: "25/11/2026" }
-    ]
+    ],
+    // Handleidingtekst per opleidingsrubriek (zie RECHERCHE_OPLEIDING_RUBRIEKEN) &mdash; één gedeelde
+    // tekst voor iedereen, door Leiding bewerkt, enkel raadpleegbaar als naslagwerk ná het behalen
+    // van de rubriek (zie renderRechercheOpleidingenBlok).
+    opleidingHandleidingen: {}
   };
 }
 
@@ -246,8 +250,18 @@ function migrateDb(data){
       if (t.specialisaties && t.specialisaties.includes("Piloot (Dava)")){
         t.specialisaties = t.specialisaties.map(s => s === "Piloot (Dava)" ? "Piloot (DAFA)" : s);
       }
+      // Kandidaatstatus voor een Recherche-specialisatie (OBN/CSI/GO): los van de effectief
+      // behaalde specialisaties hierboven &mdash; door Leiding toegekend zodra iemand de
+      // mondelinge opleiding/presentatie gevolgd heeft, geeft enkel toegang tot de opleidingspagina
+      // (zie RECHERCHE_OPLEIDING_RUBRIEKEN/magRechercheRubriekZien), nog geen echte specialisatie.
+      if (t.eenheid === "recherche" && !Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
     });
+    // Opleidingshistoriek/-status per rubriek (examens, praktijkevaluatie, toekenning) &mdash; zie
+    // RECHERCHE_OPLEIDING_RUBRIEKEN. Leeg object; de eigenlijke rubriek-subvelden worden lazy
+    // aangemaakt (zie opleidingRecord) zodra een leidinggevende voor dit lid iets registreert.
+    if (!m.opleidingen) m.opleidingen = {};
   });
+  if (!data.opleidingHandleidingen) data.opleidingHandleidingen = {};
   // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
   // zichtbaar/bewerkbaar voor leden van diezelfde eenheid (zie renderDossierLijst/renderApp).
   // Bestaande dossiers (allemaal van vóór de AE-integratie) zijn Recherche-dossiers.
@@ -1205,31 +1219,54 @@ const RECHERCHE_SPECIALISATIES = ["OBN", "CSI", "GO"];
 // Rang van een Recherche-rol, laag naar hoog &mdash; gebruikt om "minstens rol X" te bepalen (bv.
 // voor de zichtbaarheid van een opleidingsrubriek hieronder).
 const RECHERCHE_ROL_RANG = { opleiding: 0, lid: 1, hoofdrechercheur: 2, leiding: 3 };
-// De vaste opleidingsrubrieken van de Recherche: elke rubriek is pas zichtbaar voor wie eraan
-// voldoet (minstens een bepaalde rol, of een bepaalde specialisatie binnen de eigen
-// Recherche-toewijzing). De admin ziet, net als overal elders in de app, altijd alles.
+// De vaste opleidingsrubrieken van de Recherche. Elke rubriek doorloopt dezelfde flow: Leiding
+// kent eerst een kandidaatstatus toe (los van de effectieve rol/specialisatie), wat toegang geeft
+// tot de opleidingspagina (examen + nadien handleiding/resultaten); pas na een geslaagd examen én
+// praktijkevaluatie kent Leiding de echte rol/specialisatie toe. Voor "basis" is de kandidaatstatus
+// gewoon de bestaande rol "opleiding" (de standaardrol bij toetreding tot de Recherche); voor de
+// specialisaties (obn/csi/go) is dat het aparte kandidaatSpecialisaties-veld hieronder.
 const RECHERCHE_OPLEIDING_RUBRIEKEN = [
-  { key: "basis", titel: "Basisopleiding rechercheur", eis: { type: "rol", minRol: "lid" } },
-  { key: "obn", titel: "Opleiding OBN", eis: { type: "specialisatie", specialisatie: "OBN" } },
-  { key: "csi", titel: "Opleiding CSI", eis: { type: "specialisatie", specialisatie: "CSI" } },
-  { key: "go", titel: "Opleiding GO", eis: { type: "specialisatie", specialisatie: "GO" } }
+  { key: "basis", titel: "Basisopleiding rechercheur", type: "basis" },
+  { key: "obn", titel: "Opleiding OBN", type: "specialisatie", specialisatie: "OBN" },
+  { key: "csi", titel: "Opleiding CSI", type: "specialisatie", specialisatie: "CSI" },
+  { key: "go", titel: "Opleiding GO", type: "specialisatie", specialisatie: "GO" }
 ];
+// Mag deze sessie de rubriek-pagina openen? Basis staat open voor iedereen met een
+// Recherche-toewijzing (dat is net het startpunt); een specialisatie-rubriek staat open zodra het
+// lid er kandidaat voor is, of de specialisatie al effectief behaald heeft (naslagwerk).
 function magRechercheRubriekZien(session, rubriek){
   if (isAdmin(session)) return true;
   const t = toewijzingVoorEenheid(session, "recherche");
   if (!t) return false;
-  const eis = rubriek.eis;
-  if (eis.type === "rol") return (RECHERCHE_ROL_RANG[t.rol] ?? -1) >= (RECHERCHE_ROL_RANG[eis.minRol] ?? 0);
-  if (eis.type === "specialisatie") return (t.specialisaties || []).includes(eis.specialisatie);
+  if (rubriek.type === "basis") return true;
+  if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie) || (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
   return false;
 }
-// Leesbare omschrijving van de eis van een rubriek, getoond op een vakje waar (nog) niet aan
-// voldaan is, zodat meteen duidelijk is wat er nodig is i.p.v. een vakje dat gewoon niet reageert.
-function rechercheRubriekEisLabel(rubriek){
-  const eis = rubriek.eis;
-  if (eis.type === "rol") return `Vereist: minstens ${ROL_LABEL[eis.minRol] || eis.minRol}`;
-  if (eis.type === "specialisatie") return `Vereist: specialisatie ${eis.specialisatie}`;
-  return "";
+// Is deze sessie op dit moment kandidaat voor de rubriek (bezig, nog niet behaald)?
+function rechercheRubriekIsKandidaat(session, rubriek){
+  const t = toewijzingVoorEenheid(session, "recherche");
+  if (!t) return false;
+  if (rubriek.type === "basis") return t.rol === "opleiding";
+  if (rubriek.type === "specialisatie") return !(t.specialisaties || []).includes(rubriek.specialisatie) && (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
+  return false;
+}
+// Heeft deze sessie de rubriek al effectief behaald (rol minstens Rechercheur, resp. de
+// specialisatie effectief toegekend)?
+function rechercheRubriekIsBehaald(session, rubriek){
+  const t = toewijzingVoorEenheid(session, "recherche");
+  if (!t) return false;
+  if (rubriek.type === "basis") return (RECHERCHE_ROL_RANG[t.rol] ?? 0) >= RECHERCHE_ROL_RANG.lid;
+  if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie);
+  return false;
+}
+// Fase van deze sessie binnen een rubriek, bepaalt welke van de 3 onderdelen (Examen/Handleiding/
+// Resultaten) toegankelijk zijn op de detailpagina. De admin zonder eigen Recherche-toewijzing
+// wordt behandeld als "behaald" (ziet alles), net als overal elders in de app.
+function rechercheOpleidingFase(session, rubriek){
+  if (isAdmin(session) && !toewijzingVoorEenheid(session, "recherche")) return "behaald";
+  if (rechercheRubriekIsBehaald(session, rubriek)) return "behaald";
+  if (rechercheRubriekIsKandidaat(session, rubriek)) return "kandidaat";
+  return "geen-toegang";
 }
 function rolLabel(rol, eenheid){
   if (eenheid === "ae") return AE_ROL_LABEL[rol] || "Operator";
@@ -2241,18 +2278,82 @@ function renderMeldingen(session){
   });
   return wrap;
 }
-// Korte uitleg welke voorwaarde een rubriek stelt, getoond op een vergrendeld tegeltje zodat
-// meteen duidelijk is waarom het (nog) niet klikbaar is.
+// Korte uitleg getoond op een vergrendeld tegeltje, zodat meteen duidelijk is waarom het (nog)
+// niet klikbaar is. Basis is nooit vergrendeld (zie magRechercheRubriekZien), dus enkel de
+// specialisatie-rubrieken hebben hier iets te tonen.
 function rechercheRubriekVereisteLabel(r){
-  if (r.eis.type === "rol") return `Vereist: minstens ${ROL_LABEL[r.eis.minRol] || r.eis.minRol}`;
-  if (r.eis.type === "specialisatie") return `Vereist: specialisatie ${r.eis.specialisatie}`;
+  if (r.type === "specialisatie") return `Vereist kandidaatstatus (toegekend door Leiding)`;
   return "";
+}
+// Mag deze sessie kandidaatstatussen toekennen/intrekken en examens/praktijk/toekenningen
+// beheren? Bewust beperkt tot rol "Leiding" binnen de Recherche zelf (dus niet Hoofdrechercheur,
+// en ook niet "Leiding" van een andere eenheid) &mdash; de admin mag, zoals overal, altijd alles.
+function magOpleidingenBeheren(session){
+  if (isAdmin(session)) return true;
+  const t = toewijzingVoorEenheid(session, "recherche");
+  return !!(t && t.rol === "leiding");
+}
+// Handleidingtekst van een rubriek bewerken (Leiding-only) &mdash; zelfde eenvoudige
+// tekstvak-patroon als een dossiersamenvatting.
+function openHandleidingEditForm(rubriek){
+  openModal(`
+    <div class="modal-head"><h2>Handleiding bewerken &mdash; ${rubriek.titel}</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Inhoud</label><textarea id="fHandleiding" rows="12" style="resize:vertical">${db.opleidingHandleidingen[rubriek.key] || ""}</textarea></div>
+    <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveHandleiding">Opslaan</button></div>
+  `);
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  document.getElementById("saveHandleiding").addEventListener("click", () => {
+    db.opleidingHandleidingen[rubriek.key] = document.getElementById("fHandleiding").value.trim();
+    closeModal();
+    DB.save(db);
+    render();
+  });
+}
+// Kandidaten voor een specialisatie-rubriek beheren (Leiding-only): lijst van Recherche-leden die
+// de specialisatie nog niet behaald hebben, met een aanvinkbare kandidaatstatus per lid.
+function renderKandidatenBeheer(rubriek){
+  const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
+    const t = toewijzingVoorEenheid(m, "recherche");
+    return t && !(t.specialisaties || []).includes(rubriek.specialisatie);
+  });
+  const wrap = el(`
+    <div class="card" style="margin-bottom:20px">
+      <div class="section-title" style="margin-bottom:10px">Kandidaten beheren</div>
+      ${leden.length ? leden.map(m => {
+        const t = toewijzingVoorEenheid(m, "recherche");
+        const isKandidaat = (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
+        return `<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
+          <input type="checkbox" class="kandidaatCheck" data-member-id="${m.id}" ${isKandidaat ? "checked" : ""}> ${m.naam}
+        </label>`;
+      }).join("") : `<div class="muted" style="font-size:13px">Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden).</div>`}
+    </div>
+  `);
+  wrap.querySelectorAll(".kandidaatCheck").forEach(cb => {
+    cb.addEventListener("change", () => {
+      const memberId = Number(cb.dataset.memberId);
+      const m = db.members.find(x => x.id === memberId);
+      const t = m && toewijzingVoorEenheid(m, "recherche");
+      if (!t) return;
+      if (!Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
+      if (cb.checked){
+        if (!t.kandidaatSpecialisaties.includes(rubriek.specialisatie)) t.kandidaatSpecialisaties.push(rubriek.specialisatie);
+        logActiviteit(getSession(), `${m.naam} aangeduid als kandidaat ${rubriek.titel}`);
+      } else {
+        t.kandidaatSpecialisaties = t.kandidaatSpecialisaties.filter(s => s !== rubriek.specialisatie);
+        logActiviteit(getSession(), `Kandidaatstatus ${rubriek.titel} ingetrokken voor ${m.naam}`);
+      }
+      DB.save(db);
+      render();
+    });
+  });
+  return wrap;
 }
 // LRD-opleidingenblok: iedereen binnen de Recherche ziet alle 4 de rubrieken (de tegeltjes zelf
 // zijn geen afgeschermde inhoud), maar enkel wie eraan voldoet (zie magRechercheRubriekZien) kan
 // een rubriek ook effectief openen &mdash; bij een niet-vervulde voorwaarde is het tegeltje gewoon
-// niet klikbaar, met een korte uitleg waarom. Eenmaal geopend volgt de eigenlijke inhoud (nog toe
-// te voegen) op een eigen, dieper gelegen pagina binnen dit tabblad.
+// niet klikbaar, met een korte uitleg waarom. Eenmaal geopend volgt de detailpagina met de 3
+// onderdelen (Theoretisch Examen / Opleiding-Handleiding / Resultaten), elk vergrendeld of niet
+// naargelang de fase van de sessie binnen deze rubriek (zie rechercheOpleidingFase).
 function renderRechercheOpleidingenBlok(session, metDivider){
   const gevraagdeRubriek = (view.tab === "opleidingen" && view.opleidingRubriek)
     ? RECHERCHE_OPLEIDING_RUBRIEKEN.find(r => r.key === view.opleidingRubriek)
@@ -2261,17 +2362,62 @@ function renderRechercheOpleidingenBlok(session, metDivider){
   // uiteraard niet alsnog toegang geven &mdash; val dan gewoon terug op de tegeltjeslijst.
   const actieveRubriek = (gevraagdeRubriek && magRechercheRubriekZien(session, gevraagdeRubriek)) ? gevraagdeRubriek : null;
   if (actieveRubriek){
+    const fase = rechercheOpleidingFase(session, actieveRubriek);
+    const kanBeheren = magOpleidingenBeheren(session);
+    // Examen is enkel zinvol zolang je kandidaat bent; Handleiding/Resultaten enkel zodra behaald.
+    // Leiding (magOpleidingenBeheren) ziet alle 3 altijd open, los van de eigen fase, want die moet
+    // kunnen beheren ongeacht of ze zelf deze specialisatie al hebben.
+    const subtabs = [
+      { key: "examen", label: "Theoretisch Examen", open: fase === "kandidaat" || kanBeheren },
+      { key: "handleiding", label: "Opleiding / Handleiding", open: fase === "behaald" || kanBeheren },
+      { key: "resultaten", label: "Resultaten", open: fase === "behaald" || kanBeheren }
+    ];
+    if (!view.opleidingSubtab || !subtabs.some(t => t.key === view.opleidingSubtab)){
+      view.opleidingSubtab = fase === "behaald" ? "handleiding" : "examen";
+    }
     const detail = el(`
       <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
         <div class="section-title" style="margin-bottom:16px">LRD</div>
         <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken" style="margin-bottom:16px">&larr; Terug naar opleidingen</button>
-        <div class="card">
-          <div class="section-title" style="margin-bottom:10px">${actieveRubriek.titel}</div>
-          <div class="muted" style="font-size:13px">Inhoud volgt nog &mdash; dit onderdeel is nog in ontwikkeling.</div>
-        </div>
+        <div class="section-title" style="margin-bottom:16px;font-size:18px">${actieveRubriek.titel}</div>
+        <div id="kandidatenBeheerSlot"></div>
+        <div style="display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:24px" id="opleidingSubtabs"></div>
+        <div id="opleidingSubtabContent"></div>
       </div>
     `);
     detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
+    if (kanBeheren && actieveRubriek.type === "specialisatie"){
+      detail.querySelector("#kandidatenBeheerSlot").appendChild(renderKandidatenBeheer(actieveRubriek));
+    }
+    const tabBar = detail.querySelector("#opleidingSubtabs");
+    subtabs.forEach(t => {
+      const b = el(`<button class="navlink" style="padding:10px 14px;${view.opleidingSubtab === t.key ? "color:var(--text);border-bottom:2px solid var(--gold)" : ""}">${t.open ? "" : "&#128274; "}${t.label}</button>`);
+      b.addEventListener("click", () => go("opleidingen", { opleidingRubriek: actieveRubriek.key, opleidingSubtab: t.key }));
+      tabBar.appendChild(b);
+    });
+    const content = detail.querySelector("#opleidingSubtabContent");
+    const huidigeTab = subtabs.find(t => t.key === view.opleidingSubtab);
+    if (!huidigeTab.open){
+      const uitleg = {
+        examen: "Het theoretisch examen is niet (meer) van toepassing &mdash; deze rubriek is al behaald.",
+        handleiding: "Deze handleiding komt beschikbaar zodra het theoretisch examen en de praktijkevaluatie met succes afgelegd zijn.",
+        resultaten: "Resultaten worden zichtbaar na het afleggen en verwerken van het theoretisch examen."
+      };
+      content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">${uitleg[huidigeTab.key]}</div></div>`));
+    } else if (huidigeTab.key === "examen"){
+      content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen wordt binnenkort toegevoegd. Leiding kan hier weldra vragen beheren en kandidaten kunnen het examen hier afleggen.</div></div>`));
+    } else if (huidigeTab.key === "handleiding"){
+      const tekst = db.opleidingHandleidingen[actieveRubriek.key] || "";
+      content.appendChild(el(`
+        <div class="card">
+          ${kanBeheren ? `<button class="btn btn-ghost btn-sm" id="editHandleidingBtn" style="margin-bottom:14px">Bewerken</button>` : ""}
+          ${tekst ? `<div class="verslag-tekst">${renderOpgemaakteTekst(tekst)}</div>` : `<div class="muted" style="font-size:13px">Nog geen handleiding ingevuld.</div>`}
+        </div>
+      `));
+      if (kanBeheren) content.querySelector("#editHandleidingBtn").addEventListener("click", () => openHandleidingEditForm(actieveRubriek));
+    } else if (huidigeTab.key === "resultaten"){
+      content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Nog geen examenresultaten geregistreerd.</div></div>`));
+    }
     return detail;
   }
   const rubriekTileHtml = (r) => {
