@@ -1343,13 +1343,14 @@ const RECHTEN_STANDAARDTEKST = `
 // Vervangt window.confirm(): die wordt geblokkeerd in de sandboxed iframe waarin dit
 // artifact draait (daar verschijnt nooit een popup en geeft confirm() altijd "false" terug,
 // waardoor verwijderen leek te "niet werken"). Dit is een eigen, gestylede bevestigingsmodal.
-function confirmModal(message, onConfirm, confirmLabel){
+function confirmModal(message, onConfirm, confirmLabel, variant){
+  const positief = variant === "positief";
   openModal(`
     <div class="modal-head"><h2>Bevestigen</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div style="font-size:13px;line-height:1.6;margin-bottom:20px">${message}</div>
     <div style="display:flex;gap:10px">
-      <button class="btn btn-ghost" id="cancelConfirmBtn">Annuleren</button>
-      <button class="btn btn-danger" id="doConfirmBtn">${confirmLabel || "Verwijderen"}</button>
+      <button class="btn ${positief ? "btn-danger" : "btn-ghost"}" id="cancelConfirmBtn">Annuleren</button>
+      <button class="btn ${positief ? "btn-green" : "btn-danger"}" id="doConfirmBtn">${confirmLabel || "Verwijderen"}</button>
     </div>
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
@@ -2138,7 +2139,7 @@ function renderMeldingen(session){
     if (!dObj || !docObj) return;
     confirmModal(`Deze bijstandsaanvraag accepteren? Er wordt een AE-dossier "${dObj.naam}" aangemaakt (of hergebruikt als dat al bestaat).`, () => {
       accepteerBijstandsaanvraag(docObj, dObj, session);
-    }, "Accepteren");
+    }, "Accepteren", "positief");
   }));
   wrap.querySelectorAll(".weiger-melding-btn").forEach(btn => btn.addEventListener("click", () => {
     const dObj = db.dossiers.find(x => x.id === btn.dataset.dossier);
@@ -2961,12 +2962,18 @@ function accepteerBijstandsaanvraag(doc, dossierObj, session){
     aeDossier = {
       id: slugifyDossierNaam(liveDossier.naam), naam: liveDossier.naam, typeDelict: liveDossier.typeDelict || "",
       status: "open", verantwoordelijke: "", datumGeopend: nuAlsDatum(), samenvatting: "",
-      opsporing: false, eenheid: "ae",
+      opsporing: !!liveDossier.opsporing, eenheid: "ae",
       betrokkenen: [], voertuigen: [], documenten: [], acties: [],
       ontvangenBijstandsaanvragen: []
     };
     db.dossiers.push(aeDossier);
     liveDossier.gekoppeldAeDossierId = aeDossier.id;
+  } else if (aeDossier.status === "gesloten"){
+    // Het AE-dossier was al afgesloten, maar de Recherche dient een nieuwe bijstandsaanvraag in
+    // binnen hetzelfde (gekoppelde) dossier &mdash; dat dossier is dus terug actief, dus wordt het
+    // AE-dossier automatisch heropend in plaats van stilzwijgend gesloten te blijven.
+    aeDossier.status = "open";
+    logActiviteit(session, `AE-dossier "${aeDossier.naam}" automatisch heropend (nieuwe bijstandsaanvraag)`, liveDossier.naam);
   }
   if (!aeDossier.ontvangenBijstandsaanvragen) aeDossier.ontvangenBijstandsaanvragen = [];
   if (!aeDossier.ontvangenBijstandsaanvragen.some(x => x.lrdDossierId === liveDossier.id && x.lrdDocId === liveDoc.id)){
@@ -3659,7 +3666,7 @@ function openDocDetail(doc, dossierObj, session){
         confirmModal("Deze bijstandsaanvraag doorsturen naar AE? De AE-leiding kan ze nadien accepteren of afwijzen.", () => {
           closeModal();
           verstuurBijstandsaanvraagNaarAE(doc, dossierObj, session);
-        }, "Versturen");
+        }, "Versturen", "positief");
       });
     }
     wireAanvullingenKnoppen(doc, dossierObj, session);
