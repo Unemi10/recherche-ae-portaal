@@ -3094,6 +3094,7 @@ function docTypeChipClass(type){
 
 function docRow(doc, dossierObj, session){
   const ongelezen = isDocOngelezen(doc, session);
+  const toonVerstuurBtn = doc.type === "Bijstandsaanvraag" && !doc.verstuurdNaarAE && magDocBewerken(doc, session, dossierObj.eenheid);
   const row = el(`<div class="card ${ongelezen ? "doc-unread" : ""}" style="display:flex;gap:16px;align-items:flex-start;${doc.pending ? "border-style:dashed;opacity:.75" : ""};margin-bottom:8px;cursor:pointer">
     <div style="flex:0 0 92px">
       <div style="font-size:12px;font-weight:600">${doc.datum}</div>
@@ -3110,8 +3111,16 @@ function docRow(doc, dossierObj, session){
       <div style="font-size:13px;font-weight:600">${docTitelKort(doc)}</div>
       <div class="muted" style="font-size:11px;margin-top:3px">${doc.auteur || ""}</div>
     </div>
+    ${toonVerstuurBtn ? `<button class="btn btn-gold btn-sm" id="verstuurAeBtnTile" title="Stuurt deze aanvraag door naar de AE-leiding, die ze kan accepteren of afwijzen" style="flex:0 0 auto">Versturen naar AE</button>` : ""}
   </div>`);
-  row.addEventListener("click", () => openDocDetail(doc, dossierObj, session));
+  row.addEventListener("click", (e) => { if (!e.target.closest("#verstuurAeBtnTile")) openDocDetail(doc, dossierObj, session); });
+  const verstuurBtn = row.querySelector("#verstuurAeBtnTile");
+  if (verstuurBtn) verstuurBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    confirmModal("Deze bijstandsaanvraag doorsturen naar AE? De AE-leiding kan ze nadien accepteren of afwijzen.", () => {
+      verstuurBijstandsaanvraagNaarAE(doc, dossierObj, session);
+    }, "Versturen", "positief");
+  });
   return row;
 }
 
