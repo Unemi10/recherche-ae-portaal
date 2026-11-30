@@ -1202,6 +1202,27 @@ const AE_SPECIALISATIES = {
   interventie: ["Basis", "Medic", "ERT", "First Speaker"]
 };
 const RECHERCHE_SPECIALISATIES = ["OBN", "CSI", "GO"];
+// Rang van een Recherche-rol, laag naar hoog &mdash; gebruikt om "minstens rol X" te bepalen (bv.
+// voor de zichtbaarheid van een opleidingsrubriek hieronder).
+const RECHERCHE_ROL_RANG = { opleiding: 0, lid: 1, hoofdrechercheur: 2, leiding: 3 };
+// De vaste opleidingsrubrieken van de Recherche: elke rubriek is pas zichtbaar voor wie eraan
+// voldoet (minstens een bepaalde rol, of een bepaalde specialisatie binnen de eigen
+// Recherche-toewijzing). De admin ziet, net als overal elders in de app, altijd alles.
+const RECHERCHE_OPLEIDING_RUBRIEKEN = [
+  { key: "basis", titel: "Basisopleiding rechercheur", eis: { type: "rol", minRol: "lid" } },
+  { key: "obn", titel: "Opleiding OBN", eis: { type: "specialisatie", specialisatie: "OBN" } },
+  { key: "csi", titel: "Opleiding CSI", eis: { type: "specialisatie", specialisatie: "CSI" } },
+  { key: "go", titel: "Opleiding GO", eis: { type: "specialisatie", specialisatie: "GO" } }
+];
+function magRechercheRubriekZien(session, rubriek){
+  if (isAdmin(session)) return true;
+  const t = toewijzingVoorEenheid(session, "recherche");
+  if (!t) return false;
+  const eis = rubriek.eis;
+  if (eis.type === "rol") return (RECHERCHE_ROL_RANG[t.rol] ?? -1) >= (RECHERCHE_ROL_RANG[eis.minRol] ?? 0);
+  if (eis.type === "specialisatie") return (t.specialisaties || []).includes(eis.specialisatie);
+  return false;
+}
 function rolLabel(rol, eenheid){
   if (eenheid === "ae") return AE_ROL_LABEL[rol] || "Operator";
   return ROL_LABEL[rol] || "Rechercheur";
@@ -2212,6 +2233,27 @@ function renderMeldingen(session){
   });
   return wrap;
 }
+// LRD-opleidingenblok: toont enkel de rubrieken (zie RECHERCHE_OPLEIDING_RUBRIEKEN hierboven)
+// waar deze sessie effectief voor in aanmerking komt &mdash; een rubriek waar niet aan voldaan is,
+// bestaat voor dat lid gewoon niet (niet enkel afgeschermde inhoud, maar niet in de lijst).
+function renderRechercheOpleidingenBlok(session, metDivider){
+  const zichtbaar = RECHERCHE_OPLEIDING_RUBRIEKEN.filter(r => magRechercheRubriekZien(session, r));
+  const rubriekHtml = (r) => `
+    <div class="card" style="margin-bottom:14px">
+      <div class="section-title" style="margin-bottom:10px">${r.titel}</div>
+      <div class="muted" style="font-size:13px">Inhoud volgt nog &mdash; dit onderdeel is nog in ontwikkeling.</div>
+    </div>`;
+  return el(`
+    <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
+      <div class="section-title" style="margin-bottom:16px">LRD</div>
+      ${zichtbaar.length ? zichtbaar.map(rubriekHtml).join("") : `
+        <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel));display:flex;align-items:center;gap:12px">
+          <span class="chip chip-gold">Work in progress</span>
+          <span class="muted" style="font-size:12px">Geen enkele opleidingsrubriek is momenteel voor jou zichtbaar.</span>
+        </div>`}
+    </div>
+  `);
+}
 function renderOpleidingen(session){
   // AE-integratie: LRD-opleidingen bovenaan, AE-opleidingen eronder, volledig afgeschermd per
   // eenheid &mdash; een lid ziet enkel het blok (of de blokken) van de eenhe(i)d(en) waar het zelf een
@@ -2219,7 +2261,8 @@ function renderOpleidingen(session){
   // admin ziet altijd beide.
   const wrap = el(`<div></div>`);
   zichtbareEenhedenVoor(session).forEach((eenheidKey, i) => {
-    wrap.appendChild(opleidingenBlokVoorEenheid(eenheidKey === "ae" ? "AE" : "LRD", i > 0));
+    if (eenheidKey === "recherche") wrap.appendChild(renderRechercheOpleidingenBlok(session, i > 0));
+    else wrap.appendChild(opleidingenBlokVoorEenheid("AE", i > 0));
   });
   return wrap;
 }
