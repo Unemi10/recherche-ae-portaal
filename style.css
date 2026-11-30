@@ -69,6 +69,9 @@ button{font-family:inherit}
 .chip-alert{background:#2e1212; color:var(--red); border:1px solid #5a2222; font-weight:800}
 .card-closed{filter:grayscale(1); opacity:.6}
 .card-closed:hover{opacity:.8}
+/* Subtiele hover-highlight voor kaarten die effectief klikbaar zijn (dossiers, documenten, opleidingstegels). */
+.card-klik{transition:border-color .15s ease, background-color .15s ease}
+.card-klik:hover{border-color:var(--gold); background-color:#1c1710}
 /* Markeert een document dat deze gebruiker nog niet geopend heeft (zie gezienDoor in app.js). */
 .doc-unread{border-color:#4a3a16; background:#15130c; box-shadow:0 0 0 1px rgba(216,179,106,.18) inset}
 .doc-unread-dot{width:8px; height:8px; border-radius:50%; background:var(--gold); flex:0 0 8px; box-shadow:0 0 0 3px rgba(216,179,106,.22)}
