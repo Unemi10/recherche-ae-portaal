@@ -166,7 +166,11 @@ function seedData(){
     // Handleidingtekst per opleidingsrubriek (zie RECHERCHE_OPLEIDING_RUBRIEKEN) &mdash; één gedeelde
     // tekst voor iedereen, door Leiding bewerkt, enkel raadpleegbaar als naslagwerk ná het behalen
     // van de rubriek (zie renderRechercheOpleidingenBlok).
-    opleidingHandleidingen: {}
+    opleidingHandleidingen: {},
+    // Examenvragenbank per rubriek (door Leiding beheerd, zie renderExamenVragenBeheer) en de
+    // bijhorende instellingen (zie examenInstellingVoorRubriek).
+    examenVragen: {},
+    examenInstellingen: {}
   };
 }
 
@@ -262,6 +266,8 @@ function migrateDb(data){
     if (!m.opleidingen) m.opleidingen = {};
   });
   if (!data.opleidingHandleidingen) data.opleidingHandleidingen = {};
+  if (!data.examenVragen) data.examenVragen = {};
+  if (!data.examenInstellingen) data.examenInstellingen = {};
   // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
   // zichtbaar/bewerkbaar voor leden van diezelfde eenheid (zie renderDossierLijst/renderApp).
   // Bestaande dossiers (allemaal van vóór de AE-integratie) zijn Recherche-dossiers.
@@ -1259,14 +1265,56 @@ function rechercheRubriekIsBehaald(session, rubriek){
   if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie);
   return false;
 }
+// Opleidingsrecord van een lid voor één rubriek (pogingen/praktijk/toekenning) &mdash; leesversie
+// (geeft een leeg standaardrecord terug zonder iets aan te maken) en schrijfversie (maakt de
+// nodige structuur aan op het live lid, voor wie effectief iets gaat registreren).
+function opleidingRecord(m, rubriekKey){
+  return (m && m.opleidingen && m.opleidingen[rubriekKey]) || { pogingen: [], praktijk: { status: null, datum: "", evaluator: "" }, toegekendOp: null, toegekendDoor: null };
+}
+function ensureOpleidingRecord(m, rubriekKey){
+  if (!m.opleidingen) m.opleidingen = {};
+  if (!m.opleidingen[rubriekKey]) m.opleidingen[rubriekKey] = { pogingen: [], praktijk: { status: null, datum: "", evaluator: "" }, toegekendOp: null, toegekendDoor: null };
+  return m.opleidingen[rubriekKey];
+}
 // Fase van deze sessie binnen een rubriek, bepaalt welke van de 3 onderdelen (Examen/Handleiding/
 // Resultaten) toegankelijk zijn op de detailpagina. De admin zonder eigen Recherche-toewijzing
-// wordt behandeld als "behaald" (ziet alles), net als overal elders in de app.
+// wordt behandeld als "behaald" (ziet alles), net als overal elders in de app. Naast "behaald",
+// "kandidaat" en "geen-toegang" (fase 1) komen er hier twee extra tussenfases bij, telkens na het
+// indienen van een theoretisch examen: "wacht-op-verwerking" (Leiding moet nog bevestigen, zie
+// fase 3) en "niet-geslaagd-wacht-herkansing" (Leiding heeft een herkansingsdatum ingesteld die nog
+// niet bereikt is).
 function rechercheOpleidingFase(session, rubriek){
   if (isAdmin(session) && !toewijzingVoorEenheid(session, "recherche")) return "behaald";
   if (rechercheRubriekIsBehaald(session, rubriek)) return "behaald";
-  if (rechercheRubriekIsKandidaat(session, rubriek)) return "kandidaat";
-  return "geen-toegang";
+  if (!rechercheRubriekIsKandidaat(session, rubriek)) return "geen-toegang";
+  const liveM = db.members.find(x => x.id === session.id);
+  const rec = opleidingRecord(liveM, rubriek.key);
+  const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
+  if (laatste && !laatste.gecontroleerdOp) return "wacht-op-verwerking";
+  if (laatste && laatste.gecontroleerdOp && !laatste.geslaagd && laatste.herkansingVanaf && dateSortKey(nuAlsDatum()) < dateSortKey(laatste.herkansingVanaf)) return "niet-geslaagd-wacht-herkansing";
+  return "kandidaat";
+}
+// Vaste slaagdrempel voor elk theoretisch examen (zie opbouw-gesprek met Leiding): 60%.
+const EXAMEN_SLAAGDREMPEL = 60;
+// Instellingen (momenteel enkel tijdslimiet) per rubriek, door Leiding zelf aan te passen via de
+// examenvragenbeheer-pagina; een rubriek zonder expliciet ingestelde waarde krijgt een redelijke
+// standaardwaarde (20 minuten) zodat er nooit een lege/ongeldige tijdslimiet kan zijn.
+function examenInstellingVoorRubriek(key){
+  return db.examenInstellingen[key] || { tijdslimietMinuten: 20 };
+}
+// Giscorrectie: een juist antwoord levert 1 punt op, een fout antwoord kost 1/(n-1) punt (met n het
+// aantal opties van die vraag &mdash; bij de gangbare 4 opties dus -1/3), een blanco antwoord (geen
+// keuze gemaakt, bv. door tijdsverloop) levert noch kost iets. Het percentage wordt niet onder 0%
+// geklemd voor de leesbaarheid; slagen is percentage &ge; EXAMEN_SLAAGDREMPEL.
+function berekenExamenScore(vragen){
+  let score = 0;
+  vragen.forEach(v => {
+    if (v.gegevenIndex === null || v.gegevenIndex === undefined) return;
+    if (v.gegevenIndex === v.juisteIndex) score += 1;
+    else score -= 1 / Math.max(1, v.opties.length - 1);
+  });
+  const percentage = vragen.length ? Math.max(0, Math.round((score / vragen.length) * 100)) : 0;
+  return { score, percentage, geslaagd: percentage >= EXAMEN_SLAAGDREMPEL };
 }
 function rolLabel(rol, eenheid){
   if (eenheid === "ae") return AE_ROL_LABEL[rol] || "Operator";
@@ -2348,6 +2396,223 @@ function renderKandidatenBeheer(rubriek){
   });
   return wrap;
 }
+// Vraag toevoegen/bewerken (Leiding-only): tekst + 4 opties + welke optie het juiste antwoord is.
+function openExamenVraagForm(rubriek, vraagId){
+  const bestaande = vraagId ? (db.examenVragen[rubriek.key] || []).find(v => v.id === vraagId) : null;
+  const opties = bestaande ? bestaande.opties.slice() : ["", "", "", ""];
+  openModal(`
+    <div class="modal-head"><h2>${bestaande ? "Vraag bewerken" : "Vraag toevoegen"}</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Vraag</label><textarea id="fVraag" rows="2">${bestaande ? escapeHtml(bestaande.vraag) : ""}</textarea></div>
+    ${opties.map((o, i) => `
+      <div class="field" style="display:flex;gap:8px;align-items:center">
+        <input type="radio" name="juisteOptie" value="${i}" ${bestaande && bestaande.juisteIndex === i ? "checked" : ""} style="flex:0 0 auto">
+        <input class="optieInput" data-i="${i}" value="${escapeHtml(o)}" placeholder="Optie ${i + 1}" style="flex:1">
+      </div>
+    `).join("")}
+    <div class="hint" style="margin-bottom:12px">Duid met de radioknop aan welke optie het juiste antwoord is.</div>
+    <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveVraag">Opslaan</button></div>
+  `);
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  document.getElementById("saveVraag").addEventListener("click", () => {
+    const vraagTekst = document.getElementById("fVraag").value.trim();
+    const nieuweOpties = Array.from(document.querySelectorAll(".optieInput")).map(i => i.value.trim());
+    const juisteRadio = document.querySelector('input[name="juisteOptie"]:checked');
+    if (!vraagTekst || nieuweOpties.some(o => !o) || !juisteRadio){
+      alert("Vul de vraag, alle 4 de opties in en duid het juiste antwoord aan.");
+      return;
+    }
+    if (!db.examenVragen[rubriek.key]) db.examenVragen[rubriek.key] = [];
+    if (bestaande){
+      bestaande.vraag = vraagTekst; bestaande.opties = nieuweOpties; bestaande.juisteIndex = Number(juisteRadio.value);
+    } else {
+      db.examenVragen[rubriek.key].push({ id: "vr" + Date.now() + Math.floor(Math.random() * 1000), vraag: vraagTekst, opties: nieuweOpties, juisteIndex: Number(juisteRadio.value) });
+    }
+    closeModal();
+    DB.save(db);
+    render();
+  });
+}
+// Examenvragenbeheer + instellingen voor een specialisatierubriek (Leiding-only).
+function renderExamenVragenBeheer(rubriek){
+  const vragen = db.examenVragen[rubriek.key] || [];
+  const instelling = examenInstellingVoorRubriek(rubriek.key);
+  const wrap = el(`
+    <div>
+      <div class="card" style="margin-bottom:16px">
+        <div class="section-title" style="margin-bottom:10px">Instellingen</div>
+        <div class="field" style="max-width:220px"><label>Tijdslimiet (minuten)</label><input id="fTijdslimiet" type="number" min="1" value="${instelling.tijdslimietMinuten}"></div>
+        <div class="hint">Slaagdrempel: ${EXAMEN_SLAAGDREMPEL}% (vast ingesteld, met giscorrectie per vraag).</div>
+        <button class="btn btn-ghost btn-sm" id="saveInstellingBtn" style="margin-top:10px">Opslaan</button>
+      </div>
+      <div class="section-title" style="margin-bottom:10px">Examenvragen (${vragen.length})</div>
+      <button class="btn btn-gold btn-sm" id="addVraagBtn" style="margin-bottom:14px">+ Vraag toevoegen</button>
+      <div id="vragenLijst"></div>
+    </div>
+  `);
+  wrap.querySelector("#saveInstellingBtn").addEventListener("click", () => {
+    const n = Math.max(1, Number(document.getElementById("fTijdslimiet").value) || 20);
+    db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n };
+    DB.save(db);
+    render();
+  });
+  wrap.querySelector("#addVraagBtn").addEventListener("click", () => openExamenVraagForm(rubriek, null));
+  const lijst = wrap.querySelector("#vragenLijst");
+  if (!vragen.length) lijst.appendChild(el(`<div class="muted" style="font-size:13px">Nog geen vragen toegevoegd &mdash; kandidaten kunnen pas starten zodra er minstens één vraag is.</div>`));
+  vragen.forEach((v, idx) => {
+    const row = el(`
+      <div class="card" style="margin-bottom:8px">
+        <div style="font-weight:600;margin-bottom:6px">${idx + 1}. ${escapeHtml(v.vraag)}</div>
+        ${v.opties.map((o, oi) => `<div style="font-size:12px;${oi === v.juisteIndex ? "color:var(--green);font-weight:700" : "color:var(--muted)"}">${oi === v.juisteIndex ? "&#10003; " : ""}${escapeHtml(o)}</div>`).join("")}
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <button class="btn btn-ghost btn-sm edit-vraag">Bewerken</button>
+          <button class="btn btn-danger btn-sm del-vraag">Verwijderen</button>
+        </div>
+      </div>
+    `);
+    row.querySelector(".edit-vraag").addEventListener("click", () => openExamenVraagForm(rubriek, v.id));
+    row.querySelector(".del-vraag").addEventListener("click", () => {
+      confirmModal(`Vraag "${escapeHtml(v.vraag)}" verwijderen?`, () => {
+        db.examenVragen[rubriek.key] = (db.examenVragen[rubriek.key] || []).filter(x => x.id !== v.id);
+        DB.save(db);
+        render();
+      });
+    });
+    lijst.appendChild(row);
+  });
+  return wrap;
+}
+// mm:ss-weergave van een resterende tijd in milliseconden (nooit negatief getoond).
+function formatMMSS(ms){
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+// Examen effectief indienen: berekent de score (met giscorrectie, zie berekenExamenScore) op basis
+// van de bevroren vragen-snapshot van de actieve sessie (dus onafhankelijk van latere wijzigingen
+// aan de vragenbank), bewaart de poging en wist de actieve sessie. Het resultaat zelf wordt bewust
+// niet aan de kandidaat getoond &mdash; dat gebeurt pas na bevestiging door Leiding (zie fase 3).
+function dienExamenIn(rubriek, liveM, rec, antwoorden){
+  const sessieData = rec.actieveSessie;
+  if (!sessieData) return;
+  const vragenMetAntwoord = sessieData.vragen.map(v => ({
+    vraagId: v.vraagId, vraag: v.vraag, opties: v.opties, juisteIndex: v.juisteIndex,
+    gegevenIndex: (antwoorden[v.vraagId] !== undefined) ? antwoorden[v.vraagId] : null
+  }));
+  const resultaat = berekenExamenScore(vragenMetAntwoord);
+  rec.pogingen.push({
+    id: "pog" + Date.now(),
+    afgelegdOp: nuAlsDatumTijd(),
+    vragen: vragenMetAntwoord,
+    score: resultaat.score,
+    percentage: resultaat.percentage,
+    geslaagd: resultaat.geslaagd,
+    gecontroleerdDoor: null,
+    gecontroleerdOp: null,
+    herkansingVanaf: null
+  });
+  rec.actieveSessie = null;
+  logActiviteit(getSession(), `Theoretisch examen ${rubriek.titel} ingediend, wacht op verwerking door Leiding`);
+  DB.save(db);
+}
+// De eigenlijke examenafname: timer bovenaan (gebaseerd op het bewaarde startmoment, dus blijft
+// correct lopen over een herlaad van de pagina heen), de bevroren vragen uit de actieve sessie, en
+// een indienknop. Bij het verstrijken van de tijd wordt automatisch ingediend met wat er op dat
+// moment ingevuld is.
+function renderActieveExamenSessie(rubriek, liveM, rec){
+  const instelling = examenInstellingVoorRubriek(rubriek.key);
+  const sessieData = rec.actieveSessie;
+  const eindTijd = new Date(sessieData.gestartOp).getTime() + instelling.tijdslimietMinuten * 60000;
+  if (Date.now() >= eindTijd){
+    dienExamenIn(rubriek, liveM, rec, {});
+    render();
+    return el(`<div class="card"><div class="muted" style="font-size:13px">De tijd was reeds verstreken; het examen werd automatisch ingediend.</div></div>`);
+  }
+  const antwoorden = {};
+  const wrap = el(`
+    <div>
+      <div class="card" style="margin-bottom:16px;display:flex;justify-content:space-between;align-items:center;border-color:var(--gold)">
+        <div style="font-weight:700">Resterende tijd</div>
+        <div id="examenTimer" class="mono" style="font-size:20px;font-weight:800"></div>
+      </div>
+      <div id="examenVragenWrap"></div>
+      <button class="btn btn-gold" id="indienExamenBtn" style="margin-top:10px">Examen indienen</button>
+    </div>
+  `);
+  const vragenWrap = wrap.querySelector("#examenVragenWrap");
+  sessieData.vragen.forEach((v, i) => {
+    const vraagEl = el(`
+      <div class="card" style="margin-bottom:12px">
+        <div style="font-weight:600;margin-bottom:10px">${i + 1}. ${escapeHtml(v.vraag)}</div>
+        ${v.opties.map((o, oi) => `
+          <label style="display:block;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
+            <input type="radio" name="examenVraag_${v.vraagId}" value="${oi}"> ${escapeHtml(o)}
+          </label>`).join("")}
+      </div>
+    `);
+    vraagEl.querySelectorAll(`input[name="examenVraag_${v.vraagId}"]`).forEach(r => {
+      r.addEventListener("change", () => { antwoorden[v.vraagId] = Number(r.value); });
+    });
+    vragenWrap.appendChild(vraagEl);
+  });
+  const timerEl = wrap.querySelector("#examenTimer");
+  let afgerond = false;
+  timerEl.textContent = formatMMSS(eindTijd - Date.now());
+  const handle = setInterval(() => {
+    if (afgerond || !document.body.contains(timerEl)){ clearInterval(handle); return; }
+    const resterend = eindTijd - Date.now();
+    if (resterend <= 0){
+      afgerond = true;
+      clearInterval(handle);
+      dienExamenIn(rubriek, liveM, rec, antwoorden);
+      render();
+      return;
+    }
+    timerEl.textContent = formatMMSS(resterend);
+  }, 1000);
+  wrap.querySelector("#indienExamenBtn").addEventListener("click", () => {
+    confirmModal("Examen indienen? Dit kan niet meer ongedaan gemaakt worden.", () => {
+      afgerond = true;
+      clearInterval(handle);
+      dienExamenIn(rubriek, liveM, rec, antwoorden);
+      render();
+    }, "Indienen", "positief");
+  });
+  return wrap;
+}
+// Startscherm (met waarschuwing) of, indien al gestart, de actieve examensessie zelf.
+function renderExamenAfleggen(rubriek, session){
+  const liveM = db.members.find(x => x.id === session.id);
+  if (!liveM) return el(`<div class="card"><div class="muted" style="font-size:13px">Kon lidgegevens niet laden.</div></div>`);
+  const rec = ensureOpleidingRecord(liveM, rubriek.key);
+  if (rec.actieveSessie) return renderActieveExamenSessie(rubriek, liveM, rec);
+  const vragenBank = db.examenVragen[rubriek.key] || [];
+  if (!vragenBank.length){
+    return el(`<div class="card"><div class="muted" style="font-size:13px">Leiding heeft nog geen examenvragen toegevoegd voor deze rubriek &mdash; je kan nog niet starten.</div></div>`);
+  }
+  const instelling = examenInstellingVoorRubriek(rubriek.key);
+  const wrap = el(`
+    <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel))">
+      <div class="section-title" style="margin-bottom:10px">Voor je start</div>
+      <div style="font-size:13px;line-height:1.6;margin-bottom:16px">
+        Dit examen bestaat uit ${vragenBank.length} meerkeuzevragen. Je hebt <strong>${instelling.tijdslimietMinuten} minuten</strong> de tijd vanaf het moment dat je start; bij het verstrijken van de tijd wordt het examen automatisch ingediend zoals het op dat moment staat.
+        <br><br>
+        <strong>Belangrijk:</strong> eenmaal gestart kan je niet meer terugkeren naar de opleidingspagina tot je het examen hebt ingediend (of de tijd verstreken is). Zorg dat je klaar bent om te beginnen voor je op "Start examen" klikt.
+      </div>
+      <button class="btn btn-gold" id="startExamenBtn">Start examen</button>
+    </div>
+  `);
+  wrap.querySelector("#startExamenBtn").addEventListener("click", () => {
+    confirmModal("Examen starten? Je kan vanaf dit moment niet meer terugkeren naar de opleidingspagina tot het examen ingediend is.", () => {
+      rec.actieveSessie = {
+        gestartOp: new Date().toISOString(),
+        vragen: vragenBank.map(v => ({ vraagId: v.id, vraag: v.vraag, opties: v.opties.slice(), juisteIndex: v.juisteIndex }))
+      };
+      DB.save(db);
+      render();
+    }, "Start examen", "positief");
+  });
+  return wrap;
+}
 // LRD-opleidingenblok: iedereen binnen de Recherche ziet alle 4 de rubrieken (de tegeltjes zelf
 // zijn geen afgeschermde inhoud), maar enkel wie eraan voldoet (zie magRechercheRubriekZien) kan
 // een rubriek ook effectief openen &mdash; bij een niet-vervulde voorwaarde is het tegeltje gewoon
@@ -2364,11 +2629,28 @@ function renderRechercheOpleidingenBlok(session, metDivider){
   if (actieveRubriek){
     const fase = rechercheOpleidingFase(session, actieveRubriek);
     const kanBeheren = magOpleidingenBeheren(session);
+    // Zolang een kandidaat een examen effectief aan het afleggen is (actieve, nog niet verstreken
+    // sessie), toon ENKEL de examen-afname zelf: geen "Terug"-knop, geen subtabs, geen
+    // kandidatenbeheer. Dat is zo bewust bedoeld (zie gesprek met Leiding): eenmaal gestart is er
+    // geen weg terug naar de rest van de opleidingspagina tot het examen ingediend is.
+    const liveM = !kanBeheren ? db.members.find(x => x.id === session.id) : null;
+    const actieveExamenLopend = !kanBeheren && fase === "kandidaat" && liveM && !!opleidingRecord(liveM, actieveRubriek.key).actieveSessie;
+    if (actieveExamenLopend){
+      const detailLopend = el(`
+        <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
+          <div class="section-title" style="margin-bottom:16px">LRD</div>
+          <div class="section-title" style="margin-bottom:16px;font-size:18px">${actieveRubriek.titel} &mdash; Theoretisch Examen</div>
+          <div id="examenAfnameSlot"></div>
+        </div>
+      `);
+      detailLopend.querySelector("#examenAfnameSlot").appendChild(renderExamenAfleggen(actieveRubriek, session));
+      return detailLopend;
+    }
     // Examen is enkel zinvol zolang je kandidaat bent; Handleiding/Resultaten enkel zodra behaald.
     // Leiding (magOpleidingenBeheren) ziet alle 3 altijd open, los van de eigen fase, want die moet
     // kunnen beheren ongeacht of ze zelf deze specialisatie al hebben.
     const subtabs = [
-      { key: "examen", label: "Theoretisch Examen", open: fase === "kandidaat" || kanBeheren },
+      { key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren },
       { key: "handleiding", label: "Opleiding / Handleiding", open: fase === "behaald" || kanBeheren },
       { key: "resultaten", label: "Resultaten", open: fase === "behaald" || kanBeheren }
     ];
@@ -2397,26 +2679,37 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     });
     const content = detail.querySelector("#opleidingSubtabContent");
     const huidigeTab = subtabs.find(t => t.key === view.opleidingSubtab);
-    if (!huidigeTab.open){
-      const uitleg = {
-        examen: "Het theoretisch examen is niet (meer) van toepassing &mdash; deze rubriek is al behaald.",
-        handleiding: "Deze handleiding komt beschikbaar zodra het theoretisch examen en de praktijkevaluatie met succes afgelegd zijn.",
-        resultaten: "Resultaten worden zichtbaar na het afleggen en verwerken van het theoretisch examen."
-      };
-      content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">${uitleg[huidigeTab.key]}</div></div>`));
-    } else if (huidigeTab.key === "examen"){
-      content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen wordt binnenkort toegevoegd. Leiding kan hier weldra vragen beheren en kandidaten kunnen het examen hier afleggen.</div></div>`));
+    if (huidigeTab.key === "examen"){
+      if (kanBeheren){
+        content.appendChild(renderExamenVragenBeheer(actieveRubriek));
+      } else if (fase === "kandidaat"){
+        content.appendChild(renderExamenAfleggen(actieveRubriek, session));
+      } else if (fase === "wacht-op-verwerking"){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Uw examen werd ingediend en wacht op verwerking door Leiding.</div></div>`));
+      } else if (fase === "niet-geslaagd-wacht-herkansing"){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Een nieuwe poging is nog niet mogelijk. Raadpleeg de Resultaten voor de datum waarop een herkansing kan.</div></div>`));
+      } else {
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is niet (meer) van toepassing &mdash; deze rubriek is al behaald.</div></div>`));
+      }
     } else if (huidigeTab.key === "handleiding"){
-      const tekst = db.opleidingHandleidingen[actieveRubriek.key] || "";
-      content.appendChild(el(`
-        <div class="card">
-          ${kanBeheren ? `<button class="btn btn-ghost btn-sm" id="editHandleidingBtn" style="margin-bottom:14px">Bewerken</button>` : ""}
-          ${tekst ? `<div class="verslag-tekst">${renderOpgemaakteTekst(tekst)}</div>` : `<div class="muted" style="font-size:13px">Nog geen handleiding ingevuld.</div>`}
-        </div>
-      `));
-      if (kanBeheren) content.querySelector("#editHandleidingBtn").addEventListener("click", () => openHandleidingEditForm(actieveRubriek));
+      if (!huidigeTab.open){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Deze handleiding komt beschikbaar zodra het theoretisch examen en de praktijkevaluatie met succes afgelegd zijn.</div></div>`));
+      } else {
+        const tekst = db.opleidingHandleidingen[actieveRubriek.key] || "";
+        content.appendChild(el(`
+          <div class="card">
+            ${kanBeheren ? `<button class="btn btn-ghost btn-sm" id="editHandleidingBtn" style="margin-bottom:14px">Bewerken</button>` : ""}
+            ${tekst ? `<div class="verslag-tekst">${renderOpgemaakteTekst(tekst)}</div>` : `<div class="muted" style="font-size:13px">Nog geen handleiding ingevuld.</div>`}
+          </div>
+        `));
+        if (kanBeheren) content.querySelector("#editHandleidingBtn").addEventListener("click", () => openHandleidingEditForm(actieveRubriek));
+      }
     } else if (huidigeTab.key === "resultaten"){
-      content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Nog geen examenresultaten geregistreerd.</div></div>`));
+      if (!huidigeTab.open){
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Resultaten worden zichtbaar na het afleggen en verwerken van het theoretisch examen.</div></div>`));
+      } else {
+        content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Nog geen examenresultaten geregistreerd.</div></div>`));
+      }
     }
     return detail;
   }
