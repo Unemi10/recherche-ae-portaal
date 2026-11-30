@@ -1250,6 +1250,9 @@ function magRechercheRubriekZien(session, rubriek){
   if (isAdmin(session)) return true;
   const t = toewijzingVoorEenheid(session, "recherche");
   if (!t) return false;
+  // Leiding (magOpleidingenBeheren) moet elke rubriek kunnen openen om te beheren (examens valideren,
+  // praktijk invullen, toekennen, ...), ook een specialisatie die ze zelf niet hebben/nastreven.
+  if (t.rol === "leiding") return true;
   if (rubriek.type === "basis") return true;
   if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie) || (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
   return false;
@@ -2368,6 +2371,13 @@ function magOpleidingenBeheren(session){
   const t = toewijzingVoorEenheid(session, "recherche");
   return !!(t && t.rol === "leiding");
 }
+// Mag deze sessie de examenvragenbank en -instellingen (tijdslimiet) van een rubriek bewerken?
+// Bewust strenger dan magOpleidingenBeheren hierboven: "Leiding" mag examens valideren (zie
+// renderOpenstaandeExamens), praktijkresultaten invullen en toekennen, maar NIET de vragen/het
+// examen zelf aanpassen &mdash; dat is enkel voor een admin (expliciete vraag van de gebruiker).
+function magExamenVragenBeheren(session){
+  return isAdmin(session);
+}
 // Handleidingtekst van een rubriek bewerken (Leiding-only) &mdash; zelfde eenvoudige
 // tekstvak-patroon als een dossiersamenvatting.
 function openHandleidingEditForm(rubriek){
@@ -2667,12 +2677,25 @@ function renderKlaarVoorToekenningBasis(rubriek){
   return wrap;
 }
 function renderExamenVragenBeheer(rubriek){
+  const kanVragenBeheren = magExamenVragenBeheren(getSession());
   const vragen = db.examenVragen[rubriek.key] || [];
   const instelling = examenInstellingVoorRubriek(rubriek.key);
   const wrap = el(`
     <div>
       <div id="openstaandeExamensSlot"></div>
       <div id="toekenningBasisSlot"></div>
+      <div id="vragenBeheerSlot"></div>
+    </div>
+  `);
+  wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
+  if (rubriek.type === "basis") wrap.querySelector("#toekenningBasisSlot").appendChild(renderKlaarVoorToekenningBasis(rubriek));
+  const beheerSlot = wrap.querySelector("#vragenBeheerSlot");
+  if (!kanVragenBeheren){
+    beheerSlot.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het beheer van de examenvragen en de tijdslimiet is voorbehouden aan een admin. Als Leiding kan je hierboven wel ingediende examens valideren${rubriek.type === "basis" ? " en de rol toekennen" : " en de praktijkevaluatie invullen"}.</div></div>`));
+    return wrap;
+  }
+  const beheer = el(`
+    <div>
       <div class="card" style="margin-bottom:16px">
         <div class="section-title" style="margin-bottom:10px">Instellingen</div>
         <div class="field" style="max-width:220px"><label>Tijdslimiet (minuten)</label><input id="fTijdslimiet" type="number" min="1" value="${instelling.tijdslimietMinuten}"></div>
@@ -2684,16 +2707,14 @@ function renderExamenVragenBeheer(rubriek){
       <div id="vragenLijst"></div>
     </div>
   `);
-  wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
-  if (rubriek.type === "basis") wrap.querySelector("#toekenningBasisSlot").appendChild(renderKlaarVoorToekenningBasis(rubriek));
-  wrap.querySelector("#saveInstellingBtn").addEventListener("click", () => {
+  beheer.querySelector("#saveInstellingBtn").addEventListener("click", () => {
     const n = Math.max(1, Number(document.getElementById("fTijdslimiet").value) || 20);
     db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n };
     DB.save(db);
     render();
   });
-  wrap.querySelector("#addVraagBtn").addEventListener("click", () => openExamenVraagForm(rubriek, null));
-  const lijst = wrap.querySelector("#vragenLijst");
+  beheer.querySelector("#addVraagBtn").addEventListener("click", () => openExamenVraagForm(rubriek, null));
+  const lijst = beheer.querySelector("#vragenLijst");
   if (!vragen.length) lijst.appendChild(el(`<div class="muted" style="font-size:13px">Nog geen vragen toegevoegd &mdash; kandidaten kunnen pas starten zodra er minstens één vraag is.</div>`));
   vragen.forEach((v, idx) => {
     const row = el(`
@@ -2716,6 +2737,7 @@ function renderExamenVragenBeheer(rubriek){
     });
     lijst.appendChild(row);
   });
+  beheerSlot.appendChild(beheer);
   return wrap;
 }
 // mm:ss-weergave van een resterende tijd in milliseconden (nooit negatief getoond).
