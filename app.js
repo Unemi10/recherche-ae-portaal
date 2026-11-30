@@ -692,6 +692,8 @@ function login(code){
 }
 function logout(){
   sessionStorage.removeItem("rpd_session_member");
+  sluitMeldingenDropdown();
+  meldingenOpen = false;
   view = { tab: "overons" };
   render();
 }
@@ -1237,6 +1239,19 @@ const RECHERCHE_ROL_RANG = { opleiding: 0, lid: 1, hoofdrechercheur: 2, leiding:
 // deze lokale set zou de banner daardoor meteen weer verdwijnen voor de kandidaat ze kon lezen. Bij
 // een volgend bezoek (nieuwe paginalaad) beslist enkel het opgeslagen kandidaatGezien-veld nog.
 const resultatenBannerGetoond = new Set();
+// Open/dicht-status van het meldingendropdown-belletje (zie renderMeldingenBel) — bewust puur
+// lokale UI-state (geen view.*-veld), want dit moet niet overleven bij een echte navigatie en
+// hoeft niet in een deep-link/URL te zitten.
+let meldingenOpen = false;
+// Eenmalige document-click-listener die het dropdown sluit bij een klik erbuiten; bijgehouden zodat
+// hij telkens netjes opgeruimd kan worden i.p.v. zich op te stapelen bij elke open/dicht-cyclus.
+let meldingenSluiter = null;
+function sluitMeldingenDropdown(){
+  if (meldingenSluiter){
+    document.removeEventListener("click", meldingenSluiter);
+    meldingenSluiter = null;
+  }
+}
 const RECHERCHE_OPLEIDING_RUBRIEKEN = [
   { key: "basis", titel: "Basisopleiding rechercheur", type: "basis" },
   { key: "obn", titel: "Opleiding OBN", type: "specialisatie", specialisatie: "OBN" },
@@ -1306,6 +1321,59 @@ function rechercheOpleidingFase(session, rubriek){
     return "kandidaat";
   }
   return "theorie-geslaagd";
+}
+// Alle "openstaande taken" voor de ingelogde sessie, gebundeld per rubriek/categorie, voor het
+// meldingenbelletje in de hoofdnavigatie (zie renderMeldingenBel). Dit is bewust een aparte,
+// sessie-brede verzameling i.p.v. enkel de bestaande telbadges (die zitten elk vast op één
+// tabblad/rubriek) zodat iedereen in één oogopslag ziet wat er op hen wacht, zonder eerst elke
+// rubriek apart te moeten openen. Let op: dit is een kandidaatfunctie voor latere uitbreiding
+// (bv. een takenlijst-feature) — momenteel dekt het enkel opleidingen, zie hieronder.
+function openstaandeMeldingen(session){
+  if (!session) return [];
+  const items = [];
+  if (magOpleidingenBeheren(session)){
+    // 1) Examens te controleren, per rubriek gegroepeerd (zie openstaandeExamenControles).
+    const perRubriek = {};
+    openstaandeExamenControles(session).forEach(o => {
+      perRubriek[o.rubriek.key] = (perRubriek[o.rubriek.key] || 0) + 1;
+    });
+    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+      const n = perRubriek[r.key] || 0;
+      if (n) items.push({
+        titel: `${r.titel}: examen${n > 1 ? "s" : ""} te controleren`,
+        aantal: n,
+        ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "examen" })
+      });
+    });
+    // 2) Praktijkevaluatie (specialisaties) / rechtstreekse toekenning (basisopleiding): kandidaten
+    // die de theorie al gehaald hebben en nog wachten op de volgende stap (zie
+    // praktijkKandidatenVoorRubriek, dezelfde telling als de subtab-badges).
+    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+      const n = praktijkKandidatenVoorRubriek(r).length;
+      if (n) items.push({
+        titel: r.type === "specialisatie" ? `${r.titel}: praktijkevaluatie` : `${r.titel}: klaar voor toekenning`,
+        aantal: n,
+        ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: r.type === "specialisatie" ? "praktijk" : "examen" })
+      });
+    });
+  }
+  // 3) Eigen resultaat beschikbaar maar nog niet bekeken — zelfde voorwaarde als de banner op de
+  // Resultaten-tab (zie kandidaatGezien), geldt voor iedereen die ooit kandidaat was, los van rol.
+  const liveM = db.members.find(x => x.id === session.id);
+  if (liveM){
+    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+      const rec = opleidingRecord(liveM, r.key);
+      const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
+      if (laatste && laatste.gecontroleerdOp && !laatste.kandidaatGezien){
+        items.push({
+          titel: `${r.titel}: resultaat beschikbaar`,
+          aantal: 1,
+          ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "resultaten" })
+        });
+      }
+    });
+  }
+  return items;
 }
 // Alle nog niet verwerkte (ingediende, maar nog niet door Leiding bevestigde) examenpogingen,
 // over alle rubrieken en Recherche-leden heen &mdash; gebruikt voor de telbadge in de hoofdnavigatie
@@ -1558,6 +1626,59 @@ function confirmModal(message, onConfirm, confirmLabel, variant){
 /* ============================================================
    RENDER: navigatie
    ============================================================ */
+// Meldingenbelletje in de hoofdnavigatie: toont het totaal van openstaandeMeldingen() als
+// telbadge, en een klik opent een dropdown met elke categorie apart (aantal + rechtstreekse
+// doorklik naar de juiste rubriek/subtab via go()). Bewust los van de bestaande telbadges op
+// "Opleidingen" en de subtabs zelf (die blijven staan) — dit is het overzicht-op-één-plek.
+function renderMeldingenBel(session){
+  sluitMeldingenDropdown();
+  const items = openstaandeMeldingen(session);
+  const totaal = items.reduce((som, i) => som + i.aantal, 0);
+  const wrap = el(`
+    <div class="meldingenBel-wrap">
+      <button class="meldingenBel-btn" title="Meldingen" aria-label="Meldingen">
+        <span aria-hidden="true">&#128276;</span>
+        ${totaal ? `<span class="meldingenBel-badge">${totaal > 99 ? "99+" : totaal}</span>` : ""}
+      </button>
+    </div>
+  `);
+  wrap.querySelector(".meldingenBel-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    meldingenOpen = !meldingenOpen;
+    renderNav();
+  });
+  if (meldingenOpen){
+    const dropdown = el(`<div class="meldingenDropdown"></div>`);
+    dropdown.appendChild(el(`<div class="meldingenDropdown-titel">Meldingen</div>`));
+    if (!items.length){
+      dropdown.appendChild(el(`<div class="meldingenLeeg">Geen openstaande meldingen.</div>`));
+    } else {
+      items.forEach(item => {
+        const row = el(`
+          <button class="meldingenItem">
+            <span>${escapeHtml(item.titel)}</span>
+            <span class="chip chip-gold">${item.aantal}</span>
+          </button>
+        `);
+        row.addEventListener("click", () => { meldingenOpen = false; item.ga(); });
+        dropdown.appendChild(row);
+      });
+    }
+    wrap.appendChild(dropdown);
+    // Sluiten bij een klik buiten het belletje/dropdown; pas na deze render-cyclus koppelen, anders
+    // vangt deze listener de klik op het belletje zelf die de dropdown net geopend heeft nog mee op.
+    setTimeout(() => {
+      meldingenSluiter = (e) => {
+        if (!wrap.contains(e.target)){
+          meldingenOpen = false;
+          renderNav();
+        }
+      };
+      document.addEventListener("click", meldingenSluiter);
+    }, 0);
+  }
+  return wrap;
+}
 function renderNav(){
   const session = getSession();
   const nav = document.getElementById("navlinks");
@@ -1592,10 +1713,10 @@ function renderNav(){
   });
 
   if (session){
-    const who = el(`<div style="display:flex;align-items:center;gap:16px">
-      <span id="wieBenIk" style="font-size:12px;color:var(--muted2);cursor:pointer;text-decoration:underline" title="Mijn toegangscode wijzigen">${session.naam}</span>
-      <button class="btn btn-ghost btn-sm" id="logoutBtn">Afmelden</button>
-    </div>`);
+    const who = el(`<div style="display:flex;align-items:center;gap:16px"></div>`);
+    who.appendChild(renderMeldingenBel(session));
+    who.appendChild(el(`<span id="wieBenIk" style="font-size:12px;color:var(--muted2);cursor:pointer;text-decoration:underline" title="Mijn toegangscode wijzigen">${session.naam}</span>`));
+    who.appendChild(el(`<button class="btn btn-ghost btn-sm" id="logoutBtn">Afmelden</button>`));
     nav.appendChild(who);
     who.querySelector("#wieBenIk").addEventListener("click", () => openWijzigCodeModal(session));
     who.querySelector("#logoutBtn").addEventListener("click", logout);
