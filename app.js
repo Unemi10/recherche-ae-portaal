@@ -1223,6 +1223,14 @@ function magRechercheRubriekZien(session, rubriek){
   if (eis.type === "specialisatie") return (t.specialisaties || []).includes(eis.specialisatie);
   return false;
 }
+// Leesbare omschrijving van de eis van een rubriek, getoond op een vakje waar (nog) niet aan
+// voldaan is, zodat meteen duidelijk is wat er nodig is i.p.v. een vakje dat gewoon niet reageert.
+function rechercheRubriekEisLabel(rubriek){
+  const eis = rubriek.eis;
+  if (eis.type === "rol") return `Vereist: minstens ${ROL_LABEL[eis.minRol] || eis.minRol}`;
+  if (eis.type === "specialisatie") return `Vereist: specialisatie ${eis.specialisatie}`;
+  return "";
+}
 function rolLabel(rol, eenheid){
   if (eenheid === "ae") return AE_ROL_LABEL[rol] || "Operator";
   return ROL_LABEL[rol] || "Rechercheur";
@@ -2233,26 +2241,60 @@ function renderMeldingen(session){
   });
   return wrap;
 }
-// LRD-opleidingenblok: toont enkel de rubrieken (zie RECHERCHE_OPLEIDING_RUBRIEKEN hierboven)
-// waar deze sessie effectief voor in aanmerking komt &mdash; een rubriek waar niet aan voldaan is,
-// bestaat voor dat lid gewoon niet (niet enkel afgeschermde inhoud, maar niet in de lijst).
+// Korte uitleg welke voorwaarde een rubriek stelt, getoond op een vergrendeld tegeltje zodat
+// meteen duidelijk is waarom het (nog) niet klikbaar is.
+function rechercheRubriekVereisteLabel(r){
+  if (r.eis.type === "rol") return `Vereist: minstens ${ROL_LABEL[r.eis.minRol] || r.eis.minRol}`;
+  if (r.eis.type === "specialisatie") return `Vereist: specialisatie ${r.eis.specialisatie}`;
+  return "";
+}
+// LRD-opleidingenblok: iedereen binnen de Recherche ziet alle 4 de rubrieken (de tegeltjes zelf
+// zijn geen afgeschermde inhoud), maar enkel wie eraan voldoet (zie magRechercheRubriekZien) kan
+// een rubriek ook effectief openen &mdash; bij een niet-vervulde voorwaarde is het tegeltje gewoon
+// niet klikbaar, met een korte uitleg waarom. Eenmaal geopend volgt de eigenlijke inhoud (nog toe
+// te voegen) op een eigen, dieper gelegen pagina binnen dit tabblad.
 function renderRechercheOpleidingenBlok(session, metDivider){
-  const zichtbaar = RECHERCHE_OPLEIDING_RUBRIEKEN.filter(r => magRechercheRubriekZien(session, r));
-  const rubriekHtml = (r) => `
-    <div class="card" style="margin-bottom:14px">
-      <div class="section-title" style="margin-bottom:10px">${r.titel}</div>
-      <div class="muted" style="font-size:13px">Inhoud volgt nog &mdash; dit onderdeel is nog in ontwikkeling.</div>
-    </div>`;
-  return el(`
+  const gevraagdeRubriek = (view.tab === "opleidingen" && view.opleidingRubriek)
+    ? RECHERCHE_OPLEIDING_RUBRIEKEN.find(r => r.key === view.opleidingRubriek)
+    : null;
+  // Rechtstreeks naar een rubriek-URL springen waar niet aan voldaan is (of die niet bestaat) mag
+  // uiteraard niet alsnog toegang geven &mdash; val dan gewoon terug op de tegeltjeslijst.
+  const actieveRubriek = (gevraagdeRubriek && magRechercheRubriekZien(session, gevraagdeRubriek)) ? gevraagdeRubriek : null;
+  if (actieveRubriek){
+    const detail = el(`
+      <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
+        <div class="section-title" style="margin-bottom:16px">LRD</div>
+        <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken" style="margin-bottom:16px">&larr; Terug naar opleidingen</button>
+        <div class="card">
+          <div class="section-title" style="margin-bottom:10px">${actieveRubriek.titel}</div>
+          <div class="muted" style="font-size:13px">Inhoud volgt nog &mdash; dit onderdeel is nog in ontwikkeling.</div>
+        </div>
+      </div>
+    `);
+    detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
+    return detail;
+  }
+  const rubriekTileHtml = (r) => {
+    const magKlikken = magRechercheRubriekZien(session, r);
+    return `
+      <div class="card opleiding-rubriek-tile" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+          <div class="section-title" style="margin:0">${r.titel}</div>
+          ${magKlikken ? "" : `<span class="chip chip-muted">Vergrendeld</span>`}
+        </div>
+        <div class="muted" style="font-size:12px">${magKlikken ? "Klik om te openen" : rechercheRubriekVereisteLabel(r)}</div>
+      </div>`;
+  };
+  const wrap = el(`
     <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
       <div class="section-title" style="margin-bottom:16px">LRD</div>
-      ${zichtbaar.length ? zichtbaar.map(rubriekHtml).join("") : `
-        <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel));display:flex;align-items:center;gap:12px">
-          <span class="chip chip-gold">Work in progress</span>
-          <span class="muted" style="font-size:12px">Geen enkele opleidingsrubriek is momenteel voor jou zichtbaar.</span>
-        </div>`}
+      ${RECHERCHE_OPLEIDING_RUBRIEKEN.map(rubriekTileHtml).join("")}
     </div>
   `);
+  wrap.querySelectorAll(".opleiding-rubriek-tile[data-klikbaar='1']").forEach(tile => {
+    tile.addEventListener("click", () => go("opleidingen", { opleidingRubriek: tile.dataset.key }));
+  });
+  return wrap;
 }
 function renderOpleidingen(session){
   // AE-integratie: LRD-opleidingen bovenaan, AE-opleidingen eronder, volledig afgeschermd per
