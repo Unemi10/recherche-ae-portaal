@@ -55,6 +55,8 @@ button{font-family:inherit}
 .btn-sm{padding:7px 14px; font-size:12px}
 .btn-danger{background:transparent; border-color:#4a2222; color:var(--red)}
 .btn-danger:hover{border-color:var(--red)}
+.btn-green{background:transparent; border-color:#1f5236; color:var(--green)}
+.btn-green:hover{border-color:var(--green)}
 
 /* ---------- cards / chips ---------- */
 .card{background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:22px}
