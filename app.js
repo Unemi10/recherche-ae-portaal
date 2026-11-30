@@ -2318,10 +2318,16 @@ function renderDossierDetail(id){
 // Een Bijstandsaanvraag (en TAP-dossier) heeft geen apart postcode-veld, maar typisch een rij
 // met label "Postcode tussenkomst" (zie defaultRows in openResultatenForm) &mdash; die rij is wel
 // een vrij label/waarde-veld, dus enkel meetellen bij een exacte labelmatch.
-function rijPostcode(doc){
+// Haalt de waarde van een rij op basis van een exacte labelmatch (bv. "Postcode tussenkomst",
+// "Datum tussenkomst", "Tijdstip briefing" &mdash; zie defaultRows in openResultatenForm). Rijen
+// zijn een vrij label/waarde-veld, dus enkel bruikbaar bij een exacte, ongewijzigde labelnaam.
+function rijWaarde(doc, label){
   if (!doc.rows) return null;
-  const r = doc.rows.find(r => (r.label || "").trim() === "Postcode tussenkomst");
+  const r = doc.rows.find(r => (r.label || "").trim() === label);
   return (r && r.waarde && r.waarde.trim()) ? r.waarde.trim() : null;
+}
+function rijPostcode(doc){
+  return rijWaarde(doc, "Postcode tussenkomst");
 }
 function dossierPostcodeTellingen(d){
   const telling = {};
@@ -3011,6 +3017,24 @@ function accepteerBijstandsaanvraag(doc, dossierObj, session){
   liveDoc.aeBeslissingDoor = session.naam;
   liveDoc.aeBeslissingOp = nuAlsDatum();
   logActiviteit(session, `Bijstandsaanvraag geaccepteerd &mdash; AE-dossier "${aeDossier.naam}"`, liveDossier.naam);
+  // Meteen een agendapunt klaarzetten voor de tussenkomst zelf, zodat die niet apart nog
+  // ingepland moet worden &mdash; datum/tijdstip komen van de ingevulde rijen als die geldig zijn,
+  // anders vallen we terug op de datum/tijd van de aanvraag zelf. Zichtbaar voor beide eenheden,
+  // want het is een gezamenlijke tussenkomst (LRD-dossier + AE-uitvoering).
+  if (!db.agenda) db.agenda = [];
+  const agendaDatum = (() => {
+    const w = rijWaarde(liveDoc, "Datum tussenkomst");
+    if (w && datumIsGeldig(w)) return w;
+    return datumIsGeldig(liveDoc.datum) ? liveDoc.datum : "";
+  })();
+  const agendaTijd = (() => { const w = rijWaarde(liveDoc, "Tijdstip briefing"); return w && tijdIsGeldig(w) ? w : (liveDoc.tijd || ""); })();
+  db.agenda.push({
+    id: genereerAgendaId(), type: "Operatie", titel: `Bijstand AE &mdash; ${aeDossier.naam}`,
+    datum: agendaDatum, tijd: agendaTijd, omschrijving: liveDoc.reden || "", organisator: liveDoc.dossierbeheerders || "",
+    dossierId: aeDossier.id, scope: "beide", status: "goedgekeurd", aanwezigheid: {},
+    aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum()
+  });
+  logActiviteit(session, `Agendapunt aangemaakt voor bijstand &mdash; AE-dossier "${aeDossier.naam}"`, liveDossier.naam);
   DB.save(db);
   render();
 }
