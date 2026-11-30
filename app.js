@@ -1319,8 +1319,11 @@ function dossier(id){ return db.dossiers.find(d => d.id === id); }
 function openModal(innerHtml, wide){
   const root = document.getElementById("modal-root");
   root.innerHTML = "";
+  // Bewust GEEN klik-naast-het-kader-sluit-de-modal meer: bij een formulier (bv. een document
+  // opmaken) zorgde dat ervoor dat één verkeerde klik alle nog niet-opgeslagen invoer deed
+  // verliezen. Sluiten kan voortaan enkel bewust: via het kruisje (modal-close) of een
+  // Annuleren/Opslaan-knop, die elke modal/formulier al heeft.
   const backdrop = el(`<div class="modal-backdrop"><div class="modal ${wide ? "wide" : ""}">${innerHtml}</div></div>`);
-  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeModal(); });
   root.appendChild(backdrop);
 }
 function closeModal(){ document.getElementById("modal-root").innerHTML = ""; }
