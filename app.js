@@ -230,6 +230,16 @@ function migrateDb(data){
     }
     if (m.discordId === undefined) m.discordId = "";
     if (m.status === undefined) m.status = "Actief";
+    // Persoonlijk profiel (ledenlijst, enkel zichtbaar/aanklikbaar voor aangemelde gebruikers):
+    // profielfoto (hergebruikt dezelfde fotosCollectionRef als documentfoto's), lid sinds (voor
+    // bestaande leden handmatig in te vullen door leiding/admin via Ledenbeheer, nieuwe leden
+    // krijgen dit automatisch; zie openMemberForm), laatst actief (bijgewerkt bij het aanmelden; zie
+    // login), een korte bio/voorstelling en een optionele verjaardag (DD/MM, bewust zonder jaartal).
+    if (m.profielFoto === undefined) m.profielFoto = null;
+    if (m.lidSinds === undefined) m.lidSinds = null;
+    if (m.laatstActief === undefined) m.laatstActief = null;
+    if (m.bio === undefined) m.bio = "";
+    if (m.verjaardag === undefined) m.verjaardag = "";
     // AE-integratie: een lid kan tegelijk actief zijn in meerdere diensten (bv. zowel Recherche als
     // AE) of binnen de AE in beide afdelingen tegelijk &mdash; elke zo'n combinatie heeft zijn eigen
     // rol, specialisatie(s) en callsign nodig (bv. Hoofdrechercheur bij de Recherche, maar Operator
@@ -704,6 +714,10 @@ function login(code){
   const entry = db.accessCodes.find(c => c.code.toUpperCase() === code.trim().toUpperCase());
   if (!entry) return false;
   sessionStorage.setItem("rpd_session_member", String(entry.memberId));
+  // "Laatst actief" wordt enkel hier, één keer per aanmelding, bijgewerkt (niet bij elke klik) —
+  // zie het persoonlijk profiel.
+  const m = db.members.find(x => x.id === entry.memberId);
+  if (m){ m.laatstActief = nuAlsDatumTijd(); DB.save(db); }
   return true;
 }
 function logout(){
@@ -1802,6 +1816,7 @@ function renderNav(){
   ];
   if (session){
     items.push({ key: "dossiers", label: "Dossiers" });
+    items.push({ key: "operatiekaart", label: "Operatiekaart" });
     items.push({ key: "agenda", label: "Agenda" });
     // Geen aparte telbadge meer op deze tab zelf: die zat enkel voor Leiding (openstaandeExamenControles
     // is leeg voor iedereen anders), en diezelfde telling staat nu al in het meldingenbelletje (zie
@@ -1910,8 +1925,9 @@ function renderApp(){
   app.innerHTML = "";
 
   if (view.tab === "overons") app.appendChild(renderOverOns());
-  else if (view.tab === "leden") app.appendChild(renderLeden());
+  else if (view.tab === "leden") app.appendChild(renderLeden(getSession()));
   else if (view.tab === "dossiers") app.appendChild(view.dossierId ? renderDossierToegang(view.dossierId, getSession()) : renderDossierLijst(getSession()));
+  else if (view.tab === "operatiekaart") app.appendChild(getSession() ? renderOperationeleKaart(getSession()) : renderOverOns());
   else if (view.tab === "agenda") app.appendChild(renderAgenda(getSession()));
   else if (view.tab === "opleidingen") app.appendChild(renderOpleidingen(getSession()));
   else if (view.tab === "meldingen") app.appendChild(renderMeldingen(getSession()));
@@ -2068,16 +2084,20 @@ function renderOverOns(){
 // "rijen" is geen ledenlijst meer maar een lijst van {member, toewijzing}-paren: een lid dat zowel
 // Recherche als AE combineert (of binnen de AE beide afdelingen) staat dan in élke groep waar het
 // een toewijzing voor heeft, telkens met de rol/specialisaties/callsign van die ene toewijzing.
-function ledenTabelHtml(titel, rijen){
+function ledenTabelHtml(titel, rijen, session){
   // Vaste kolombreedtes (table-layout:fixed) zodat de kolommen niet meer verschuiven per rij
   // (bv. "Rechercheur in opleiding" vs. "Leiding") &mdash; enkel "Specialisatie(s)" rekt mee uit.
   // titel is optioneel: bij een dienst met één enkele tabel (Recherche) staat de naam al in de
   // grotere ledengroep-header erboven, dus dan geen extra subtitel nodig.
+  // Een rij is enkel aanklikbaar (opent het persoonlijk profiel) voor een aangemelde gebruiker: de
+  // Ledenlijst zelf blijft ook zichtbaar zonder aan te melden, maar het profiel (foto, bio,
+  // statistieken,...) is bewust enkel voor leden van het korps.
+  const klikbaar = !!session;
   const wrap = el(`<div style="margin-bottom:28px">
     ${titel ? `<div class="section-title" style="margin-bottom:12px">${titel}</div>` : ""}
     <div class="card" style="padding:0;overflow:hidden">
       <table class="simple" style="table-layout:fixed">
-        <colgroup><col style="width:90px"><col style="width:110px"><col style="width:150px"><col style="width:230px"><col></colgroup>
+        <colgroup><col style="width:90px"><col style="width:110px"><col style="width:190px"><col style="width:230px"><col></colgroup>
         <thead><tr><th>Status</th><th>Callsign</th><th>Naam</th><th>Rol</th><th>Specialisatie(s)</th></tr></thead>
         <tbody></tbody>
       </table>
@@ -2086,14 +2106,17 @@ function ledenTabelHtml(titel, rijen){
   const body = wrap.querySelector("tbody");
   if (!rijen.length) body.appendChild(el(`<tr><td colspan="5" class="muted" style="font-size:13px">Nog geen leden.</td></tr>`));
   rijen.sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0)).forEach(({ member: m, toewijzing: t }) => {
-    body.appendChild(el(`<tr>
+    const rij = el(`<tr${klikbaar ? ` class="rij-klikbaar" title="Bekijk profiel van ${m.naam}"` : ""}>
       <td><span class="chip ${statusChipClass(m.status)}">${m.status || "Actief"}</span></td>
       <td class="mono">${t.callsign || "&mdash;"}</td>
-      <td style="font-weight:600">${m.naam}</td>
+      <td style="font-weight:600"><div style="display:flex;align-items:center;gap:10px">${avatarHtml(m, 28)}<span>${m.naam}</span></div></td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
       <td>${t.specialisaties.map(s => `<span class="chip chip-muted" style="margin-right:6px">${s}</span>`).join("") || "&mdash;"}</td>
-    </tr>`));
+    </tr>`);
+    if (klikbaar) rij.addEventListener("click", () => openLedenProfiel(m, session));
+    body.appendChild(rij);
   });
+  wireAvatars(body);
   return wrap;
 }
 // Eén {member, toewijzing}-rij per toewijzing die een lid heeft binnen deze eenheid (en, voor de
@@ -2112,18 +2135,131 @@ function ledenGroepHeaderHtml(logoSrc, titel){
     <span class="ledengroep-titel">${titel}</span>
   </div>`);
 }
-function renderLeden(){
+function renderLeden(session){
   const alleLeden = zichtbareLeden();
   const wrap = el(`<div></div>`);
   wrap.appendChild(ledenGroepHeaderHtml("assets/logo.png", "Recherche"));
-  wrap.appendChild(ledenTabelHtml(null, ledenRijenVoor(alleLeden, "recherche")));
+  wrap.appendChild(ledenTabelHtml(null, ledenRijenVoor(alleLeden, "recherche"), session));
   // AE-integratie: binnen de AE zijn er twee afdelingen met elk hun eigen specialisaties/rollen
   // (zie AE_SPECIALISATIES), dus die tonen we als aparte tabellen onder dezelfde AE-header i.p.v.
   // één gemengde AE-lijst.
   wrap.appendChild(ledenGroepHeaderHtml("assets/ae_logo.png", "Arrestatie Eenheid"));
-  wrap.appendChild(ledenTabelHtml(AE_AFDELING_LABEL.tactisch, ledenRijenVoor(alleLeden, "ae", "tactisch")));
-  wrap.appendChild(ledenTabelHtml(AE_AFDELING_LABEL.interventie, ledenRijenVoor(alleLeden, "ae", "interventie")));
+  wrap.appendChild(ledenTabelHtml(AE_AFDELING_LABEL.tactisch, ledenRijenVoor(alleLeden, "ae", "tactisch"), session));
+  wrap.appendChild(ledenTabelHtml(AE_AFDELING_LABEL.interventie, ledenRijenVoor(alleLeden, "ae", "interventie"), session));
   return wrap;
+}
+
+/* ---------------- Persoonlijk profiel ---------------- */
+// Enkele kerncijfers voor op het profiel, volledig berekend uit bestaande data (geen nieuwe
+// velden nodig): aantal documenten waarvan dit lid de auteur is (over alle dossiers/eenheden
+// heen), aantal dossiers waar dit lid als verantwoordelijke op staat, en &mdash; enkel relevant
+// voor een lid met een Recherche-toewijzing &mdash; het aantal opleidingsrubrieken dat behaald is.
+function ledenProfielStatistieken(m){
+  let documenten = 0, dossiersAlsVerantwoordelijke = 0;
+  (db.dossiers || []).forEach(d => {
+    if (d.verantwoordelijke === m.naam) dossiersAlsVerantwoordelijke++;
+    (d.documenten || []).forEach(doc => {
+      const isAuteur = (doc.auteurId !== undefined && doc.auteurId !== null) ? String(doc.auteurId) === String(m.id) : !!doc.auteur && doc.auteur === m.naam;
+      if (isAuteur) documenten++;
+    });
+  });
+  const opleidingenBehaald = toewijzingVoorEenheid(m, "recherche")
+    ? RECHERCHE_OPLEIDING_RUBRIEKEN.filter(r => rechercheOpleidingFase(m, r) === "behaald").length
+    : null;
+  return { documenten, dossiersAlsVerantwoordelijke, opleidingenBehaald };
+}
+// Toont het volledig profiel van een lid: algemene gegevens (foto, naam, dienst(en), callsign(s),
+// status, rol, specialisaties), dienstgegevens (lid sinds, laatst actief), persoonlijke gegevens
+// (verjaardag, bio) en de statistieken hierboven. "Bewerken" (foto/bio/verjaardag) is enkel
+// zichtbaar voor het lid zelf of een admin &mdash; "Lid sinds" blijft bewust een apart,
+// administratief veld, aangepast via Ledenbeheer (zie openMemberForm), niet hier.
+function openLedenProfiel(m, session){
+  const liveM = vindLeefMember(m.id) || m;
+  const magBewerken = !!session && (session.id === liveM.id || isAdmin(session));
+  const toewijzingenHtml = (liveM.toewijzingen || []).map(t => `
+    <div class="card" style="margin-bottom:8px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span class="chip ${t.eenheid === "ae" ? "chip-silver" : "chip-muted"}">${t.eenheid === "ae" ? (AE_AFDELING_LABEL[t.afdeling || "tactisch"]) : "Recherche"}</span>
+        <span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span>
+        ${t.callsign ? `<span class="chip chip-muted mono">${t.callsign}</span>` : ""}
+      </div>
+      ${t.specialisaties && t.specialisaties.length ? `<div style="margin-top:8px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="margin:0 6px 4px 0">${s}</span>`).join("")}</div>` : ""}
+    </div>`).join("") || `<div class="muted" style="font-size:13px">Geen toewijzingen.</div>`;
+  const stats = ledenProfielStatistieken(liveM);
+  openModal(`
+    <div class="modal-head"><h2>Profiel</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
+      ${avatarHtml(liveM, 72)}
+      <div>
+        <div style="font-size:18px;font-weight:700">${liveM.naam}</div>
+        <span class="chip ${statusChipClass(liveM.status)}">${liveM.status || "Actief"}</span>
+      </div>
+      ${magBewerken ? `<button class="btn btn-ghost btn-sm" id="editProfielBtn" style="margin-left:auto">Bewerken</button>` : ""}
+    </div>
+    <div class="hint" style="margin-bottom:8px">Dienst(en)</div>
+    ${toewijzingenHtml}
+    <div class="hint" style="margin:16px 0 8px">Dienstgegevens</div>
+    <div class="card" style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px">
+      <div><div class="muted" style="font-size:11px">Lid sinds</div><div style="font-weight:700">${liveM.lidSinds || "Onbekend"}</div></div>
+      <div><div class="muted" style="font-size:11px">Laatst actief</div><div style="font-weight:700">${liveM.laatstActief || "Onbekend"}</div></div>
+    </div>
+    ${(liveM.verjaardag || liveM.bio) ? `
+    <div class="hint" style="margin-bottom:8px">Persoonlijke gegevens</div>
+    <div class="card" style="margin-bottom:16px">
+      ${liveM.verjaardag ? `<div style="margin-bottom:${liveM.bio ? "10px" : "0"}"><div class="muted" style="font-size:11px">Verjaardag</div><div style="font-weight:700">${liveM.verjaardag}</div></div>` : ""}
+      ${liveM.bio ? `<div class="verslag-tekst">${renderOpgemaakteTekst(liveM.bio)}</div>` : ""}
+    </div>` : ""}
+    <div class="hint" style="margin-bottom:8px">Statistieken</div>
+    <div class="card" style="display:flex;gap:24px;flex-wrap:wrap">
+      <div><div class="muted" style="font-size:11px">Documenten geschreven</div><div style="font-weight:700;font-size:18px">${stats.documenten}</div></div>
+      <div><div class="muted" style="font-size:11px">Dossiers als verantwoordelijke</div><div style="font-weight:700;font-size:18px">${stats.dossiersAlsVerantwoordelijke}</div></div>
+      ${stats.opleidingenBehaald !== null ? `<div><div class="muted" style="font-size:11px">Opleidingsrubrieken behaald</div><div style="font-weight:700;font-size:18px">${stats.opleidingenBehaald}</div></div>` : ""}
+    </div>
+  `, true, { geenWijzigingen: true });
+  wireAvatars(document.getElementById("modal-root"));
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  const editBtn = document.getElementById("editProfielBtn");
+  if (editBtn) editBtn.addEventListener("click", () => { closeModal(); openLedenProfielBewerken(liveM, session); });
+}
+// Bewerkformulier voor de persoonlijke profielvelden (foto/bio/verjaardag) &mdash; niet voor de
+// dienst-/toewijzingsgegevens, die horen bij Ledenbeheer (openMemberForm).
+function openLedenProfielBewerken(m, session){
+  pendingVerwijderdeFotoIds = [];
+  const memberId = m.id;
+  const state = { profielFoto: m.profielFoto || null, bio: m.bio || "", verjaardag: m.verjaardag || "" };
+  openModal(`
+    <div class="modal-head"><h2>Profiel bewerken</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Profielfoto</label><div id="profielFotoWrap"></div></div>
+    <div class="field"><label>Verjaardag (optioneel)</label><input class="mono" id="fVerjaardag" value="${state.verjaardag}" placeholder="DD/MM" maxlength="5"></div>
+    <div class="field"><label>Korte bio / voorstelling (optioneel)</label><textarea id="fBio" rows="4" style="resize:vertical">${state.bio}</textarea></div>
+    <button class="btn btn-gold" id="saveProfiel" style="width:100%;justify-content:center;margin-top:10px">Opslaan</button>
+  `, true);
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  maakProfielFotoWidget(document.getElementById("profielFotoWrap"), state, session);
+  const fVerjaardagEl = document.getElementById("fVerjaardag");
+  fVerjaardagEl.addEventListener("input", (e) => {
+    const d = e.target.value.replace(/[^\d]/g, "").slice(0, 4);
+    e.target.value = d.length > 2 ? d.slice(0, 2) + "/" + d.slice(2) : d;
+    state.verjaardag = e.target.value;
+  });
+  document.getElementById("fBio").addEventListener("input", (e) => { state.bio = e.target.value; });
+  wireOpmaakToolbars(document.getElementById("modal-root"), "#fBio");
+  document.getElementById("saveProfiel").addEventListener("click", () => {
+    if (state.verjaardag && !/^([0-2]\d|3[01])\/(0\d|1[0-2])$/.test(state.verjaardag)){
+      alert("De verjaardag is niet geldig (DD/MM).");
+      return;
+    }
+    const liveMember = vindLeefMember(memberId);
+    if (!liveMember){ alert("Dit lid bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
+    liveMember.profielFoto = state.profielFoto;
+    liveMember.bio = state.bio.trim();
+    liveMember.verjaardag = state.verjaardag.trim();
+    logActiviteit(session, session.id === memberId ? "Eigen profiel bijgewerkt" : `Profiel bijgewerkt: "${liveMember.naam}"`);
+    flushPendingVerwijderdeFotoIds();
+    DB.save(db);
+    closeModal();
+    openLedenProfiel(liveMember, session);
+  });
 }
 
 /* ---------------- Agenda ---------------- */
@@ -3798,6 +3934,23 @@ function dossierPostcodeTellingen(d){
   });
   return telling;
 }
+// Zelfde idee als dossierPostcodeTellingen, maar dan opgeteld over ALLE dossiers van één eenheid
+// (recherche of AE, altijd gescheiden gehouden), voor de operationele kaart. Per postcode houden we
+// zowel de totale telling bij als de lijst van dossiers die daartoe bijdragen (open &eacute;n gesloten,
+// nog zonder periode- of type-filter), zodat het zijpaneel meteen kan tonen welke dossiers het zijn.
+function alleDossierPostcodeTellingen(eenheidKey){
+  const telling = {};
+  const bijdragers = {};
+  (db.dossiers || []).filter(d => (d.eenheid || "recherche") === eenheidKey).forEach(d => {
+    const perDossier = dossierPostcodeTellingen(d);
+    Object.keys(perDossier).forEach(pc => {
+      telling[pc] = (telling[pc] || 0) + perDossier[pc];
+      if (!bijdragers[pc]) bijdragers[pc] = [];
+      bijdragers[pc].push({ dossier: d, aantal: perDossier[pc] });
+    });
+  });
+  return { telling, bijdragers };
+}
 // Schikt pin-labels die te dicht bij elkaar staan uit elkaar, zodat postcodes leesbaar blijven.
 // De dot blijft altijd exact op zijn echte coördinaat staan; enkel het tekstlabel schuift (in een
 // kleine waaier rond de dot) als er een andere pin te dichtbij staat. Moet draaien NA opname in de
@@ -4064,6 +4217,198 @@ function dossierKaartTab(d, session){
     zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.3);
   });
   wrap.querySelector("#kaartZoomReset").addEventListener("click", () => {
+    centreerOpPins();
+  });
+  let panning = false, startX = 0, startY = 0, startTx = 0, startTy = 0;
+  viewport.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".map-pin-clickable, .map-zoom-btn")) return;
+    panning = true;
+    startX = e.clientX; startY = e.clientY; startTx = tx; startTy = ty;
+    viewport.classList.add("panning");
+    viewport.setPointerCapture(e.pointerId);
+  });
+  viewport.addEventListener("pointermove", (e) => {
+    if (!panning) return;
+    tx = startTx + (e.clientX - startX);
+    ty = startTy + (e.clientY - startY);
+    apply();
+  });
+  function stopPan(){
+    panning = false;
+    viewport.classList.remove("panning");
+  }
+  viewport.addEventListener("pointerup", stopPan);
+  viewport.addEventListener("pointercancel", stopPan);
+  viewport.addEventListener("dblclick", (e) => {
+    if (e.target.closest(".map-pin-clickable, .map-zoom-btn")) return;
+    centreerOpPins();
+  });
+  return wrap;
+}
+/* ---------------- Operationele kaart ---------------- */
+// Centraliseert alle geregistreerde locaties uit alle dossiers van één eenheid op één kaart, met
+// gewogen pins (grootte/intensiteit naargelang het aantal documenten op die postcode). V1, zoals
+// afgesproken: LRD en AE blijven volledig gescheiden (aparte tabbladen/datasets), open en gesloten
+// dossiers staan samen zonder filter, en de pins zijn (nog) niet vloeiend/heatmap-stijl — dat komt
+// in een volgende iteratie.
+function renderOperationeleKaart(session){
+  const wrap = el(`<div>
+    <div class="section-title">Operationele kaart</div>
+    <div style="display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:24px" id="opkaartTabs"></div>
+    <div id="opkaartContent"></div>
+  </div>`);
+  const eenheden = eenhedenVanToegestaanVoorKaart(session);
+  if (!view.operatieEenheid || !eenheden.includes(view.operatieEenheid)) view.operatieEenheid = eenheden[0];
+  const labels = { recherche: "Recherche", ae: "AE" };
+  const bar = wrap.querySelector("#opkaartTabs");
+  eenheden.forEach(key => {
+    const b = el(`<button class="navlink" style="padding:10px 14px;${view.operatieEenheid === key ? "color:var(--text);border-bottom:2px solid var(--gold)" : ""}">${labels[key] || key}</button>`);
+    b.addEventListener("click", () => { view.operatieEenheid = key; render(); });
+    bar.appendChild(b);
+  });
+  wrap.querySelector("#opkaartContent").appendChild(operationeleKaartTab(view.operatieEenheid, session));
+  return wrap;
+}
+// Welke eenhe(i)d(en) deze sessie op de operationele kaart mag zien &mdash; zelfde logica als de
+// eenheden die iemand al kan raadplegen in de rest van het portaal (admin ziet beide).
+function eenhedenVanToegestaanVoorKaart(session){
+  return isAdmin(session) ? ["recherche", "ae"] : eenhedenVan(session);
+}
+function operationeleKaartTab(eenheidKey, session){
+  const { telling, bijdragers } = alleDossierPostcodeTellingen(eenheidKey);
+  const postcodes = Object.keys(telling).sort();
+  const plekken = window.POSTCODE_PLEKKEN || {};
+  const gekend = postcodes.filter(pc => plekken[pc]);
+  const ongekend = postcodes.filter(pc => !plekken[pc]);
+  const eenheidLabel = eenheidKey === "ae" ? "AE" : "Recherche";
+  if (!postcodes.length){
+    return el(`<div class="muted" style="font-size:13px">Nog geen postcodes geregistreerd in de ${eenheidLabel}-dossiers &mdash; voeg een document met een locatie/postcode toe.</div>`);
+  }
+  const maxTelling = Math.max(...gekend.map(pc => telling[pc]), 1);
+  const wrap = el(`<div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">
+      <div class="dossier-map-viewport" id="opkaartViewport">
+        <div class="dossier-map-inner" id="opkaartInner">
+          <img src="assets/kaart.jpg" alt="Kaart" class="dossier-map-img" width="3000" height="4500">
+        </div>
+        <div class="map-zoom-controls">
+          <div class="map-zoom-btn" id="opkaartZoomIn" title="Inzoomen">+</div>
+          <div class="map-zoom-btn" id="opkaartZoomOut" title="Uitzoomen">&minus;</div>
+          <div class="map-zoom-btn" id="opkaartZoomReset" title="Reset">&#8634;</div>
+        </div>
+        <div class="map-zoom-hint">Scrollen of +/&minus; om te zoomen &middot; sleep om te verschuiven</div>
+      </div>
+      <div style="flex:1;min-width:260px">
+        <div class="hint" style="margin-bottom:10px">Grotere pin = meer documenten op die postcode. Klik op een pin voor de betrokken dossiers.</div>
+        <div id="opkaartUitleg"></div>
+        ${ongekend.length ? `<div class="hint" style="margin-top:14px">${ongekend.length} postcode(s) niet gevonden op de kaart: ${ongekend.join(", ")}.</div>` : ""}
+      </div>
+    </div>
+  </div>`);
+  const viewport = wrap.querySelector("#opkaartViewport");
+  const inner = wrap.querySelector("#opkaartInner");
+  const uitlegWrap = wrap.querySelector("#opkaartUitleg");
+  function toonUitleg(pc){
+    inner.querySelectorAll(".map-pin").forEach(p => p.classList.toggle("map-pin-active", p.dataset.pc === pc));
+    uitlegWrap.innerHTML = "";
+    const titel = el(`<div class="section-title" style="margin-bottom:10px">Postcode ${pc} &middot; ${telling[pc]} document(en)</div>`);
+    uitlegWrap.appendChild(titel);
+    const lijst = (bijdragers[pc] || []).slice().sort((a, b) => b.aantal - a.aantal);
+    if (!lijst.length){
+      uitlegWrap.appendChild(el(`<div class="muted" style="font-size:13px">Geen dossiers gekoppeld.</div>`));
+      return;
+    }
+    lijst.forEach(({ dossier: d, aantal }) => {
+      const isClosed = d.status !== "open";
+      const row = el(`<div class="card row card-klik ${isClosed ? "card-closed" : ""}" style="cursor:pointer;margin-bottom:8px;${d.opsporing ? "border-color:#5a2222" : ""}">
+        <div>
+          <div style="font-weight:700">${d.naam}</div>
+          <div class="muted" style="font-size:12px">${d.typeDelict || ""} &middot; ${aantal} document(en) op deze postcode</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          ${d.opsporing ? `<span class="chip chip-opsporing">OPSPORING</span>` : ""}
+          <span class="chip ${d.status === "open" ? "chip-status-open" : "chip-closed"}">${(d.status || "").toUpperCase()}</span>
+        </div>
+      </div>`);
+      row.addEventListener("click", () => go("dossiers", { dossierId: d.id, dossierTab: "overzicht" }));
+      uitlegWrap.appendChild(row);
+    });
+  }
+  gekend.forEach(pc => {
+    const factor = telling[pc] / maxTelling;
+    const grootte = Math.round(10 + factor * 22);
+    const opacity = (0.55 + factor * 0.45).toFixed(2);
+    const pin = el(`<div class="map-pin map-pin-clickable" data-pc="${pc}" style="left:${plekken[pc].x * 100}%;top:${plekken[pc].y * 100}%" title="Postcode ${pc} &middot; ${telling[pc]} document(en)">
+      <div class="map-pin-inner">
+        <div class="map-pin-dot" style="width:${grootte}px;height:${grootte}px;opacity:${opacity}"></div>
+        <div class="map-pin-label">${pc}</div>
+      </div>
+    </div>`);
+    pin.addEventListener("click", () => toonUitleg(pc));
+    inner.appendChild(pin);
+  });
+  if (gekend.length) toonUitleg(gekend[0]);
+  requestAnimationFrame(() => { centreerOpPins(); dekonflicteerPinLabels(inner); });
+
+  // --- Zoom & pan op de kaart-viewport (zelfde gedrag als de kaart per dossier) ---
+  let scale = 1, tx = 0, ty = 0;
+  const MIN_SCALE = 1, MAX_SCALE = 5;
+  function clamp(){
+    const vw = viewport.clientWidth, vh = viewport.clientHeight;
+    const iw = vw * scale, ih = (inner.offsetHeight || vh) * scale;
+    const minTx = Math.min(0, vw - iw);
+    const minTy = Math.min(0, vh - ih);
+    tx = Math.max(minTx, Math.min(0, tx));
+    ty = Math.max(minTy, Math.min(0, ty));
+  }
+  function pasPinSchaalAan(){
+    const pinFactor = 1 / Math.sqrt(scale);
+    inner.querySelectorAll(".map-pin-inner").forEach(p => { p.style.transform = `scale(${pinFactor})`; });
+  }
+  function apply(){
+    clamp();
+    inner.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    pasPinSchaalAan();
+  }
+  function centreerOpPins(){
+    scale = 1; tx = 0; ty = 0;
+    if (gekend.length){
+      const xs = gekend.map(pc => plekken[pc].x);
+      const ys = gekend.map(pc => plekken[pc].y);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const vw = viewport.clientWidth, vh = viewport.clientHeight;
+      const ih = inner.offsetHeight || vh;
+      tx = vw / 2 - cx * vw;
+      ty = vh / 2 - cy * ih;
+    }
+    apply();
+  }
+  function zoomAt(clientX, clientY, factor){
+    const rect = viewport.getBoundingClientRect();
+    const px = clientX - rect.left, py = clientY - rect.top;
+    const newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale * factor));
+    if (newScale === scale) return;
+    const ratio = newScale / scale;
+    tx = px - (px - tx) * ratio;
+    ty = py - (py - ty) * ratio;
+    scale = newScale;
+    apply();
+  }
+  viewport.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+    zoomAt(e.clientX, e.clientY, factor);
+  }, { passive: false });
+  wrap.querySelector("#opkaartZoomIn").addEventListener("click", () => {
+    const r = viewport.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.3);
+  });
+  wrap.querySelector("#opkaartZoomOut").addEventListener("click", () => {
+    const r = viewport.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.3);
+  });
+  wrap.querySelector("#opkaartZoomReset").addEventListener("click", () => {
     centreerOpPins();
   });
   let panning = false, startX = 0, startY = 0, startTx = 0, startTy = 0;
@@ -4650,6 +4995,59 @@ function dossierTijdlijn(d, session, showAddButton){
 // Placeholder-icoon in .persoonthumb (zie style.css) voor een betrokkene zonder foto — SVG i.p.v.
 // het vorige emoji-poppetje, zelfde lijnstijl als de rest van de app.
 const PERSOON_THUMB_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="22" height="22" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+// Ronde profielfoto-avatar (ledenlijst-rij, profielkop) &mdash; zelfde placeholder-icoon als een
+// betrokkene zonder foto als er geen profielfoto ingesteld is. Plaatshouder-HTML eerst, de echte
+// beeldgegevens worden pas na het invoegen in de pagina opgehaald (zie wireAvatars), net als bij
+// fotosGalerijHtml/wireFotosGalerij.
+function avatarHtml(m, maat){
+  maat = maat || 32;
+  const stijl = `width:${maat}px;height:${maat}px;border-radius:50%;overflow:hidden;background:#20242e;display:flex;align-items:center;justify-content:center;flex:0 0 auto;color:#565c70`;
+  return m && m.profielFoto
+    ? `<div class="profiel-avatar" data-foto-id="${m.profielFoto}" style="${stijl};background-size:cover;background-position:center"></div>`
+    : `<div class="profiel-avatar" style="${stijl}">${PERSOON_THUMB_SVG}</div>`;
+}
+function wireAvatars(container){
+  container.querySelectorAll(".profiel-avatar[data-foto-id]").forEach(div => {
+    laadFoto(div.dataset.fotoId, (dataUrl) => { div.style.backgroundImage = `url(${dataUrl})`; });
+  });
+}
+// Enkelvoudige, bewerkbare foto-widget voor het persoonlijk profiel (anders dan maakFotoWidget
+// hierboven, dat een hele reeks foto's beheert): toont de huidige profielfoto (klik om te
+// verwijderen) of een "+"-knop om er één te kiezen/uploaden. "state.profielFoto" wordt in place
+// aangepast, net als idsRef bij maakFotoWidget.
+function maakProfielFotoWidget(container, state, session){
+  function tekenen(){
+    container.innerHTML = "";
+    const thumb = document.createElement("div");
+    thumb.className = "photothumb";
+    thumb.style.cssText = "border-radius:50%;background-size:cover;background-position:center";
+    if (state.profielFoto){
+      thumb.title = "Klik om te verwijderen";
+      laadFoto(state.profielFoto, (dataUrl) => { thumb.style.backgroundImage = `url(${dataUrl})`; });
+      thumb.addEventListener("click", () => { pendingVerwijderdeFotoIds.push(state.profielFoto); state.profielFoto = null; tekenen(); });
+    } else {
+      thumb.textContent = "+";
+      thumb.title = "Foto toevoegen";
+      thumb.addEventListener("click", () => {
+        const input = document.createElement("input");
+        input.type = "file"; input.accept = "image/*";
+        input.addEventListener("change", () => {
+          const file = input.files[0];
+          if (!file) return;
+          thumb.textContent = "…";
+          uploadFoto(file, session).then(id => { state.profielFoto = id; tekenen(); }).catch(err => {
+            console.error("Foto uploaden mislukt:", err);
+            alert("Foto uploaden mislukt. Controleer je internetverbinding en probeer opnieuw.");
+            thumb.textContent = "+";
+          });
+        });
+        input.click();
+      });
+    }
+    container.appendChild(thumb);
+  }
+  tekenen();
+}
 function dossierBetrokkenen(d, session){
   // Bewerken/verwijderen van een bestaande betrokkene is beperkt tot admin en leiding van de eigen
   // eenheid, maar elk ingelogd lid mag een nieuwe betrokkene toevoegen (bv. na een vaststelling of
@@ -6797,6 +7195,7 @@ function openMemberForm(member, viewerSession){
         <option value="Verlof" ${m.status === "Verlof" ? "selected" : ""}>Verlof</option>
       </select>
     </div>
+    ${!statusOnly && !isNew ? `<div class="field"><label>Lid sinds (optioneel)</label><input class="mono" id="fLidSinds" value="${m.lidSinds || ""}" placeholder="DD/MM/JJJJ" maxlength="10"></div>` : ""}
     ${!statusOnly ? `
     <div class="section-title" style="font-size:14px;margin:18px 0 10px">Toewijzingen</div>
     <div class="hint" style="margin-bottom:12px">Eén lid kan actief zijn binnen meerdere diensten tegelijk (bv. zowel Recherche als AE), of binnen beide AE-afdelingen &mdash; voeg dan gewoon een extra toewijzing toe, elk met een eigen rol, specialisatie(s) en callsign.</div>
@@ -6812,6 +7211,8 @@ function openMemberForm(member, viewerSession){
     </div>
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
+  const fLidSindsEl = document.getElementById("fLidSinds");
+  if (fLidSindsEl) fLidSindsEl.addEventListener("input", (e) => { e.target.value = fmtDateInput(e.target.value); markeerVeldGeldigheid(e.target, e.target.value, (v) => !v || datumIsGeldig(v)); });
 
   // Leest de huidige DOM-waarden van elk toewijzingsblok terug in werkToewijzingen, zodat die niet
   // verloren gaan wanneer we (door een andere wijziging elders) de hele lijst herbouwen.
@@ -6918,7 +7319,9 @@ function openMemberForm(member, viewerSession){
     if (isNew){
       const volgorde = Math.max(0, ...db.members.map(x => x.volgorde ?? 0)) + 1;
       const newId = db.nextMemberId++;
-      db.members.push({ id: newId, naam, discordId, status, admin, volgorde, toewijzingen: schoneToewijzingen });
+      // Nieuw lid krijgt "lid sinds" automatisch de datum van vandaag (zie persoonlijk profiel);
+      // bestaande leden van vóór dit veld bestond, vult leiding/admin hieronder handmatig in.
+      db.members.push({ id: newId, naam, discordId, status, admin, volgorde, toewijzingen: schoneToewijzingen, lidSinds: nuAlsDatum(), laatstActief: null, profielFoto: null, bio: "", verjaardag: "" });
       // Elk lid krijgt meteen zijn eigen toegangscode aangemaakt &mdash; een lid heeft nooit
       // meerdere codes tegelijk (zie ook de filter in beheerCodes).
       db.accessCodes.push({ code: genereerUniekeToegangscode(), memberId: newId });
@@ -6927,6 +7330,11 @@ function openMemberForm(member, viewerSession){
       const liveMember = vindLeefMember(memberId);
       if (!liveMember){ alert("Dit lid bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
       liveMember.naam = naam; liveMember.discordId = discordId; liveMember.status = status; liveMember.admin = admin;
+      const lidSindsEl = document.getElementById("fLidSinds");
+      if (lidSindsEl){
+        const v = lidSindsEl.value.trim();
+        liveMember.lidSinds = v ? (datumIsGeldig(v) ? v : liveMember.lidSinds) : null;
+      }
       // Een niet-admin viewer ziet/bewerkt hier enkel de toewijzingen van zijn eigen eenhe(i)d(en)
       // (zie toewijzingenVoorViewer hierboven); de toewijzingen van de andere dienst, die hij hier
       // nooit te zien kreeg, blijven dus exact zoals ze waren.
@@ -7330,7 +7738,7 @@ function render(){
 
   // guard: if logged-out user is on a tab that requires login, send home
   const session = getSession();
-  const protectedTabs = ["dossiers", "agenda", "opleidingen", "beheer", "meldingen"];
+  const protectedTabs = ["dossiers", "agenda", "opleidingen", "beheer", "meldingen", "operatiekaart"];
   if (!session && protectedTabs.includes(view.tab)) view.tab = "overons";
   if (session && !magBeheerZien(session) && view.tab === "beheer") view.tab = "dossiers";
   if (session && !eenhedenVan(session).includes("ae") && view.tab === "meldingen") view.tab = "dossiers";
