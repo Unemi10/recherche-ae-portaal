@@ -4896,11 +4896,13 @@ function justitieBadgeSvg(){
 function pvHeadHtml(doc, dossierObj, extraBadgeHtml){
   const isOpdracht = doc.type === "Opdracht";
   const ref = ((dossierObj && dossierObj.naam) || "").toUpperCase() + (doc.id ? " &middot; " + String(doc.id).toUpperCase() : "");
-  const eenheidLabel = (dossierObj && dossierObj.eenheid) === "ae" ? "AE" : "Recherche";
+  const isAeDoc = (dossierObj && dossierObj.eenheid) === "ae";
+  const eenheidLabel = isAeDoc ? "AE" : "Recherche";
+  const logoBestand = isAeDoc ? "assets/ae_logo.png" : "assets/logo.png";
   return `
     <div class="pv-head">
       <div class="pv-head-row">
-        <img src="${new URL("assets/logo.png", location.href).href}" alt="" class="pv-logo">
+        <img src="${new URL(logoBestand, location.href).href}" alt="" class="pv-logo">
         <div style="flex:1">
           <div class="pv-eyebrow">${eenheidLabel} &middot; BelgiëPD</div>
           <h3>${doc.type.toUpperCase()}${extraBadgeHtml || ""}</h3>
@@ -5416,7 +5418,7 @@ function docExportHtml(doc, dossierObj){
 // samenvatting, betrokkenen en de volledige chronologie &mdash; bedoeld om via window.print() als PDF
 // op te slaan, zodat de korpsleiding het hele dossier in &eacute;&eacute;n document kan inkijken.
 function genereerDossierExportHtml(d, session){
-  const logoUrl = new URL("assets/logo.png", location.href).href;
+  const logoUrl = new URL((d.eenheid || "recherche") === "ae" ? "assets/ae_logo.png" : "assets/logo.png", location.href).href;
   const styleUrl = new URL("style.css", location.href).href;
   const betrokkenenHtml = d.betrokkenen.length ? `
     <table class="simple" style="width:100%;margin-top:8px">
@@ -5508,7 +5510,7 @@ function exporteerDossierAlsPdf(d, session){
 // Bijstandsaanvraag), zodat dit apart doorgestuurd kan worden &mdash; bv. naar de leiding van een
 // andere eenheid &mdash; zonder het volledige dossier te moeten delen.
 function genereerDocumentExportHtml(doc, dossierObj){
-  const logoUrl = new URL("assets/logo.png", location.href).href;
+  const logoUrl = new URL((dossierObj.eenheid || "recherche") === "ae" ? "assets/ae_logo.png" : "assets/logo.png", location.href).href;
   const styleUrl = new URL("style.css", location.href).href;
   return `<!doctype html>
 <html lang="nl">
