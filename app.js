@@ -266,6 +266,17 @@ function migrateDb(data){
     if (!m.opleidingen) m.opleidingen = {};
   });
   if (!data.opleidingHandleidingen) data.opleidingHandleidingen = {};
+  // Migratie: een handleiding was vroeger één platte tekst (string); wordt nu, net als een
+  // Algemeen verslag, opgebouwd uit herhaalbare secties (kop + opgemaakte tekst + foto's). Een
+  // bestaande string wordt hier eenmalig de eerste (ongetitelde) sectie van het nieuwe formaat.
+  Object.keys(data.opleidingHandleidingen).forEach(key => {
+    const h = data.opleidingHandleidingen[key];
+    if (typeof h === "string"){
+      data.opleidingHandleidingen[key] = h ? { secties: [{ kop: "", tekst: h, fotos: [] }] } : { secties: [] };
+    } else if (h && !Array.isArray(h.secties)){
+      h.secties = [];
+    }
+  });
   if (!data.examenVragen) data.examenVragen = {};
   if (!data.examenInstellingen) data.examenInstellingen = {};
   // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
@@ -1892,35 +1903,6 @@ function renderOverOns(){
       </div>
       ` : ""}
 
-      <div class="section-title">Hoe een dossier verloopt</div>
-      <div class="process-row">
-        <div class="process-step">
-          <div class="process-num">1</div>
-          <div class="process-title">Melding</div>
-          <div class="muted" style="font-size:12px;line-height:1.5">Info van interne of externe partners</div>
-        </div>
-        <div class="process-step">
-          <div class="process-num">2</div>
-          <div class="process-title">Onderzoek</div>
-          <div class="muted" style="font-size:12px;line-height:1.5">Recherche start een dossier en bouwt deze op</div>
-        </div>
-        <div class="process-step">
-          <div class="process-num">3</div>
-          <div class="process-title">Specialisatie</div>
-          <div class="muted" style="font-size:12px;line-height:1.5">OBN, CSI of GO versterkt waar nodig</div>
-        </div>
-        <div class="process-step">
-          <div class="process-num">4</div>
-          <div class="process-title">Tussenkomst</div>
-          <div class="muted" style="font-size:12px;line-height:1.5">Al dan niet met hulp van partners</div>
-        </div>
-        <div class="process-step">
-          <div class="process-num">5</div>
-          <div class="process-title">Afsluiting</div>
-          <div class="muted" style="font-size:12px;line-height:1.5">Dossier afronden met positieve resultaten</div>
-        </div>
-      </div>
-
       <div class="section-title">Twee diensten, één platform</div>
       <div class="about-grid">
         <div class="card" style="display:flex;gap:16px;align-items:flex-start">
@@ -2565,21 +2547,62 @@ function magOpleidingenBeheren(session){
 function magExamenVragenBeheren(session){
   return isAdmin(session);
 }
-// Handleidingtekst van een rubriek bewerken (Leiding-only) &mdash; zelfde eenvoudige
-// tekstvak-patroon als een dossiersamenvatting.
-function openHandleidingEditForm(rubriek){
-  openModal(`
-    <div class="modal-head"><h2>Handleiding bewerken &mdash; ${rubriek.titel}</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div class="field"><label>Inhoud</label><textarea id="fHandleiding" rows="12" style="resize:vertical">${db.opleidingHandleidingen[rubriek.key] || ""}</textarea></div>
-    <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveHandleiding">Opslaan</button></div>
-  `);
-  document.getElementById("mClose").addEventListener("click", closeModal);
-  document.getElementById("saveHandleiding").addEventListener("click", () => {
-    db.opleidingHandleidingen[rubriek.key] = document.getElementById("fHandleiding").value.trim();
-    closeModal();
-    DB.save(db);
-    render();
-  });
+// Handleiding van een rubriek bewerken (Leiding-only) &mdash; zelfde opbouw als een Algemeen
+// verslag: herhaalbare secties met optionele kop, opgemaakte tekst (opmaaktoolbar) en foto's,
+// zodat een handleiding net als een verslag uit meerdere getitelde alinea's met illustraties kan
+// bestaan in plaats van één ongestructureerd tekstblok.
+function openHandleidingEditForm(rubriek, session){
+  pendingVerwijderdeFotoIds = [];
+  const bestaande = (db.opleidingHandleidingen[rubriek.key] || {}).secties || [];
+  const state = {
+    secties: bestaande.length
+      ? bestaande.map(s => ({ kop: s.kop || "", tekst: s.tekst || "", fotos: (s.fotos || []).slice() }))
+      : [{ kop: "", tekst: "", fotos: [] }]
+  };
+  openModal(`<div id="handleidingFormBody"></div>`, true);
+  const modalBody = document.getElementById("handleidingFormBody");
+
+  function render_(){
+    const sectiesHtml = state.secties.map((s, i) => `
+      <div class="locblock" data-i="${i}">
+        <div class="row"><div class="hint" style="text-transform:uppercase;font-weight:700">Sectie ${i + 1}</div>
+          ${state.secties.length > 1 ? `<span class="loc-remove" data-i="${i}" style="color:var(--red);font-size:12px;cursor:pointer;font-weight:600">Verwijderen</span>` : ""}
+        </div>
+        <div class="field"><label>Titel (optioneel)</label><input class="sec-kop" data-i="${i}" value="${escapeHtml(s.kop)}" placeholder="Bv. Inleiding, Stap 1, Aandachtspunten&hellip;"></div>
+        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="6" style="resize:vertical">${s.tekst}</textarea></div>
+        <div class="field"><label>Foto's (optioneel)</label>
+          <div class="sec-fotos-wrap" data-i="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
+        </div>
+      </div>
+    `).join("");
+    modalBody.innerHTML = `
+      <div class="modal-head"><h2>Handleiding bewerken &mdash; ${rubriek.titel}</h2><button class="modal-close" id="mClose">&times;</button></div>
+      <div id="sectiesWrap">${sectiesHtml}</div>
+      <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
+      <button class="btn btn-gold" id="saveHandleiding" style="width:100%;justify-content:center">Opslaan</button>
+    `;
+    wireEvents();
+  }
+
+  function wireEvents(){
+    modalBody.querySelector("#mClose").addEventListener("click", closeModal);
+    modalBody.querySelectorAll(".sec-kop").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].kop = e.target.value; }));
+    modalBody.querySelectorAll(".sec-tekst").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].tekst = e.target.value; }));
+    wireOpmaakToolbars(modalBody, ".sec-tekst");
+    modalBody.querySelectorAll(".sec-fotos-wrap").forEach(wrap => maakFotoWidget(wrap, state.secties[+wrap.dataset.i].fotos, session));
+    modalBody.querySelectorAll(".loc-remove").forEach(btn => btn.addEventListener("click", () => { state.secties.splice(+btn.dataset.i, 1); render_(); }));
+    modalBody.querySelector("#addSecBtn").addEventListener("click", () => { state.secties.push({ kop: "", tekst: "", fotos: [] }); render_(); });
+    modalBody.querySelector("#saveHandleiding").addEventListener("click", () => {
+      const secties = state.secties.map(s => ({ kop: s.kop.trim(), tekst: s.tekst.trim(), fotos: s.fotos || [] })).filter(s => s.kop || s.tekst || s.fotos.length);
+      db.opleidingHandleidingen[rubriek.key] = { secties };
+      flushPendingVerwijderdeFotoIds();
+      closeModal();
+      DB.save(db);
+      render();
+    });
+  }
+
+  render_();
 }
 // Kandidaten voor een specialisatie-rubriek beheren (Leiding-only): lijst van Recherche-leden die
 // de specialisatie nog niet behaald hebben, met een aanvinkbare kandidaatstatus per lid.
@@ -3262,14 +3285,26 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       if (!huidigeTab.open){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Deze handleiding komt pas beschikbaar als naslagwerk zodra het theoretisch examen met succes is afgelegd.</div></div>`));
       } else {
-        const tekst = db.opleidingHandleidingen[actieveRubriek.key] || "";
+        // Zelfde opbouw als een Algemeen verslag: herhaalbare secties met optionele kop,
+        // opgemaakte tekst en foto's &mdash; zie openHandleidingEditForm.
+        const secties = (db.opleidingHandleidingen[actieveRubriek.key] || {}).secties || [];
+        // Let op: bewust niet .pv-loc/.lbl (dat zijn de witte "proces-verbaal"-stijlklassen, enkel
+        // bedoeld voor binnen .pv-doc) &mdash; hier gewoon .handleiding-sectie op het donkere thema.
+        const sectiesHtml = secties.map((s, i) => `
+          <div class="handleiding-sectie">
+            ${s.kop ? `<div class="handleiding-sectie-kop">${escapeHtml(s.kop)}</div>` : ""}
+            <div class="verslag-tekst">${renderOpgemaakteTekst(s.tekst)}</div>
+            ${fotosGalerijHtml(s.fotos)}
+          </div>
+        `).join("");
         content.appendChild(el(`
           <div class="card">
             ${kanBeheren ? `<button class="btn btn-ghost btn-sm" id="editHandleidingBtn" style="margin-bottom:14px">Bewerken</button>` : ""}
-            ${tekst ? `<div class="verslag-tekst">${renderOpgemaakteTekst(tekst)}</div>` : `<div class="muted" style="font-size:13px">Nog geen handleiding ingevuld.</div>`}
+            ${secties.length ? sectiesHtml : `<div class="muted" style="font-size:13px">Nog geen handleiding ingevuld.</div>`}
           </div>
         `));
-        if (kanBeheren) content.querySelector("#editHandleidingBtn").addEventListener("click", () => openHandleidingEditForm(actieveRubriek));
+        wireFotosGalerij(content);
+        if (kanBeheren) content.querySelector("#editHandleidingBtn").addEventListener("click", () => openHandleidingEditForm(actieveRubriek, session));
       }
     } else if (huidigeTab.key === "resultaten"){
       if (!huidigeTab.open){
@@ -6889,6 +6924,12 @@ function beheerStatistieken(session){
 function alleGebruikteFotoIds(){
   const ids = new Set();
   (db.dossiers || []).forEach(d => fotoIdsVanDossier(d).forEach(id => ids.add(id)));
+  // Een handleiding (zie openHandleidingEditForm) kan net als een verslag foto's per sectie
+  // bevatten &mdash; die moeten hier ook meetellen als "in gebruik", anders zou de opruimfunctie
+  // ze als weeskopie beschouwen en definitief verwijderen.
+  Object.values(db.opleidingHandleidingen || {}).forEach(h => {
+    (h.secties || []).forEach(s => { if (s.fotos) s.fotos.forEach(id => ids.add(id)); });
+  });
   return ids;
 }
 // Beheer-tabblad (enkel admin): spoort foto's op die nog in de recherche_fotos-verzameling staan
