@@ -1919,22 +1919,26 @@ function renderNav(){
     if (magBeheerZien(session)) items.push({ key: "beheer", label: "Beheer" });
   }
 
+  // Mobiel hamburgermenu (zie .nav-toggle/.navlinks in style.css) terug toeklappen bij het
+  // kiezen van een tab, zodat je niet telkens zelf het menu moet sluiten na elke navigatie.
+  const sluitMobielMenu = () => document.getElementById("topnav").classList.remove("nav-open");
+
   items.forEach(item => {
     const btn = el(`<button class="navlink ${view.tab === item.key ? "active" : ""}">${item.label}</button>`);
-    btn.addEventListener("click", () => go(item.key));
+    btn.addEventListener("click", () => { sluitMobielMenu(); go(item.key); });
     nav.appendChild(btn);
   });
 
   if (session){
-    const who = el(`<div style="display:flex;align-items:center;gap:16px"></div>`);
+    const who = el(`<div class="navlinks-who" style="display:flex;align-items:center;gap:16px"></div>`);
     who.appendChild(renderMeldingenBel(session));
     who.appendChild(renderWieBenIkMenu(session));
     who.appendChild(el(`<button class="btn btn-ghost btn-sm" id="logoutBtn">Afmelden</button>`));
     nav.appendChild(who);
-    who.querySelector("#logoutBtn").addEventListener("click", logout);
+    who.querySelector("#logoutBtn").addEventListener("click", () => { sluitMobielMenu(); logout(); });
   } else {
     const loginBtn = el(`<button class="btn btn-gold btn-sm">Aanmelden</button>`);
-    loginBtn.addEventListener("click", openLoginModal);
+    loginBtn.addEventListener("click", () => { sluitMobielMenu(); openLoginModal(); });
     nav.appendChild(loginBtn);
   }
 }
@@ -2189,7 +2193,7 @@ function ledenTabelHtml(titel, rijen, session){
   const klikbaar = !!session;
   const wrap = el(`<div style="margin-bottom:28px">
     ${titel ? `<div class="section-title" style="margin-bottom:12px">${titel}</div>` : ""}
-    <div class="card" style="padding:0;overflow:hidden">
+    <div class="card" style="padding:0;overflow-x:auto">
       <table class="simple" style="table-layout:fixed">
         <colgroup><col style="width:90px"><col style="width:118px"><col style="width:155px"><col style="width:190px"><col></colgroup>
         <thead><tr><th>Status</th><th>Callsign</th><th>Naam</th><th>Rol</th><th>Specialisatie(s)</th></tr></thead>
@@ -2304,21 +2308,21 @@ function openLedenProfiel(m, session){
     <div class="modal-head"><h2>Profiel</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="card profiel-kop" style="margin-bottom:18px;${jarig ? "border-color:var(--gold)" : ""}">
       ${jarig ? profielSlingersHtml() : ""}
-      <div style="display:flex;gap:18px;align-items:center;${jarig ? "margin-top:6px" : ""}">
+      <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap;${jarig ? "margin-top:6px" : ""}">
         <div style="position:relative;flex:0 0 auto">
           <div style="width:88px;height:88px;border-radius:50%;padding:2px;background:${jarig ? "linear-gradient(135deg,var(--gold),#8a6a2a)" : "var(--border2)"}">
             ${avatarHtml(liveM, 84)}
           </div>
           ${jarig ? `<div style="position:absolute;top:-18px;left:50%;transform:translateX(-50%) rotate(-10deg);font-size:28px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))" title="Jarig vandaag!">&#128081;</div>` : ""}
         </div>
-        <div style="flex:1;min-width:0">
+        <div style="flex:1;min-width:140px">
           <div style="font-size:19px;font-weight:800">${liveM.naam}</div>
           <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
             <span class="chip ${statusChipClass(liveM.status)}">${liveM.status || "Actief"}</span>
             ${jarig ? `<span class="chip chip-gold">&#127881; Jarig vandaag!</span>` : ""}
           </div>
         </div>
-        ${magBewerken ? `<button class="btn btn-ghost btn-sm" id="editProfielBtn">Bewerken</button>` : ""}
+        ${magBewerken ? `<button class="btn btn-ghost btn-sm" style="flex:0 0 auto" id="editProfielBtn">Bewerken</button>` : ""}
       </div>
       ${jarig ? profielConfettiHtml() : ""}
     </div>
@@ -3692,7 +3696,7 @@ function renderOpleidingsHistoriek(session){
     const tabel = el(`
       <div style="margin-bottom:28px">
         <div class="section-title" style="margin-bottom:12px">${rubriek.titel}</div>
-        <div class="card" style="padding:0;overflow:hidden">
+        <div class="card" style="padding:0;overflow-x:auto">
           <table class="simple">
             <thead><tr><th>Naam</th><th>Datum examen</th><th>Score</th><th>Resultaat</th><th>Praktijk</th><th>Evaluator</th><th>Toegekend op</th>${kanVerwijderen ? "<th></th>" : ""}</tr></thead>
             <tbody></tbody>
@@ -7098,7 +7102,7 @@ function beheerActiviteitenlog(session){
         <input id="fFilterActor" placeholder="Filter op naam...">
       </div>
     </div>
-    <div class="card" style="padding:0;overflow:hidden"><table class="simple">
+    <div class="card" style="padding:0;overflow-x:auto"><table class="simple">
       <thead><tr><th>Tijdstip</th><th>Door</th><th>Actie</th><th>Dossier</th></tr></thead>
       <tbody id="logBody"></tbody>
     </table></div>
@@ -7159,7 +7163,7 @@ function memberManageLevel(viewerSession, m){
 function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
   const sorted = rijen.slice().sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0));
   // Vaste kolombreedtes (table-layout:fixed), zelfde reden als in ledenTabelHtml hierboven.
-  const wrap = el(`<div class="card" style="padding:0;overflow:hidden"><table class="simple" style="table-layout:fixed">
+  const wrap = el(`<div class="card" style="padding:0;overflow-x:auto"><table class="simple" style="table-layout:fixed">
     <colgroup>${viewerIsAdmin ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col><col style="width:140px"></colgroup>
     <thead><tr>${viewerIsAdmin ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
     <tbody></tbody>
@@ -7826,7 +7830,7 @@ function beheerCodes(session){
           ? `<button class="btn btn-gold btn-sm" id="addCodeBtn" style="margin-bottom:16px">+ Code genereren</button>`
           : `<div class="hint" style="margin-bottom:16px">Elk lid heeft al een toegangscode &mdash; een lid kan maar één code tegelijk hebben. Trek eerst een code in als een lid een nieuwe nodig heeft.</div>`)
       : `<div class="hint" style="margin-bottom:16px">Enkel admin kan toegangscodes aanmaken of intrekken.</div>`}
-    <div class="card" style="padding:0;overflow:hidden"><table class="simple">
+    <div class="card" style="padding:0;overflow-x:auto"><table class="simple">
       <thead><tr><th>Code</th><th>Lid</th><th></th></tr></thead>
       <tbody id="cBody"></tbody>
     </table></div>
@@ -7916,3 +7920,8 @@ function render(){
 
 render();
 startDbSync();
+
+// Hamburgermenu-knop (#navToggle, zie index.html) staat buiten #navlinks, dat renderNav() telkens
+// volledig vervangt — dus hier éénmalig bedraad in plaats van in renderNav zelf.
+const navToggleBtn = document.getElementById("navToggle");
+if (navToggleBtn) navToggleBtn.addEventListener("click", () => document.getElementById("topnav").classList.toggle("nav-open"));
