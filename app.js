@@ -2827,14 +2827,24 @@ function praktijkResultaatKaartHtml(entry, label){
       </div>
     </div>`;
 }
-// Alle kaartjes voor deze praktijkevaluatie, oudste eerst: een niet-geslaagde poging die via
-// "Herkansing starten" (zie renderPraktijkEvaluatie) ingehaald werd, blijft zo zichtbaar als
-// "Herkansing N", gevolgd door het actuele resultaat &mdash; zodat voor de kandidaat duidelijk blijft dat
-// een eerdere mislukte poging nog gevolgd werd door een nieuwe kans, i.p.v. stilzwijgend te verdwijnen.
+// Alle kaartjes voor deze praktijkevaluatie, oudste eerst: de allereerste poging heet gewoon
+// "Praktijkevaluatie" (dat is geen herkansing); pas een volgende poging, na "Herkansing starten"
+// (zie renderPraktijkEvaluatie), heet effectief "Herkansing 1", "Herkansing 2", enz. Labels worden
+// enkel getoond zodra er effectief een herkansing is (anders is er toch maar één kaartje, dus
+// overbodig) &mdash; zo blijft voor de kandidaat duidelijk dat een eerdere mislukte poging nog gevolgd
+// werd door een nieuwe kans, i.p.v. stilzwijgend te verdwijnen.
 function praktijkGeschiedenisHtml(rec){
   const eerdere = rec.praktijkHistoriek || [];
-  return eerdere.map((e, i) => praktijkResultaatKaartHtml(e, `Herkansing ${i + 1}`)).join("")
-    + praktijkResultaatKaartHtml(rec.praktijk, eerdere.length ? `Herkansing ${eerdere.length + 1} (huidig)` : "");
+  const alle = eerdere.concat([rec.praktijk]);
+  const toonLabels = alle.length > 1;
+  return alle.map((e, i) => {
+    let label = "";
+    if (toonLabels){
+      label = i === 0 ? "Praktijkevaluatie" : `Herkansing ${i}`;
+      if (i === alle.length - 1) label += " (huidig)";
+    }
+    return praktijkResultaatKaartHtml(e, label);
+  }).join("");
 }
 // Is de theorie voor dit lid (effectief, los van de sessie/viewer) geslaagd? Kijkt naar de laatst
 // gecontroleerde poging &mdash; zodra die geslaagd is, blijft dat zo (er komen geen nieuwe pogingen meer
