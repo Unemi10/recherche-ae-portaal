@@ -1877,9 +1877,9 @@ function renderOverOns(){
           </div>
         </div>
         <div class="hero-badges" aria-hidden="true">
-          <div class="hero-badge-single is-recherche"><img src="assets/logo.png" alt="" style="width:120px;height:120px;object-fit:contain"></div>
+          <div class="hero-badge-single is-recherche"><img src="assets/logo.png" alt="" style="width:160px;height:160px;object-fit:contain"></div>
           <div class="hero-badge-divider"></div>
-          <div class="hero-badge-single is-ae"><img src="assets/ae_logo.png" alt="" style="width:120px;height:120px;object-fit:contain"></div>
+          <div class="hero-badge-single is-ae"><img src="assets/ae_logo.png" alt="" style="width:160px;height:160px;object-fit:contain"></div>
         </div>
       </div>
 
@@ -2038,8 +2038,10 @@ function renderOverOns(){
 function ledenTabelHtml(titel, rijen){
   // Vaste kolombreedtes (table-layout:fixed) zodat de kolommen niet meer verschuiven per rij
   // (bv. "Rechercheur in opleiding" vs. "Leiding") &mdash; enkel "Specialisatie(s)" rekt mee uit.
+  // titel is optioneel: bij een dienst met één enkele tabel (Recherche) staat de naam al in de
+  // grotere ledengroep-header erboven, dus dan geen extra subtitel nodig.
   const wrap = el(`<div style="margin-bottom:28px">
-    <div class="section-title" style="margin-bottom:12px">${titel}</div>
+    ${titel ? `<div class="section-title" style="margin-bottom:12px">${titel}</div>` : ""}
     <div class="card" style="padding:0;overflow:hidden">
       <table class="simple" style="table-layout:fixed">
         <colgroup><col style="width:90px"><col style="width:110px"><col style="width:150px"><col style="width:230px"><col></colgroup>
@@ -2069,14 +2071,25 @@ function ledenRijenVoor(leden, eenheidKey, afdelingKey){
     .filter(t => eenheidKey !== "ae" || (t.afdeling || "tactisch") === afdelingKey)
     .map(t => ({ member: m, toewijzing: t })));
 }
+// Duidelijke dienst-header boven elke groep (logo + grotere titel), zodat meteen zichtbaar is
+// welke dienst volgt &mdash; zelfde logo's als de hero/over-ons-kaarten, nu ook hier hergebruikt.
+function ledenGroepHeaderHtml(logoSrc, titel){
+  return el(`<div class="ledengroep-header">
+    <img src="${logoSrc}" alt="" class="ledengroep-logo">
+    <span class="ledengroep-titel">${titel}</span>
+  </div>`);
+}
 function renderLeden(){
   const alleLeden = zichtbareLeden();
   const wrap = el(`<div></div>`);
-  wrap.appendChild(ledenTabelHtml("Ledenlijst &mdash; Recherche", ledenRijenVoor(alleLeden, "recherche")));
+  wrap.appendChild(ledenGroepHeaderHtml("assets/logo.png", "Recherche"));
+  wrap.appendChild(ledenTabelHtml(null, ledenRijenVoor(alleLeden, "recherche")));
   // AE-integratie: binnen de AE zijn er twee afdelingen met elk hun eigen specialisaties/rollen
-  // (zie AE_SPECIALISATIES), dus ook die tonen we als aparte tabellen i.p.v. één gemengde AE-lijst.
-  wrap.appendChild(ledenTabelHtml(`Ledenlijst &mdash; ${AE_AFDELING_LABEL.tactisch}`, ledenRijenVoor(alleLeden, "ae", "tactisch")));
-  wrap.appendChild(ledenTabelHtml(`Ledenlijst &mdash; ${AE_AFDELING_LABEL.interventie}`, ledenRijenVoor(alleLeden, "ae", "interventie")));
+  // (zie AE_SPECIALISATIES), dus die tonen we als aparte tabellen onder dezelfde AE-header i.p.v.
+  // één gemengde AE-lijst.
+  wrap.appendChild(ledenGroepHeaderHtml("assets/ae_logo.png", "Arrestatie Eenheid"));
+  wrap.appendChild(ledenTabelHtml(AE_AFDELING_LABEL.tactisch, ledenRijenVoor(alleLeden, "ae", "tactisch")));
+  wrap.appendChild(ledenTabelHtml(AE_AFDELING_LABEL.interventie, ledenRijenVoor(alleLeden, "ae", "interventie")));
   return wrap;
 }
 
