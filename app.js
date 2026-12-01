@@ -2839,14 +2839,17 @@ function praktijkKandidatenVoorRubriek(rubriek){
     return theorieGeslaagdVoorLid(m, rubriek) && !rec.toegekendOp;
   });
 }
-// Zelfde lijst, maar enkel de kandidaten die nog echt actie vragen van Leiding: nog niet gestart,
-// geslaagd (specialisatie toekennen) of niet geslaagd (herbeoordelen). Een praktijkevaluatie die
-// "lopende" is, wordt al opgevolgd en hoeft niet voortdurend in de meldingenbel te blijven staan
-// (zie openstaandeMeldingen) &mdash; de subtab-telbadge zelf blijft wel het volledige aantal tonen.
+// Zelfde lijst, maar enkel de kandidaten die nog echt een eerste/nieuwe actie vragen van Leiding:
+// nog niet gestart, of geslaagd (specialisatie toekennen). Zowel "lopende" als "niet geslaagd"
+// worden hier bewust uitgesloten (zie openstaandeMeldingen) &mdash; in beide gevallen is er al een
+// bewuste registratie/opvolging gebeurd (een niet geslaagde evaluatie wordt pas opnieuw "lopende"
+// via de eigen "Herkansing starten"-knop, zie renderPraktijkEvaluatie), dus hoeft dit niet
+// voortdurend in de meldingenbel te blijven staan. De subtab-telbadge zelf blijft wel het volledige
+// aantal tonen.
 function praktijkActieNodigVoorRubriek(rubriek){
   return praktijkKandidatenVoorRubriek(rubriek).filter(m => {
     const rec = opleidingRecord(m, rubriek.key);
-    return rec.praktijk.status !== "lopende";
+    return rec.praktijk.status !== "lopende" && rec.praktijk.status !== "niet-geslaagd";
   });
 }
 // Praktijkevaluatie-beheer voor Leiding: eigen tabblad (zie renderRechercheOpleidingenBlok), los van
@@ -2870,13 +2873,14 @@ function renderPraktijkEvaluatie(rubriek){
           <div style="font-weight:700">${escapeHtml(m.naam)} ${rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd" ? `<span style="font-weight:700;color:${praktijkStatusKleur(rec.praktijk.status)}">&middot; ${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</span>` : ""}</div>
           <button class="btn btn-gold btn-sm" style="display:${rec.praktijk.status === "geslaagd" ? "inline-flex" : "none"}">Specialisatie toekennen</button>
         </div>
-        <div class="field" style="max-width:220px;margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">
+        <div class="field" style="max-width:220px;margin-bottom:${rec.praktijk.status === "niet-geslaagd" ? "0" : (rec.praktijk.evaluator ? "8px" : "0")}">
           <label>Status praktijk</label>
           <select class="praktijkStatusSelect">
             <option value="" ${!rec.praktijk.status ? "selected" : ""}>Nog niet gestart</option>
             ${Object.entries(PRAKTIJK_STATUS_LABEL).map(([val, label]) => `<option value="${val}" ${rec.praktijk.status === val ? "selected" : ""}>${label}</option>`).join("")}
           </select>
         </div>
+        ${rec.praktijk.status === "niet-geslaagd" ? `<button class="btn btn-ghost btn-sm herkansingBtn" style="margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">Herkansing starten &rarr; terug naar "Lopende"</button>` : ""}
         <div class="muted praktijkMeta" style="font-size:12px;${rec.praktijk.evaluator ? "" : "display:none"}">Laatst bijgewerkt door ${escapeHtml(rec.praktijk.evaluator || "")} op ${rec.praktijk.datum || ""}</div>
       </div>
     `);
@@ -2887,7 +2891,18 @@ function renderPraktijkEvaluatie(rubriek){
       DB.save(db);
       render();
     });
-    const toekenBtn = kaart.querySelector("button");
+    // Een niet geslaagde praktijkevaluatie krijgt, naast de gewone statuskeuze hierboven, deze
+    // duidelijke eigen knop om een herkansing te starten (i.p.v. stilzwijgend terug "Lopende" te
+    // moeten kiezen in de lijst) &mdash; zet de status terug naar "Lopende" met een nieuwe datum/evaluator,
+    // zodat de meldingenbel ook meteen weer stil valt (zie praktijkActieNodigVoorRubriek).
+    const herkansingBtn = kaart.querySelector(".herkansingBtn");
+    if (herkansingBtn) herkansingBtn.addEventListener("click", () => {
+      rec.praktijk = { status: "lopende", datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id };
+      logActiviteit(getSession(), `Praktijkevaluatie ${rubriek.titel} van ${m.naam}: herkansing gestart (terug naar lopende)`);
+      DB.save(db);
+      render();
+    });
+    const toekenBtn = kaart.querySelector("button.btn-gold");
     toekenBtn.addEventListener("click", () => kentRechercheRubriekToe(m, rubriek));
     wrap.appendChild(kaart);
   });
@@ -3046,15 +3061,32 @@ function renderActieveExamenSessie(rubriek, liveM, rec){
   sessieData.vragen.forEach((v, i) => {
     const vraagEl = el(`
       <div class="card" style="margin-bottom:12px">
-        <div style="font-weight:600;margin-bottom:10px">${i + 1}. ${escapeHtml(v.vraag)}</div>
+        <div class="row" style="align-items:flex-start;margin-bottom:10px">
+          <div style="font-weight:600">${i + 1}. ${escapeHtml(v.vraag)}</div>
+          <span class="wisAntwoordLink" style="font-size:12px;color:var(--muted2);cursor:pointer;white-space:nowrap;visibility:hidden">Antwoord wissen</span>
+        </div>
         ${v.opties.map((o, oi) => `
           <label style="display:block;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
             <input type="radio" name="examenVraag_${v.vraagId}" value="${oi}"> ${escapeHtml(o)}
           </label>`).join("")}
       </div>
     `);
-    vraagEl.querySelectorAll(`input[name="examenVraag_${v.vraagId}"]`).forEach(r => {
-      r.addEventListener("change", () => { antwoorden[v.vraagId] = Number(r.value); });
+    // Giscorrectie (zie berekenExamenScore) houdt in dat een blanco antwoord niets kost, in
+    // tegenstelling tot een fout antwoord &mdash; maar een native radioknop kan niet zomaar opnieuw
+    // uitgevinkt worden eenmaal aangeklikt. Deze link maakt het alsnog mogelijk om bewust terug te
+    // gaan naar "geen antwoord" bij twijfel, i.p.v. verplicht een gok te moeten laten staan.
+    const wisLink = vraagEl.querySelector(".wisAntwoordLink");
+    const radios = vraagEl.querySelectorAll(`input[name="examenVraag_${v.vraagId}"]`);
+    radios.forEach(r => {
+      r.addEventListener("change", () => {
+        antwoorden[v.vraagId] = Number(r.value);
+        wisLink.style.visibility = "visible";
+      });
+    });
+    wisLink.addEventListener("click", () => {
+      radios.forEach(r => { r.checked = false; });
+      delete antwoorden[v.vraagId];
+      wisLink.style.visibility = "hidden";
     });
     vragenWrap.appendChild(vraagEl);
   });
