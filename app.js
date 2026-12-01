@@ -3294,7 +3294,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
           <div class="handleiding-sectie">
             ${s.kop ? `<div class="handleiding-sectie-kop">${escapeHtml(s.kop)}</div>` : ""}
             <div class="verslag-tekst">${renderOpgemaakteTekst(s.tekst)}</div>
-            ${fotosGalerijHtml(s.fotos)}
+            ${fotosGalerijHtml(s.fotos, "margin-top:14px")}
           </div>
         `).join("");
         content.appendChild(el(`
