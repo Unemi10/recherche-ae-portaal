@@ -2179,7 +2179,7 @@ function ledenTabelHtml(titel, rijen, session){
       <td class="mono">${t.callsign || "&mdash;"}</td>
       <td style="font-weight:600"><div style="display:flex;align-items:center;gap:10px">${avatarHtml(m, 28)}<span>${m.naam}</span></div></td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
-      <td>${t.specialisaties.map(s => `<span class="chip chip-muted" style="margin-right:6px">${s}</span>`).join("") || "&mdash;"}</td>
+      <td><div style="display:flex;flex-wrap:wrap;gap:6px">${t.specialisaties.map(s => `<span class="chip chip-muted">${s}</span>`).join("") || "&mdash;"}</div></td>
     </tr>`);
     if (klikbaar) rij.addEventListener("click", () => openLedenProfiel(m, session));
     body.appendChild(rij);
