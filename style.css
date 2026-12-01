@@ -238,6 +238,12 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .locblock{border:1px solid var(--border2); border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:12px; background:var(--panel2); margin-bottom:12px}
 .muted{color:var(--muted2)}
 .section-title{font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted2); margin:0 0 16px}
+/* Dienst-header boven een ledengroep (Recherche / Arrestatie Eenheid): logo + duidelijk grotere
+   titel, zodat de twee diensten op de personeelslijst meteen uit elkaar te houden zijn. */
+.ledengroep-header{display:flex; align-items:center; gap:12px; margin:8px 0 16px}
+.ledengroep-header:first-child{margin-top:0}
+.ledengroep-logo{width:36px; height:36px; object-fit:contain}
+.ledengroep-titel{font-size:20px; font-weight:800; letter-spacing:-.01em}
 .dossier-map-wrap{position:relative; width:100%; max-width:100%; border-radius:10px; overflow:hidden; border:1px solid var(--border2); background:#4f7fa3}
 /* Vaste (kortere) hoogte dan de volledige kaart, zodat er iets te verschuiven valt: de inhoud
    (.dossier-map-inner-sm) wordt verticaal gepand zodat de pins van dit dossier gecentreerd in
@@ -276,10 +282,10 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
    Recherche, met een dunne verticale scheiding ertussen &mdash; elk logo heeft zijn eigen gloed
    (goud voor Recherche, blauw voor AE) zodat meteen duidelijk is dat het over twee diensten gaat. */
 .hero-badges{position:relative; z-index:1; display:flex; align-items:center; gap:18px}
-.hero-badge-single{display:flex; align-items:center; justify-content:center; width:150px; height:150px; border-radius:50%}
+.hero-badge-single{display:flex; align-items:center; justify-content:center; width:190px; height:190px; border-radius:50%}
 .hero-badge-single.is-recherche{background:radial-gradient(circle, rgba(216,179,106,.16), transparent 72%)}
 .hero-badge-single.is-ae{background:radial-gradient(circle, rgba(106,158,216,.18), transparent 72%)}
-.hero-badge-divider{width:1px; height:90px; background:var(--border2)}
+.hero-badge-divider{width:1px; height:110px; background:var(--border2)}
 
 .stat-row{display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:14px; margin-bottom:36px}
 .stat-card{background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:18px 20px}
