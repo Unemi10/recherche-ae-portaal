@@ -4292,6 +4292,25 @@ function renderOperationeleKaart(session){
 function eenhedenVanToegestaanVoorKaart(session){
   return isAdmin(session) ? ["recherche", "ae"] : eenhedenVan(session);
 }
+// Kleurverloop voor de heatmap: van doorzichtig, over geel en oranje, tot rood voor de drukste
+// plekken (zelfde opbouw als een klassieke heatmap.js-stijl visualisatie). Eenmalig berekend als
+// een opzoektabel van 256 stappen (op pixel-intensiteit 0-255), zodat tekenHeatmap() voor elke
+// pixel gewoon de juiste kleur kan opzoeken i.p.v. telkens een canvas-gradient te herberekenen.
+function maakHeatmapKleurverloop(){
+  const c = document.createElement("canvas");
+  c.width = 1; c.height = 256;
+  const ctx = c.getContext("2d");
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0.00, "rgba(0,0,0,0)");
+  grad.addColorStop(0.30, "rgba(255,225,120,0.45)");
+  grad.addColorStop(0.55, "rgba(255,170,40,0.72)");
+  grad.addColorStop(0.75, "rgba(255,90,30,0.88)");
+  grad.addColorStop(1.00, "rgba(225,30,30,0.98)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1, 256);
+  return ctx.getImageData(0, 0, 1, 256).data;
+}
+const HEATMAP_GRADIENT = maakHeatmapKleurverloop();
 function operationeleKaartTab(eenheidKey, session){
   const { telling, bijdragers } = alleDossierPostcodeTellingen(eenheidKey);
   const postcodes = Object.keys(telling).sort();
@@ -4309,6 +4328,7 @@ function operationeleKaartTab(eenheidKey, session){
         <div class="dossier-map-inner" id="opkaartInner">
           <img src="assets/kaart.jpg" alt="Kaart" class="dossier-map-img" width="3000" height="4500">
         </div>
+        <canvas class="heatmap-canvas" id="opkaartHeat"></canvas>
         <div class="map-zoom-controls">
           <div class="map-zoom-btn" id="opkaartZoomIn" title="Inzoomen">+</div>
           <div class="map-zoom-btn" id="opkaartZoomOut" title="Uitzoomen">&minus;</div>
@@ -4317,7 +4337,7 @@ function operationeleKaartTab(eenheidKey, session){
         <div class="map-zoom-hint">Scrollen of +/&minus; om te zoomen &middot; sleep om te verschuiven</div>
       </div>
       <div style="flex:1;min-width:260px">
-        <div class="hint" style="margin-bottom:10px">Grotere pin = meer documenten op die postcode. Klik op een pin voor de betrokken dossiers.</div>
+        <div class="hint" style="margin-bottom:10px">Warmer/roder = meer documenten op die postcode. Klik op een hotspot voor de betrokken dossiers.</div>
         <div id="opkaartUitleg"></div>
         ${ongekend.length ? `<div class="hint" style="margin-top:14px">${ongekend.length} postcode(s) niet gevonden op de kaart: ${ongekend.join(", ")}.</div>` : ""}
       </div>
@@ -4325,56 +4345,124 @@ function operationeleKaartTab(eenheidKey, session){
   </div>`);
   const viewport = wrap.querySelector("#opkaartViewport");
   const inner = wrap.querySelector("#opkaartInner");
+  const heatCanvas = wrap.querySelector("#opkaartHeat");
+  const heatCtx = heatCanvas.getContext("2d");
+  // Apart (nooit zelf getoond) canvas waarop we per postcode een zachte grijswaarden/alpha-vlek
+  // tekenen; de kleur zelf komt pas achteraf via de kleurverloop-opzoektabel (zie tekenHeatmap).
+  const grijsCanvas = document.createElement("canvas");
+  const grijsCtx = grijsCanvas.getContext("2d");
   const uitlegWrap = wrap.querySelector("#opkaartUitleg");
+  let actievePostcode = null;
+  // --- Zoom & pan op de kaart-viewport (zelfde gedrag als de kaart per dossier); deze state moet
+  // al bestaan vóór de eerste tekenHeatmap()-aanroep hieronder (via toonUitleg(gekend[0])). ---
+  let scale = 1, tx = 0, ty = 0;
+  const MIN_SCALE = 1, MAX_SCALE = 5;
+
   function toonUitleg(pc){
-    inner.querySelectorAll(".map-pin").forEach(p => p.classList.toggle("map-pin-active", p.dataset.pc === pc));
+    actievePostcode = pc;
     uitlegWrap.innerHTML = "";
     const titel = el(`<div class="section-title" style="margin-bottom:10px">Postcode ${pc} &middot; ${telling[pc]} document(en)</div>`);
     uitlegWrap.appendChild(titel);
     const lijst = (bijdragers[pc] || []).slice().sort((a, b) => b.aantal - a.aantal);
     if (!lijst.length){
       uitlegWrap.appendChild(el(`<div class="muted" style="font-size:13px">Geen dossiers gekoppeld.</div>`));
-      return;
+    } else {
+      lijst.forEach(({ dossier: d, aantal }) => {
+        const isClosed = d.status !== "open";
+        const row = el(`<div class="card row card-klik ${isClosed ? "card-closed" : ""}" style="cursor:pointer;margin-bottom:8px;${d.opsporing ? "border-color:#5a2222" : ""}">
+          <div>
+            <div style="font-weight:700">${d.naam}</div>
+            <div class="muted" style="font-size:12px">${d.typeDelict || ""} &middot; ${aantal} document(en) op deze postcode</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px">
+            ${d.opsporing ? `<span class="chip chip-opsporing">OPSPORING</span>` : ""}
+            <span class="chip ${d.status === "open" ? "chip-status-open" : "chip-closed"}">${(d.status || "").toUpperCase()}</span>
+          </div>
+        </div>`);
+        row.addEventListener("click", () => go("dossiers", { dossierId: d.id, dossierTab: "overzicht" }));
+        uitlegWrap.appendChild(row);
+      });
     }
-    lijst.forEach(({ dossier: d, aantal }) => {
-      const isClosed = d.status !== "open";
-      const row = el(`<div class="card row card-klik ${isClosed ? "card-closed" : ""}" style="cursor:pointer;margin-bottom:8px;${d.opsporing ? "border-color:#5a2222" : ""}">
-        <div>
-          <div style="font-weight:700">${d.naam}</div>
-          <div class="muted" style="font-size:12px">${d.typeDelict || ""} &middot; ${aantal} document(en) op deze postcode</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px">
-          ${d.opsporing ? `<span class="chip chip-opsporing">OPSPORING</span>` : ""}
-          <span class="chip ${d.status === "open" ? "chip-status-open" : "chip-closed"}">${(d.status || "").toUpperCase()}</span>
-        </div>
-      </div>`);
-      row.addEventListener("click", () => go("dossiers", { dossierId: d.id, dossierTab: "overzicht" }));
-      uitlegWrap.appendChild(row);
+    tekenHeatmap();
+  }
+  // Schermpositie (CSS-pixels t.o.v. de viewport) van een postcode, rekening houdend met de
+  // huidige zoom/pan. Zelfde omrekening als de kaart zelf gebruikt
+  // (transform: translate(tx,ty) scale(scale), transform-origin 0 0 op #opkaartInner).
+  function schermPositie(pc){
+    const innerWidth0 = viewport.clientWidth;
+    const innerHeight0 = inner.offsetHeight || viewport.clientHeight;
+    const localX = plekken[pc].x * innerWidth0;
+    const localY = plekken[pc].y * innerHeight0;
+    return { x: tx + localX * scale, y: ty + localY * scale };
+  }
+  // Tekent de vloeiende heatmap: een vaste straal in SCHERMpixels per postcode (gewogen naar
+  // aantal documenten), die bewust NIET meeschaalt met de kaartzoom &mdash; enkel de positie van
+  // elk punt schaalt mee. Daardoor liggen dicht-bijeen-liggende postcodes uitgezoomd over elkaar
+  // en vloeien ze vanzelf samen tot één vlek; inzoomen trekt de middelpunten verder uit elkaar op
+  // het scherm terwijl de straal gelijk blijft, waardoor diezelfde postcodes dan weer apart komen
+  // te liggen. Techniek: eerst alle punten als zachte grijswaarden/alpha-vlekken tekenen (die bij
+  // overlap vanzelf intenser worden), dan pixel per pixel inkleuren via de kleurverloop-tabel.
+  function tekenHeatmap(){
+    const w = Math.max(1, Math.round(viewport.clientWidth));
+    const h = Math.max(1, Math.round(viewport.clientHeight));
+    [heatCanvas, grijsCanvas].forEach(c => { if (c.width !== w || c.height !== h){ c.width = w; c.height = h; } });
+    heatCtx.clearRect(0, 0, w, h);
+    grijsCtx.clearRect(0, 0, w, h);
+    const straal = 46;
+    gekend.forEach(pc => {
+      const p = schermPositie(pc);
+      const factor = telling[pc] / maxTelling;
+      const r = straal * (0.55 + factor * 0.65);
+      const grad = grijsCtx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      grad.addColorStop(0, `rgba(0,0,0,${(0.45 + factor * 0.5).toFixed(2)})`);
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      grijsCtx.fillStyle = grad;
+      grijsCtx.beginPath();
+      grijsCtx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      grijsCtx.fill();
+    });
+    const img = grijsCtx.getImageData(0, 0, w, h);
+    const data = img.data;
+    for (let i = 0; i < data.length; i += 4){
+      const a = data[i + 3];
+      if (!a) continue;
+      const gi = Math.min(255, a) * 4;
+      data[i] = HEATMAP_GRADIENT[gi];
+      data[i + 1] = HEATMAP_GRADIENT[gi + 1];
+      data[i + 2] = HEATMAP_GRADIENT[gi + 2];
+      data[i + 3] = HEATMAP_GRADIENT[gi + 3];
+    }
+    heatCtx.putImageData(img, 0, 0);
+    // Kleine, exacte puntmarkering bovenop elke hotspot: maakt elk punt precies aanklikbaar en
+    // herkenbaar, los van hoe breed de vlek er rond ligt. De actieve (aangeklikte) postcode krijgt
+    // een gouden ring erbij.
+    gekend.forEach(pc => {
+      const p = schermPositie(pc);
+      const isActief = pc === actievePostcode;
+      heatCtx.beginPath();
+      heatCtx.arc(p.x, p.y, isActief ? 4.5 : 3, 0, Math.PI * 2);
+      heatCtx.fillStyle = "#fff";
+      heatCtx.fill();
+      if (isActief){
+        heatCtx.beginPath();
+        heatCtx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+        heatCtx.lineWidth = 2;
+        heatCtx.strokeStyle = "#d8b36a";
+        heatCtx.stroke();
+      }
     });
   }
-  // Bewust GEEN tekstlabel (postcode) bij elke pin: op deze kaart liggen, anders dan bij de
-  // kaart per dossier, al snel tientallen pins dicht bij elkaar (alle dossiers van een eenheid
-  // samen), en de uit-elkaar-geschoven labels (zie dekonflicteerPinLabels) werden dan onleesbaar
-  // ver van hun eigen pin weggeduwd. De postcode blijft wel meteen zichtbaar via de tooltip
-  // (hover) en staat duidelijk bovenaan het zijpaneel zodra je een pin aanklikt.
-  gekend.forEach(pc => {
-    const factor = telling[pc] / maxTelling;
-    const grootte = Math.round(10 + factor * 22);
-    const opacity = (0.55 + factor * 0.45).toFixed(2);
-    const pin = el(`<div class="map-pin map-pin-clickable" data-pc="${pc}" style="left:${plekken[pc].x * 100}%;top:${plekken[pc].y * 100}%" title="Postcode ${pc} &middot; ${telling[pc]} document(en)">
-      <div class="map-pin-inner">
-        <div class="map-pin-dot" style="width:${grootte}px;height:${grootte}px;opacity:${opacity}"></div>
-      </div>
-    </div>`);
-    pin.addEventListener("click", () => toonUitleg(pc));
-    inner.appendChild(pin);
+  heatCanvas.addEventListener("click", (e) => {
+    const rect = heatCanvas.getBoundingClientRect();
+    const klikX = e.clientX - rect.left, klikY = e.clientY - rect.top;
+    let dichtsteBij = null, kleinsteAfstand = Infinity;
+    gekend.forEach(pc => {
+      const p = schermPositie(pc);
+      const afstand = Math.hypot(p.x - klikX, p.y - klikY);
+      if (afstand < kleinsteAfstand){ kleinsteAfstand = afstand; dichtsteBij = pc; }
+    });
+    if (dichtsteBij && kleinsteAfstand <= 46) toonUitleg(dichtsteBij);
   });
-  if (gekend.length) toonUitleg(gekend[0]);
-  requestAnimationFrame(() => { centreerOpPins(); });
-
-  // --- Zoom & pan op de kaart-viewport (zelfde gedrag als de kaart per dossier) ---
-  let scale = 1, tx = 0, ty = 0;
-  const MIN_SCALE = 1, MAX_SCALE = 5;
   function clamp(){
     const vw = viewport.clientWidth, vh = viewport.clientHeight;
     const iw = vw * scale, ih = (inner.offsetHeight || vh) * scale;
@@ -4383,14 +4471,10 @@ function operationeleKaartTab(eenheidKey, session){
     tx = Math.max(minTx, Math.min(0, tx));
     ty = Math.max(minTy, Math.min(0, ty));
   }
-  function pasPinSchaalAan(){
-    const pinFactor = 1 / Math.sqrt(scale);
-    inner.querySelectorAll(".map-pin-inner").forEach(p => { p.style.transform = `scale(${pinFactor})`; });
-  }
   function apply(){
     clamp();
     inner.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
-    pasPinSchaalAan();
+    tekenHeatmap();
   }
   function centreerOpPins(){
     scale = 1; tx = 0; ty = 0;
@@ -4435,7 +4519,7 @@ function operationeleKaartTab(eenheidKey, session){
   });
   let panning = false, startX = 0, startY = 0, startTx = 0, startTy = 0;
   viewport.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".map-pin-clickable, .map-zoom-btn")) return;
+    if (e.target.closest(".map-zoom-btn")) return;
     panning = true;
     startX = e.clientX; startY = e.clientY; startTx = tx; startTy = ty;
     viewport.classList.add("panning");
@@ -4454,9 +4538,11 @@ function operationeleKaartTab(eenheidKey, session){
   viewport.addEventListener("pointerup", stopPan);
   viewport.addEventListener("pointercancel", stopPan);
   viewport.addEventListener("dblclick", (e) => {
-    if (e.target.closest(".map-pin-clickable, .map-zoom-btn")) return;
+    if (e.target.closest(".map-zoom-btn")) return;
     centreerOpPins();
   });
+  if (gekend.length) toonUitleg(gekend[0]);
+  requestAnimationFrame(() => { centreerOpPins(); });
   return wrap;
 }
 function dossierOverzichtTijdlijn(d, session){
