@@ -2165,7 +2165,7 @@ function ledenTabelHtml(titel, rijen, session){
     ${titel ? `<div class="section-title" style="margin-bottom:12px">${titel}</div>` : ""}
     <div class="card" style="padding:0;overflow:hidden">
       <table class="simple" style="table-layout:fixed">
-        <colgroup><col style="width:90px"><col style="width:110px"><col style="width:190px"><col style="width:230px"><col></colgroup>
+        <colgroup><col style="width:90px"><col style="width:100px"><col style="width:170px"><col style="width:140px"><col></colgroup>
         <thead><tr><th>Status</th><th>Callsign</th><th>Naam</th><th>Rol</th><th>Specialisatie(s)</th></tr></thead>
         <tbody></tbody>
       </table>
@@ -2179,7 +2179,7 @@ function ledenTabelHtml(titel, rijen, session){
       <td class="mono">${t.callsign || "&mdash;"}</td>
       <td style="font-weight:600"><div style="display:flex;align-items:center;gap:10px">${avatarHtml(m, 28)}<span>${m.naam}</span></div></td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
-      <td><div style="display:flex;flex-wrap:wrap;gap:6px">${t.specialisaties.map(s => `<span class="chip chip-muted">${s}</span>`).join("") || "&mdash;"}</div></td>
+      <td><div style="display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;padding-bottom:2px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="white-space:nowrap;flex:none;padding:3px 9px">${s}</span>`).join("") || "&mdash;"}</div></td>
     </tr>`);
     if (klikbaar) rij.addEventListener("click", () => openLedenProfiel(m, session));
     body.appendChild(rij);
