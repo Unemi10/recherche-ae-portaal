@@ -826,6 +826,28 @@ function nuAlsDatumTijd(){
   const pad = (x) => String(x).padStart(2, "0");
   return `${nuAlsDatum()} ${pad(n.getHours())}:${pad(n.getMinutes())}`;
 }
+const MAAND_NAMEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
+// Zet de opgeslagen DD/MM-verjaardag om naar een leesbare vorm ("10/10" -> "10 oktober") voor
+// weergave op het profiel; het invoerveld zelf (openLedenProfielBewerken) blijft gewoon DD/MM.
+function verjaardagWeergave(ddmm){
+  if (!ddmm || !/^\d{2}\/\d{2}$/.test(ddmm)) return ddmm || "";
+  const dag = parseInt(ddmm.slice(0, 2), 10);
+  const maand = parseInt(ddmm.slice(3, 5), 10);
+  if (!dag || !maand || maand < 1 || maand > 12) return ddmm;
+  return `${dag} ${MAAND_NAMEN[maand - 1]}`;
+}
+// Is het vandaag de verjaardag van dit lid? Vergelijkt enkel dag/maand (geen jaartal &mdash; dat
+// wordt bewust nooit bijgehouden, zie verjaardag-veld).
+function isVandaagVerjaardag(ddmm){
+  return !!ddmm && nuAlsDatum().slice(0, 5) === ddmm;
+}
+// "01/12/2026 14:45" (zoals opgeslagen, zie nuAlsDatumTijd) -> "01/12/2026 om 14:45" voor
+// weergave op het profiel; het opgeslagen formaat zelf blijft ongewijzigd.
+function laatstActiefWeergave(waarde){
+  if (!waarde) return "Onbekend";
+  const spatie = waarde.indexOf(" ");
+  return spatie === -1 ? waarde : waarde.slice(0, spatie) + " om " + waarde.slice(spatie + 1);
+}
 // Centrale activiteitenlog (Beheer &mdash; tabblad "Activiteitenlog"): elke belangrijke mutatie
 // (document/dossier/lid/betrokkene/voertuig aanmaken, bewerken of verwijderen) roept dit aan met
 // wie het deed, wat er gebeurde en, indien van toepassing, in welk dossier. De lijst wordt
@@ -2196,6 +2218,34 @@ function renderLeden(session){
 // (verjaardag, bio). "Bewerken" (foto/bio/verjaardag) is enkel zichtbaar voor het lid zelf of een
 // admin &mdash; "Lid sinds" blijft bewust een apart, administratief veld, aangepast via
 // Ledenbeheer (zie openMemberForm), niet hier.
+// Kleine feestversiering bovenaan het profiel, enkel getoond als het vandaag iemands verjaardag
+// is (zie isVandaagVerjaardag): een slingertje met vlaggetjes net binnen de rand van de profielkop,
+// en wat vallende confetti. Allebei pure SVG/CSS (geen afbeeldingen nodig) en bewust subtiel &mdash;
+// dit moet een leuke verrassing zijn, geen afleiding van de rest van het profiel.
+function profielSlingersHtml(){
+  const kleuren = ["#d8b36a", "#8a5a5a", "#6a9ed8", "#7a9a6a"];
+  const n = 9;
+  let vlaggetjes = "";
+  for (let i = 0; i < n; i++){
+    const x = ((i + 0.5) / n) * 100;
+    vlaggetjes += `<polygon points="${(x - 3.2).toFixed(1)},2 ${(x + 3.2).toFixed(1)},2 ${x.toFixed(1)},16" fill="${kleuren[i % kleuren.length]}"/>`;
+  }
+  return `<svg viewBox="0 0 100 20" preserveAspectRatio="none" style="width:100%;height:20px;display:block;position:relative;z-index:1" aria-hidden="true">
+    <line x1="0" y1="2" x2="100" y2="2" stroke="#6b5a35" stroke-width="1.5"/>
+    ${vlaggetjes}
+  </svg>`;
+}
+function profielConfettiHtml(){
+  const kleuren = ["#d8b36a", "#e36a6a", "#6a9ed8", "#7a9a6a", "#b48ae0"];
+  let out = "";
+  for (let i = 0; i < 14; i++){
+    const links = Math.round(Math.random() * 94) + 2;
+    const vertraging = (Math.random() * 2).toFixed(2);
+    const duur = (2 + Math.random() * 1.2).toFixed(2);
+    out += `<span class="profiel-confetti" style="left:${links}%;background:${kleuren[i % kleuren.length]};animation-delay:${vertraging}s;animation-duration:${duur}s"></span>`;
+  }
+  return out;
+}
 function openLedenProfiel(m, session){
   const liveM = vindLeefMember(m.id) || m;
   const magBewerken = !!session && (session.id === liveM.id || isAdmin(session));
@@ -2208,27 +2258,40 @@ function openLedenProfiel(m, session){
       </div>
       ${t.specialisaties && t.specialisaties.length ? `<div style="margin-top:8px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="margin:0 6px 4px 0">${s}</span>`).join("")}</div>` : ""}
     </div>`).join("") || `<div class="muted" style="font-size:13px">Geen toewijzingen.</div>`;
+  const jarig = isVandaagVerjaardag(liveM.verjaardag);
   openModal(`
     <div class="modal-head"><h2>Profiel</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
-      ${avatarHtml(liveM, 72)}
-      <div>
-        <div style="font-size:18px;font-weight:700">${liveM.naam}</div>
-        <span class="chip ${statusChipClass(liveM.status)}">${liveM.status || "Actief"}</span>
+    <div class="card profiel-kop" style="margin-bottom:18px;${jarig ? "border-color:var(--gold)" : ""}">
+      ${jarig ? profielSlingersHtml() : ""}
+      <div style="display:flex;gap:18px;align-items:center;${jarig ? "margin-top:6px" : ""}">
+        <div style="position:relative;flex:0 0 auto">
+          <div style="width:88px;height:88px;border-radius:50%;padding:2px;background:${jarig ? "linear-gradient(135deg,var(--gold),#8a6a2a)" : "var(--border2)"}">
+            ${avatarHtml(liveM, 84)}
+          </div>
+          ${jarig ? `<div style="position:absolute;top:-18px;left:50%;transform:translateX(-50%) rotate(-10deg);font-size:28px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))" title="Jarig vandaag!">&#128081;</div>` : ""}
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:19px;font-weight:800">${liveM.naam}</div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+            <span class="chip ${statusChipClass(liveM.status)}">${liveM.status || "Actief"}</span>
+            ${jarig ? `<span class="chip chip-gold">&#127881; Jarig vandaag!</span>` : ""}
+          </div>
+        </div>
+        ${magBewerken ? `<button class="btn btn-ghost btn-sm" id="editProfielBtn">Bewerken</button>` : ""}
       </div>
-      ${magBewerken ? `<button class="btn btn-ghost btn-sm" id="editProfielBtn" style="margin-left:auto">Bewerken</button>` : ""}
+      ${jarig ? profielConfettiHtml() : ""}
     </div>
     <div class="hint" style="margin-bottom:8px">Dienst(en)</div>
     ${toewijzingenHtml}
     <div class="hint" style="margin:16px 0 8px">Dienstgegevens</div>
     <div class="card" style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px">
       <div><div class="muted" style="font-size:11px">Lid sinds</div><div style="font-weight:700">${liveM.lidSinds || "Onbekend"}</div></div>
-      <div><div class="muted" style="font-size:11px">Laatst actief</div><div style="font-weight:700">${liveM.laatstActief || "Onbekend"}</div></div>
+      <div><div class="muted" style="font-size:11px">Laatst actief</div><div style="font-weight:700">${laatstActiefWeergave(liveM.laatstActief)}</div></div>
     </div>
     ${(liveM.verjaardag || liveM.bio) ? `
     <div class="hint" style="margin-bottom:8px">Persoonlijke gegevens</div>
     <div class="card" style="margin-bottom:16px">
-      ${liveM.verjaardag ? `<div style="margin-bottom:${liveM.bio ? "10px" : "0"}"><div class="muted" style="font-size:11px">Verjaardag</div><div style="font-weight:700">${liveM.verjaardag}</div></div>` : ""}
+      ${liveM.verjaardag ? `<div style="margin-bottom:${liveM.bio ? "10px" : "0"}"><div class="muted" style="font-size:11px">Verjaardag</div><div style="font-weight:700">${verjaardagWeergave(liveM.verjaardag)}</div></div>` : ""}
       ${liveM.bio ? `<div class="verslag-tekst">${renderOpgemaakteTekst(liveM.bio)}</div>` : ""}
     </div>` : ""}
   `, true, { geenWijzigingen: true });
