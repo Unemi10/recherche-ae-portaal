@@ -2254,15 +2254,25 @@ function profielConfettiHtml(){
 function openLedenProfiel(m, session){
   const liveM = vindLeefMember(m.id) || m;
   const magBewerken = !!session && (session.id === liveM.id || isAdmin(session));
-  const toewijzingenHtml = (liveM.toewijzingen || []).map(t => `
-    <div class="card" style="margin-bottom:8px">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <span class="chip ${t.eenheid === "ae" ? "chip-silver" : "chip-muted"}">${t.eenheid === "ae" ? (AE_AFDELING_LABEL[t.afdeling || "tactisch"]) : "Recherche"}</span>
-        <span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span>
-        ${t.callsign ? `<span class="chip chip-muted mono">${t.callsign}</span>` : ""}
+  const toewijzingenHtml = (liveM.toewijzingen || []).map(t => {
+    const eenheidLabel = t.eenheid === "ae" ? (AE_AFDELING_LABEL[t.afdeling || "tactisch"]) : "Recherche";
+    const accent = t.eenheid === "ae" ? "var(--ae-blue)" : "var(--blue)";
+    return `
+    <div class="card" style="margin-bottom:10px;padding:14px 16px;border-left:3px solid ${accent}">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:14px;font-weight:800;color:${accent}">${eenheidLabel}</div>
+          <div style="margin-top:6px"><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></div>
+        </div>
+        ${t.callsign ? `<div class="mono" style="font-size:13px;font-weight:700;color:var(--muted);white-space:nowrap">${t.callsign}</div>` : ""}
       </div>
-      ${t.specialisaties && t.specialisaties.length ? `<div style="margin-top:8px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="margin:0 6px 4px 0">${s}</span>`).join("")}</div>` : ""}
-    </div>`).join("") || `<div class="muted" style="font-size:13px">Geen toewijzingen.</div>`;
+      ${t.specialisaties && t.specialisaties.length ? `
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border2)">
+        <div class="muted" style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px">Specialisaties</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">${t.specialisaties.map(s => `<span class="chip chip-muted">${s}</span>`).join("")}</div>
+      </div>` : ""}
+    </div>`;
+  }).join("") || `<div class="muted" style="font-size:13px">Geen toewijzingen.</div>`;
   const jarig = isVandaagVerjaardag(liveM.verjaardag);
   openModal(`
     <div class="modal-head"><h2>Profiel</h2><button class="modal-close" id="mClose">&times;</button></div>
