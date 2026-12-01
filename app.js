@@ -3360,10 +3360,15 @@ function renderRechercheOpleidingenBlok(session, metDivider){
           const banner = toonBanner
             ? `<div class="card" style="margin-bottom:14px;border-color:var(--gold)">De resultaten van uw examen zijn beschikbaar.</div>`
             : "";
+          // Het label "Theoretisch examen" verduidelijkt waar dit resultaat over gaat zodra er
+          // hieronder ook een apart Praktijkevaluatie-blokje bijkomt (anders zou het net lijken alsof
+          // dit ene resultaat de volledige rubriek dekt).
+          const toontPraktijkBlok = actieveRubriek.type === "specialisatie" && fase === "behaald" && rec.praktijk && rec.praktijk.status;
           const resultaatHtml = el(`
             <div>
               ${banner}
               <div class="card">
+                ${toontPraktijkBlok ? `<div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:10px">Theoretisch examen</div>` : ""}
                 <div style="display:flex;gap:24px;flex-wrap:wrap">
                   <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${laatste.geslaagd ? "var(--green)" : "#e05f5f"}">${laatste.geslaagd ? "Geslaagd" : "Niet geslaagd"}</div></div>
                   <div><div class="muted" style="font-size:11px">Score</div><div style="font-weight:700;font-size:16px">${laatste.percentage}%</div></div>
@@ -3377,7 +3382,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
           // Zodra de rubriek behaald is, verdwijnt het aparte Praktijkevaluatie-tabblad voor de
           // kandidaat (zie subtabs hierboven) &mdash; het praktijkresultaat blijft dan hier bij
           // Resultaten raadpleegbaar, met dezelfde groen/rood-kleuring als de eindstatus.
-          if (actieveRubriek.type === "specialisatie" && fase === "behaald" && rec.praktijk && rec.praktijk.status){
+          if (toontPraktijkBlok){
             content.appendChild(el(`
               <div class="card" style="margin-top:14px">
                 <div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:10px">Praktijkevaluatie</div>
