@@ -898,6 +898,17 @@ function sortBetrokkenen(list){
 // ingetypte tags) en pas daarna de markeringen omzet &mdash; ingetypte HTML verschijnt dus
 // gewoon als platte tekst, nooit als actieve opmaak.
 // ============================================================
+// Fisher-Yates shuffle &mdash; geeft een NIEUWE, willekeurig geordende kopie terug (laat het
+// origineel ongemoeid). Gebruikt bij het starten van een examen (zie renderExamenAfleggen) om zowel
+// de volgorde van de vragen als, per vraag, de volgorde van de antwoordopties te husselen.
+function shuffleArray(arr){
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 function escapeHtml(str){
   return String(str == null ? "" : str)
     .replace(/&/g, "&amp;")
@@ -1459,11 +1470,19 @@ function openstaandeExamenControles(session){
 }
 // Vaste slaagdrempel voor elk theoretisch examen (zie opbouw-gesprek met Leiding): 60%.
 const EXAMEN_SLAAGDREMPEL = 60;
-// Instellingen (momenteel enkel tijdslimiet) per rubriek, door Leiding zelf aan te passen via de
-// examenvragenbeheer-pagina; een rubriek zonder expliciet ingestelde waarde krijgt een redelijke
-// standaardwaarde (20 minuten) zodat er nooit een lege/ongeldige tijdslimiet kan zijn.
+// Instellingen per rubriek (tijdslimiet + optioneel aantal vragen per afname), door Leiding zelf aan
+// te passen via de examenvragenbeheer-pagina; ontbrekende velden krijgen een redelijke
+// standaardwaarde (20 minuten, aantalVragen null = "alle vragen uit de bank") zodat een onvolledig
+// of nog nooit ingesteld record nooit tot een lege/ongeldige instelling leidt. aantalVragen null of
+// groter dan de volledige bank betekent: gewoon alle vragen gebruiken (maar wel geschud, zie
+// renderExamenAfleggen) &mdash; een kleiner getal trekt elke afname een nieuwe, willekeurige subset,
+// zodat een herkansing niet noodzakelijk exact dezelfde vragen toont als de eerste poging.
 function examenInstellingVoorRubriek(key){
-  return db.examenInstellingen[key] || { tijdslimietMinuten: 20 };
+  const ingesteld = db.examenInstellingen[key] || {};
+  return {
+    tijdslimietMinuten: ingesteld.tijdslimietMinuten || 20,
+    aantalVragen: ingesteld.aantalVragen || null
+  };
 }
 // Giscorrectie: een juist antwoord levert 1 punt op, een fout antwoord kost 1/(n-1) punt (met n het
 // aantal opties van die vraag &mdash; bij de gangbare 4 opties dus -1/3), een blanco antwoord (geen
@@ -3027,7 +3046,8 @@ function renderExamenVragenBeheer(rubriek){
       <div class="card" style="margin-bottom:16px">
         <div class="section-title" style="margin-bottom:10px">Instellingen</div>
         <div class="field" style="max-width:220px"><label>Tijdslimiet (minuten)</label><input id="fTijdslimiet" type="number" min="1" value="${instelling.tijdslimietMinuten}"></div>
-        <div class="hint">Slaagdrempel: ${EXAMEN_SLAAGDREMPEL}% (vast ingesteld, met giscorrectie per vraag).</div>
+        <div class="field" style="max-width:280px"><label>Aantal vragen per afname (leeg = alle ${vragen.length})</label><input id="fAantalVragen" type="number" min="1" value="${instelling.aantalVragen || ""}"></div>
+        <div class="hint">Slaagdrempel: ${EXAMEN_SLAAGDREMPEL}% (vast ingesteld, met giscorrectie per vraag). Bij elke afname (ook een herkansing) wordt automatisch een willekeurige subset uit de vragenbank getrokken, in willekeurige volgorde en met geschudde antwoordopties &mdash; zo krijgt een herkansing niet noodzakelijk dezelfde vragen te zien als de eerste poging. Vul hierboven een kleiner aantal in dan de volledige bank om dat effect te laten optreden; laat leeg om altijd alle vragen te gebruiken (wel nog steeds geschud).</div>
         <button class="btn btn-ghost btn-sm" id="saveInstellingBtn" style="margin-top:10px">Opslaan</button>
       </div>
       <div class="section-title" style="margin-bottom:10px">Examenvragen (${vragen.length})</div>
@@ -3037,7 +3057,9 @@ function renderExamenVragenBeheer(rubriek){
   `);
   beheer.querySelector("#saveInstellingBtn").addEventListener("click", () => {
     const n = Math.max(1, Number(document.getElementById("fTijdslimiet").value) || 20);
-    db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n };
+    const aantalRaw = document.getElementById("fAantalVragen").value.trim();
+    const aantalVragen = aantalRaw ? Math.max(1, Number(aantalRaw) || 1) : null;
+    db.examenInstellingen[rubriek.key] = { tijdslimietMinuten: n, aantalVragen };
     DB.save(db);
     render();
   });
@@ -3197,11 +3219,15 @@ function renderExamenAfleggen(rubriek, session){
     return el(`<div class="card"><div class="muted" style="font-size:13px">Leiding heeft nog geen examenvragen toegevoegd voor deze rubriek &mdash; je kan nog niet starten.</div></div>`);
   }
   const instelling = examenInstellingVoorRubriek(rubriek.key);
+  // Aantal effectief te trekken vragen voor deze afname: de ingestelde waarde (zie
+  // examenInstellingVoorRubriek), begrensd op de grootte van de volledige bank zodat een intussen
+  // ingekrompen bank nooit een te hoog aantal probeert te trekken.
+  const aantalVragenExamen = instelling.aantalVragen ? Math.min(instelling.aantalVragen, vragenBank.length) : vragenBank.length;
   const wrap = el(`
     <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel))">
       <div class="section-title" style="margin-bottom:10px">Voor je start</div>
       <div style="font-size:13px;line-height:1.6;margin-bottom:16px">
-        Dit examen bestaat uit ${vragenBank.length} meerkeuzevragen. Je hebt <strong>${instelling.tijdslimietMinuten} minuten</strong> de tijd vanaf het moment dat je start; bij het verstrijken van de tijd wordt het examen automatisch ingediend zoals het op dat moment staat.
+        Dit examen bestaat uit ${aantalVragenExamen} meerkeuzevragen${aantalVragenExamen < vragenBank.length ? `, willekeurig gekozen uit een vragenbank van ${vragenBank.length}` : ""}, telkens in willekeurige volgorde en met geschudde antwoordopties &mdash; bij een eventuele herkansing krijg je dus niet noodzakelijk exact dezelfde samenstelling te zien. Je hebt <strong>${instelling.tijdslimietMinuten} minuten</strong> de tijd vanaf het moment dat je start; bij het verstrijken van de tijd wordt het examen automatisch ingediend zoals het op dat moment staat.
         <br><br>
         <strong>Belangrijk:</strong> eenmaal gestart kan je niet meer terugkeren naar de opleidingspagina tot je het examen hebt ingediend (of de tijd verstreken is). Zorg dat je klaar bent om te beginnen voor je op "Start examen" klikt.
       </div>
@@ -3210,9 +3236,21 @@ function renderExamenAfleggen(rubriek, session){
   `);
   wrap.querySelector("#startExamenBtn").addEventListener("click", () => {
     confirmModal("Examen starten? Je kan vanaf dit moment niet meer terugkeren naar de opleidingspagina tot het examen ingediend is.", () => {
+      // De vragen (en per vraag de antwoordopties) worden hier, bij het starten, eenmalig gekozen en
+      // geschud en dan bevroren in de actieve sessie &mdash; een latere wijziging aan de vragenbank
+      // tijdens het examen heeft dus geen invloed meer op een reeds gestarte afname.
+      const gekozenVragen = shuffleArray(vragenBank).slice(0, aantalVragenExamen);
       rec.actieveSessie = {
         gestartOp: new Date().toISOString(),
-        vragen: vragenBank.map(v => ({ vraagId: v.id, vraag: v.vraag, opties: v.opties.slice(), juisteIndex: v.juisteIndex }))
+        vragen: gekozenVragen.map(v => {
+          const geschudOpties = shuffleArray(v.opties.map((o, oi) => ({ tekst: o, juist: oi === v.juisteIndex })));
+          return {
+            vraagId: v.id,
+            vraag: v.vraag,
+            opties: geschudOpties.map(o => o.tekst),
+            juisteIndex: geschudOpties.findIndex(o => o.juist)
+          };
+        })
       };
       DB.save(db);
       render();
