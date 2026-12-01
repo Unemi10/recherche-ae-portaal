@@ -1255,6 +1255,11 @@ const RECHERCHE_ROL_RANG = { opleiding: 0, lid: 1, hoofdrechercheur: 2, leiding:
 // deze lokale set zou de banner daardoor meteen weer verdwijnen voor de kandidaat ze kon lezen. Bij
 // een volgend bezoek (nieuwe paginalaad) beslist enkel het opgeslagen kandidaatGezien-veld nog.
 const resultatenBannerGetoond = new Set();
+// Zelfde mechanisme, maar voor de "uitslag praktijkevaluatie beschikbaar"-banner (zie
+// renderRechercheOpleidingenBlok, praktijk-subtab en het Resultaten-blokje) &mdash; sleutel is
+// `${memberId}_${rubriekKey}_${datum}` zodat een latere herkansing met een nieuwe datum opnieuw een
+// eigen banner krijgt.
+const praktijkBannerGetoond = new Set();
 // Open/dicht-status van het meldingendropdown-belletje (zie renderMeldingenBel) — bewust puur
 // lokale UI-state (geen view.*-veld), want dit moet niet overleven bij een echte navigatie en
 // hoeft niet in een deep-link/URL te zitten.
@@ -1387,6 +1392,16 @@ function openstaandeMeldingen(session){
           titel: `${r.titel}: resultaat beschikbaar`,
           aantal: 1,
           ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "resultaten" })
+        });
+      }
+      // Zelfde idee voor de uitslag van de praktijkevaluatie (geslaagd/niet geslaagd) &mdash; enkel voor
+      // deze twee eindstatussen, want "lopende" heeft nog geen uitslag om te melden (zie ook
+      // praktijkActieNodigVoorRubriek, dat om dezelfde reden "lopende" niet als actie beschouwt).
+      if (rec.praktijk && (rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd") && !rec.praktijk.kandidaatGezien){
+        items.push({
+          titel: `${r.titel}: uitslag praktijkevaluatie beschikbaar`,
+          aantal: 1,
+          ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: rechercheOpleidingFase(session, r) === "behaald" ? "resultaten" : "praktijk" })
         });
       }
     });
@@ -2797,6 +2812,30 @@ function praktijkStatusKleur(status){
   if (status === "niet-geslaagd") return "#e05f5f";
   return "inherit";
 }
+// Eén kaartje met status (gekleurd)/datum/evaluator voor één praktijkevaluatie-resultaat &mdash; gedeeld
+// tussen de kandidaatweergave en het Resultaten-blokje (zie hieronder), zodat een eerdere, door een
+// herkansing ingehaalde poging er identiek uitziet als het huidige resultaat, enkel met een ander
+// label erboven.
+function praktijkResultaatKaartHtml(entry, label){
+  return `
+    <div class="card" style="margin-bottom:8px">
+      ${label ? `<div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:8px">${label}</div>` : ""}
+      <div style="display:flex;gap:24px;flex-wrap:wrap">
+        <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${praktijkStatusKleur(entry.status)}">${entry.status ? PRAKTIJK_STATUS_LABEL[entry.status] : "Nog niet gestart"}</div></div>
+        <div><div class="muted" style="font-size:11px">Datum</div><div style="font-weight:700;font-size:16px">${entry.datum || "&mdash;"}</div></div>
+        <div><div class="muted" style="font-size:11px">Evaluator</div><div style="font-weight:700;font-size:16px">${escapeHtml(entry.evaluator || "")}</div></div>
+      </div>
+    </div>`;
+}
+// Alle kaartjes voor deze praktijkevaluatie, oudste eerst: een niet-geslaagde poging die via
+// "Herkansing starten" (zie renderPraktijkEvaluatie) ingehaald werd, blijft zo zichtbaar als
+// "Herkansing N", gevolgd door het actuele resultaat &mdash; zodat voor de kandidaat duidelijk blijft dat
+// een eerdere mislukte poging nog gevolgd werd door een nieuwe kans, i.p.v. stilzwijgend te verdwijnen.
+function praktijkGeschiedenisHtml(rec){
+  const eerdere = rec.praktijkHistoriek || [];
+  return eerdere.map((e, i) => praktijkResultaatKaartHtml(e, `Herkansing ${i + 1}`)).join("")
+    + praktijkResultaatKaartHtml(rec.praktijk, eerdere.length ? `Herkansing ${eerdere.length + 1} (huidig)` : "");
+}
 // Is de theorie voor dit lid (effectief, los van de sessie/viewer) geslaagd? Kijkt naar de laatst
 // gecontroleerde poging &mdash; zodra die geslaagd is, blijft dat zo (er komen geen nieuwe pogingen meer
 // bij zolang de kandidaat in de fase "theorie-geslaagd" zit, zie rechercheOpleidingFase).
@@ -2867,12 +2906,14 @@ function renderPraktijkEvaluatie(rubriek){
   }
   kandidaten.forEach(m => {
     const rec = ensureOpleidingRecord(m, rubriek.key);
+    const eerdereHerkansingen = (rec.praktijkHistoriek || []).length;
     const kaart = el(`
       <div class="card" style="margin-bottom:12px">
         <div class="row" style="margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">
           <div style="font-weight:700">${escapeHtml(m.naam)} ${rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd" ? `<span style="font-weight:700;color:${praktijkStatusKleur(rec.praktijk.status)}">&middot; ${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</span>` : ""}</div>
           <button class="btn btn-gold btn-sm" style="display:${rec.praktijk.status === "geslaagd" ? "inline-flex" : "none"}">Specialisatie toekennen</button>
         </div>
+        ${eerdereHerkansingen ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Eerdere poging(en): ${(rec.praktijkHistoriek || []).map(e => `${PRAKTIJK_STATUS_LABEL[e.status] || "Nog niet gestart"} (${e.datum || "&mdash;"})`).join(", ")}</div>` : ""}
         <div class="field" style="max-width:220px;margin-bottom:${rec.praktijk.status === "niet-geslaagd" ? "0" : (rec.praktijk.evaluator ? "8px" : "0")}">
           <label>Status praktijk</label>
           <select class="praktijkStatusSelect">
@@ -2880,27 +2921,37 @@ function renderPraktijkEvaluatie(rubriek){
             ${Object.entries(PRAKTIJK_STATUS_LABEL).map(([val, label]) => `<option value="${val}" ${rec.praktijk.status === val ? "selected" : ""}>${label}</option>`).join("")}
           </select>
         </div>
-        ${rec.praktijk.status === "niet-geslaagd" ? `<button class="btn btn-ghost btn-sm herkansingBtn" style="margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">Herkansing starten &rarr; terug naar "Lopende"</button>` : ""}
+        ${rec.praktijk.status === "niet-geslaagd" ? `<button class="btn btn-ghost btn-sm herkansingBtn" style="margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">Herkansing starten &rarr; nieuwe regel "Lopende", dit resultaat blijft staan</button>` : ""}
         <div class="muted praktijkMeta" style="font-size:12px;${rec.praktijk.evaluator ? "" : "display:none"}">Laatst bijgewerkt door ${escapeHtml(rec.praktijk.evaluator || "")} op ${rec.praktijk.datum || ""}</div>
       </div>
     `);
     kaart.querySelector(".praktijkStatusSelect").addEventListener("change", (e) => {
       const nieuweStatus = e.target.value || null;
-      rec.praktijk = { status: nieuweStatus, datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id };
+      // kandidaatGezien start op false zodra er een eindstatus (geslaagd/niet geslaagd) gezet wordt,
+      // zodat de kandidaat hierover een melding krijgt (zie openstaandeMeldingen en de banner op de
+      // praktijk-/Resultaten-tab) &mdash; voor "lopende" of "nog niet gestart" is dit veld niet relevant.
+      rec.praktijk = { status: nieuweStatus, datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id, kandidaatGezien: false };
       logActiviteit(getSession(), `Praktijkevaluatie ${rubriek.titel} van ${m.naam}: ${nieuweStatus ? PRAKTIJK_STATUS_LABEL[nieuweStatus] : "nog niet gestart"}`);
       DB.save(db);
       render();
     });
     // Een niet geslaagde praktijkevaluatie krijgt, naast de gewone statuskeuze hierboven, deze
     // duidelijke eigen knop om een herkansing te starten (i.p.v. stilzwijgend terug "Lopende" te
-    // moeten kiezen in de lijst) &mdash; zet de status terug naar "Lopende" met een nieuwe datum/evaluator,
-    // zodat de meldingenbel ook meteen weer stil valt (zie praktijkActieNodigVoorRubriek).
+    // moeten kiezen in de lijst). Het niet-geslaagde resultaat wordt hierbij bewaard in
+    // rec.praktijkHistoriek (zie praktijkGeschiedenisHtml) i.p.v. overschreven, zodat het voor de
+    // kandidaat duidelijk blijft dat het om een herkansing gaat en niet om een eerste poging; daarna
+    // start een nieuwe, lege "Lopende"-regel, zodat ook de meldingenbel weer stil valt (zie
+    // praktijkActieNodigVoorRubriek).
     const herkansingBtn = kaart.querySelector(".herkansingBtn");
     if (herkansingBtn) herkansingBtn.addEventListener("click", () => {
-      rec.praktijk = { status: "lopende", datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id };
-      logActiviteit(getSession(), `Praktijkevaluatie ${rubriek.titel} van ${m.naam}: herkansing gestart (terug naar lopende)`);
-      DB.save(db);
-      render();
+      confirmModal(`Herkansing starten voor ${rubriek.titel} van ${escapeHtml(m.naam)}? Het huidige resultaat ("Niet geslaagd") blijft zichtbaar als eerdere poging; de status gaat terug naar "Lopende".`, () => {
+        if (!Array.isArray(rec.praktijkHistoriek)) rec.praktijkHistoriek = [];
+        rec.praktijkHistoriek.push(rec.praktijk);
+        rec.praktijk = { status: "lopende", datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id, kandidaatGezien: true };
+        logActiviteit(getSession(), `Praktijkevaluatie ${rubriek.titel} van ${m.naam}: herkansing gestart (terug naar lopende)`);
+        DB.save(db);
+        render();
+      }, "Herkansing starten", "positief");
     });
     const toekenBtn = kaart.querySelector("button.btn-gold");
     toekenBtn.addEventListener("click", () => kentRechercheRubriekToe(m, rubriek));
@@ -3063,7 +3114,7 @@ function renderActieveExamenSessie(rubriek, liveM, rec){
       <div class="card" style="margin-bottom:12px">
         <div class="row" style="align-items:flex-start;margin-bottom:10px">
           <div style="font-weight:600">${i + 1}. ${escapeHtml(v.vraag)}</div>
-          <span class="wisAntwoordLink" style="font-size:12px;color:var(--muted2);cursor:pointer;white-space:nowrap;visibility:hidden">Antwoord wissen</span>
+          <span class="wisAntwoordLink" style="font-size:12px;font-weight:700;color:var(--gold);text-decoration:underline;cursor:pointer;white-space:nowrap;visibility:hidden">&times; Antwoord wissen</span>
         </div>
         ${v.opties.map((o, oi) => `
           <label style="display:block;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
@@ -3216,7 +3267,8 @@ function renderOpleidingsHistoriek(session){
         const rec = m.opleidingen[rubriek.key];
         const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
         const resultaatLabel = !laatste ? "&mdash;" : (!laatste.gecontroleerdOp ? "In behandeling" : (laatste.geslaagd ? "Geslaagd" : "Niet geslaagd"));
-        const praktijkLabel = (rec.praktijk && rec.praktijk.status) ? `<span style="color:${praktijkStatusKleur(rec.praktijk.status)}">${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</span>${rec.praktijk.datum ? " (" + rec.praktijk.datum + ")" : ""}` : "&mdash;";
+        const eerdereHerkansingenAantal = (rec.praktijkHistoriek || []).length;
+        const praktijkLabel = (rec.praktijk && rec.praktijk.status) ? `<span style="color:${praktijkStatusKleur(rec.praktijk.status)}">${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</span>${rec.praktijk.datum ? " (" + rec.praktijk.datum + ")" : ""}${eerdereHerkansingenAantal ? ` &mdash; ${eerdereHerkansingenAantal} eerdere poging${eerdereHerkansingenAantal > 1 ? "en" : ""}` : ""}` : "&mdash;";
         const row = el(`<tr>
           <td style="font-weight:600">${escapeHtml(m.naam)}</td>
           <td>${laatste ? laatste.afgelegdOp : "&mdash;"}</td>
@@ -3413,18 +3465,25 @@ function renderRechercheOpleidingenBlok(session, metDivider){
           content.appendChild(resultaatHtml);
           // Zodra de rubriek behaald is, verdwijnt het aparte Praktijkevaluatie-tabblad voor de
           // kandidaat (zie subtabs hierboven) &mdash; het praktijkresultaat blijft dan hier bij
-          // Resultaten raadpleegbaar, met dezelfde groen/rood-kleuring als de eindstatus.
+          // Resultaten raadpleegbaar, met dezelfde groen/rood-kleuring als de eindstatus, en inclusief
+          // een eventuele eerdere (niet-geslaagde) poging vóór een herkansing (zie
+          // praktijkGeschiedenisHtml).
           if (toontPraktijkBlok){
+            const praktijkKey = `${liveM.id}_${actieveRubriek.key}_${rec.praktijk.datum}`;
+            const toonPraktijkBanner = !kanBeheren && (rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd") && (!rec.praktijk.kandidaatGezien || praktijkBannerGetoond.has(praktijkKey));
             content.appendChild(el(`
-              <div class="card" style="margin-top:14px">
-                <div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:10px">Praktijkevaluatie</div>
-                <div style="display:flex;gap:24px;flex-wrap:wrap">
-                  <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${praktijkStatusKleur(rec.praktijk.status)}">${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</div></div>
-                  <div><div class="muted" style="font-size:11px">Datum</div><div style="font-weight:700;font-size:16px">${rec.praktijk.datum || "&mdash;"}</div></div>
-                  <div><div class="muted" style="font-size:11px">Evaluator</div><div style="font-weight:700;font-size:16px">${escapeHtml(rec.praktijk.evaluator || "")}</div></div>
-                </div>
+              <div style="margin-top:14px">
+                ${toonPraktijkBanner ? `<div class="card" style="margin-bottom:14px;border-color:var(--gold)">De uitslag van uw praktijkevaluatie is beschikbaar.</div>` : ""}
+                <div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:8px">Praktijkevaluatie</div>
+                ${praktijkGeschiedenisHtml(rec)}
               </div>
             `));
+            if (!kanBeheren && !rec.praktijk.kandidaatGezien){
+              praktijkBannerGetoond.add(praktijkKey);
+              setTimeout(() => praktijkBannerGetoond.delete(praktijkKey), 3000);
+              rec.praktijk.kandidaatGezien = true;
+              DB.save(db);
+            }
           }
           if (!kanBeheren && !laatste.kandidaatGezien){
             // Blijft nog even in de set staan na het opslaan: DB.save triggert enkele ms later een
@@ -3447,15 +3506,24 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       } else {
         const rec = opleidingRecord(liveM, actieveRubriek.key);
         const status = rec.praktijk && rec.praktijk.status;
+        // Zelfde banner-/geschiedenis-aanpak als bij het Resultaten-blokje hierboven (zie
+        // praktijkGeschiedenisHtml): een eerdere, niet-geslaagde poging vóór een herkansing blijft
+        // zichtbaar, en een nieuwe eindstatus (geslaagd/niet geslaagd) krijgt een duidelijke banner
+        // totdat de kandidaat deze pagina bekeken heeft.
+        const praktijkKey = `${liveM.id}_${actieveRubriek.key}_${rec.praktijk.datum}`;
+        const toonPraktijkBanner = !kanBeheren && (status === "geslaagd" || status === "niet-geslaagd") && (!rec.praktijk.kandidaatGezien || praktijkBannerGetoond.has(praktijkKey));
         content.appendChild(el(`
-          <div class="card">
-            <div style="display:flex;gap:24px;flex-wrap:wrap">
-              <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${praktijkStatusKleur(status)}">${status ? PRAKTIJK_STATUS_LABEL[status] : "Nog niet gestart"}</div></div>
-              ${status ? `<div><div class="muted" style="font-size:11px">Datum</div><div style="font-weight:700;font-size:16px">${rec.praktijk.datum || "&mdash;"}</div></div>` : ""}
-              ${status ? `<div><div class="muted" style="font-size:11px">Evaluator</div><div style="font-weight:700;font-size:16px">${escapeHtml(rec.praktijk.evaluator || "")}</div></div>` : ""}
-            </div>
+          <div>
+            ${toonPraktijkBanner ? `<div class="card" style="margin-bottom:14px;border-color:var(--gold)">De uitslag van uw praktijkevaluatie is beschikbaar.</div>` : ""}
+            ${praktijkGeschiedenisHtml(rec)}
           </div>
         `));
+        if (!kanBeheren && (status === "geslaagd" || status === "niet-geslaagd") && !rec.praktijk.kandidaatGezien){
+          praktijkBannerGetoond.add(praktijkKey);
+          setTimeout(() => praktijkBannerGetoond.delete(praktijkKey), 3000);
+          rec.praktijk.kandidaatGezien = true;
+          DB.save(db);
+        }
       }
     }
     return detail;
