@@ -739,7 +739,9 @@ function logout(){
 }
 
 /* ---------------- view state ---------------- */
-let view = { tab: "overons", dossierId: null, dossierTab: "tijdlijn" };
+// Eerste scherm: "Home" (overzicht + mededelingen) voor wie al aangemeld is bij het (her)laden van
+// de pagina (bv. na een refresh), anders de publieke "Over ons"-infopagina.
+let view = { tab: (getSession() ? "home" : "overons"), dossierId: null, dossierTab: "tijdlijn" };
 
 function go(tab, extra){
   view = Object.assign({ tab }, extra || {});
@@ -1894,10 +1896,11 @@ function renderNav(){
   const nav = document.getElementById("navlinks");
   nav.innerHTML = "";
 
-  const items = [
-    { key: "overons", label: "Over ons" },
-    { key: "leden", label: "Ledenlijst" }
-  ];
+  const items = session
+    ? [{ key: "home", label: "Home" }]
+    : [];
+  items.push({ key: "overons", label: "Over ons" });
+  items.push({ key: "leden", label: "Ledenlijst" });
   if (session){
     items.push({ key: "dossiers", label: "Dossiers" });
     items.push({ key: "agenda", label: "Agenda" });
@@ -1955,7 +1958,7 @@ function openLoginModal(){
     const code = document.getElementById("codeInput").value;
     if (login(code)){
       closeModal();
-      if (!pasPendingDeepLinkToe(getSession())) go("dossiers");
+      if (!pasPendingDeepLinkToe(getSession())) go("home");
     } else {
       document.getElementById("loginError").style.display = "block";
     }
@@ -2010,7 +2013,8 @@ function renderApp(){
   const app = document.getElementById("app");
   app.innerHTML = "";
 
-  if (view.tab === "overons") app.appendChild(renderOverOns());
+  if (view.tab === "home") app.appendChild(renderHome(getSession()));
+  else if (view.tab === "overons") app.appendChild(renderOverOns());
   else if (view.tab === "leden") app.appendChild(renderLeden(getSession()));
   else if (view.tab === "dossiers") app.appendChild(view.dossierId ? renderDossierToegang(view.dossierId, getSession()) : renderDossierLijst(getSession()));
   else if (view.tab === "agenda") app.appendChild(renderAgenda(getSession()));
@@ -2022,10 +2026,6 @@ function renderApp(){
 
 function renderOverOns(){
   const session = getSession();
-  const openCount = db.dossiers.filter(d => d.status === "open").length;
-  const opsporingCount = db.dossiers.filter(d => d.status === "open" && d.opsporing).length;
-  const ledenCount = zichtbareLeden().length;
-  const docCount = db.dossiers.reduce((sum, d) => sum + d.documenten.length, 0);
 
   const wrap = el(`
     <div>
@@ -2046,22 +2046,6 @@ function renderOverOns(){
         </div>
       </div>
 
-      ${session ? `
-      <div class="stat-row">
-        <div class="stat-card"><div class="stat-num">${openCount}</div><div class="stat-lbl">Open dossiers</div></div>
-        <div class="stat-card ${opsporingCount ? "stat-card-alert" : ""}"><div class="stat-num">${opsporingCount}</div><div class="stat-lbl">Actieve opsporingen</div></div>
-        <div class="stat-card"><div class="stat-num">${ledenCount}</div><div class="stat-lbl">Leden in dienst</div></div>
-        <div class="stat-card"><div class="stat-num">${docCount}</div><div class="stat-lbl">Documenten verwerkt</div></div>
-      </div>
-      ` : ""}
-
-      ${session ? `
-      <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-        <span>Mededelingen</span>
-        ${magMededelingenBeheren(session) ? `<button class="btn btn-gold btn-sm" id="newMededelingBtn">+ Mededeling</button>` : ""}
-      </div>
-      <div id="mededelingenSectieWrap" style="margin-top:12px"></div>
-      ` : `
       <div class="section-title">Twee diensten, één platform</div>
       <div class="about-grid">
         <div class="card" style="display:flex;gap:16px;align-items:flex-start">
@@ -2158,14 +2142,8 @@ function renderOverOns(){
           </div>
         </div>
       </div>
-      ` }
     </div>
   `);
-
-  const mededelingenWrap = wrap.querySelector("#mededelingenSectieWrap");
-  if (mededelingenWrap) mededelingenWrap.appendChild(mededelingenSectieHtml(session));
-  const newMededelingBtn = wrap.querySelector("#newMededelingBtn");
-  if (newMededelingBtn) newMededelingBtn.addEventListener("click", () => openMededelingForm(null));
 
   const cta = wrap.querySelector("#heroCta");
   if (session){
@@ -2175,6 +2153,40 @@ function renderOverOns(){
     cta.textContent = "Aanmelden om te starten";
     cta.addEventListener("click", openLoginModal);
   }
+  return wrap;
+}
+
+// "Home": eerste scherm na aanmelden &mdash; cijfers + mededelingen. "Over ons" blijft de statische
+// infopagina (hero + organisatiestructuur) die voor iedereen hetzelfde is.
+function renderHome(session){
+  const openCount = db.dossiers.filter(d => d.status === "open").length;
+  const opsporingCount = db.dossiers.filter(d => d.status === "open" && d.opsporing).length;
+  const ledenCount = zichtbareLeden().length;
+  const docCount = db.dossiers.reduce((sum, d) => sum + d.documenten.length, 0);
+
+  const wrap = el(`
+    <div>
+      <div class="section-title">Welkom terug${session && session.naam ? ", " + session.naam : ""}</div>
+      <div class="stat-row">
+        <div class="stat-card"><div class="stat-num">${openCount}</div><div class="stat-lbl">Open dossiers</div></div>
+        <div class="stat-card ${opsporingCount ? "stat-card-alert" : ""}"><div class="stat-num">${opsporingCount}</div><div class="stat-lbl">Actieve opsporingen</div></div>
+        <div class="stat-card"><div class="stat-num">${ledenCount}</div><div class="stat-lbl">Leden in dienst</div></div>
+        <div class="stat-card"><div class="stat-num">${docCount}</div><div class="stat-lbl">Documenten verwerkt</div></div>
+      </div>
+
+      <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:28px">
+        <span>Mededelingen</span>
+        ${magMededelingenBeheren(session) ? `<button class="btn btn-gold btn-sm" id="newMededelingBtn">+ Mededeling</button>` : ""}
+      </div>
+      <div id="mededelingenSectieWrap" style="margin-top:12px"></div>
+    </div>
+  `);
+
+  const mededelingenWrap = wrap.querySelector("#mededelingenSectieWrap");
+  if (mededelingenWrap) mededelingenWrap.appendChild(mededelingenSectieHtml(session));
+  const newMededelingBtn = wrap.querySelector("#newMededelingBtn");
+  if (newMededelingBtn) newMededelingBtn.addEventListener("click", () => openMededelingForm(null));
+
   return wrap;
 }
 
@@ -2868,7 +2880,7 @@ function openMededelingForm(item){
     }
     DB.save(db);
     closeModal();
-    go("overons");
+    go("home");
   });
   if (!isNew){
     document.getElementById("deleteMededeling").addEventListener("click", () => {
@@ -2877,7 +2889,7 @@ function openMededelingForm(item){
         logActiviteit(session, `Mededeling verwijderd: "${obj.titel}"`);
         DB.save(db);
         closeModal();
-        go("overons");
+        go("home");
       });
     });
   }
@@ -7897,7 +7909,7 @@ function render(){
 
   // guard: if logged-out user is on a tab that requires login, send home
   const session = getSession();
-  const protectedTabs = ["dossiers", "agenda", "opleidingen", "beheer", "meldingen"];
+  const protectedTabs = ["home", "dossiers", "agenda", "opleidingen", "beheer", "meldingen"];
   if (!session && protectedTabs.includes(view.tab)) view.tab = "overons";
   if (session && !magBeheerZien(session) && view.tab === "beheer") view.tab = "dossiers";
   if (session && !eenhedenVan(session).includes("ae") && view.tab === "meldingen") view.tab = "dossiers";
