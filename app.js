@@ -2165,7 +2165,7 @@ function ledenTabelHtml(titel, rijen, session){
     ${titel ? `<div class="section-title" style="margin-bottom:12px">${titel}</div>` : ""}
     <div class="card" style="padding:0;overflow:hidden">
       <table class="simple" style="table-layout:fixed">
-        <colgroup><col style="width:90px"><col style="width:100px"><col style="width:160px"><col style="width:190px"><col></colgroup>
+        <colgroup><col style="width:90px"><col style="width:118px"><col style="width:155px"><col style="width:190px"><col></colgroup>
         <thead><tr><th>Status</th><th>Callsign</th><th>Naam</th><th>Rol</th><th>Specialisatie(s)</th></tr></thead>
         <tbody></tbody>
       </table>
@@ -2176,7 +2176,7 @@ function ledenTabelHtml(titel, rijen, session){
   rijen.sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0)).forEach(({ member: m, toewijzing: t }) => {
     const rij = el(`<tr${klikbaar ? ` class="rij-klikbaar" title="Bekijk profiel van ${m.naam}"` : ""}>
       <td><span class="chip ${statusChipClass(m.status)}">${m.status || "Actief"}</span></td>
-      <td class="mono">${t.callsign || "&mdash;"}</td>
+      <td class="mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.callsign || "&mdash;"}</td>
       <td style="font-weight:600;overflow:hidden"><div style="display:flex;align-items:center;gap:10px;min-width:0"><span style="flex:none">${avatarHtml(m, 28)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.naam}</span></div></td>
       <td style="overflow:hidden"><span class="chip ${rolChipClass(t.rol)}" style="max-width:100%;overflow:hidden;text-overflow:ellipsis">${rolLabel(t.rol, t.eenheid)}</span></td>
       <td><div style="display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;padding-bottom:2px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="white-space:nowrap;flex:none;padding:3px 9px">${s}</span>`).join("") || "&mdash;"}</div></td>
