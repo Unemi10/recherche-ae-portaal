@@ -4560,7 +4560,9 @@ function discordEscape(str){
 // om de details te zien in plaats van alles al in Discord te kunnen lezen.
 function genereerDiscordMelding(doc, dossierObj){
   const laatsteAanvulling = (doc.aanvullingen || []).length ? doc.aanvullingen[doc.aanvullingen.length - 1] : null;
-  const emoji = DISCORD_TYPE_EMOJI[doc.type] || "📋";
+  // Een AE-Opdracht komt niet per se van justitie (zie openSimpleDocForm), dus daar gebruiken we
+  // een neutraler icoon dan de weegschaal die bij een Recherche-Opdracht hoort.
+  const emoji = (doc.type === "Opdracht" && dossierObj.eenheid === "ae") ? "🎯" : (DISCORD_TYPE_EMOJI[doc.type] || "📋");
   const auteur = discordEscape(doc.auteur);
   const datumTijd = doc.tijd ? `${doc.datum} om ${doc.tijd} uur` : doc.datum;
   const meta = `**${doc.type}**${auteur ? " · " + auteur : ""} · ${datumTijd}`;
@@ -4894,9 +4896,12 @@ function justitieBadgeSvg(){
   </svg>`;
 }
 function pvHeadHtml(doc, dossierObj, extraBadgeHtml){
-  const isOpdracht = doc.type === "Opdracht";
   const ref = ((dossierObj && dossierObj.naam) || "").toUpperCase() + (doc.id ? " &middot; " + String(doc.id).toUpperCase() : "");
   const isAeDoc = (dossierObj && dossierObj.eenheid) === "ae";
+  // Het weegschaal-badge staat voor een officiële justitie-opdracht (PDK/onderzoeksrechter) en
+  // geldt daarom enkel bij een Recherche-Opdracht; een AE-Opdracht kan van eender wie komen (zie
+  // openSimpleDocForm) en krijgt dit badge niet.
+  const isOpdracht = doc.type === "Opdracht" && !isAeDoc;
   const eenheidLabel = isAeDoc ? "AE" : "Recherche";
   const logoBestand = isAeDoc ? "assets/ae_logo.png" : "assets/logo.png";
   return `
@@ -5056,7 +5061,7 @@ function openDocDetail(doc, dossierObj, session){
         ${pvHeadHtml(doc, dossierObj)}
         ${aanwezigenMetaHtml(doc)}
         <div class="pv-meta">
-          ${doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>`}
+          ${doc.type === "Opdracht" && dossierObj.eenheid === "ae" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div><div><div class="lbl">Geregistreerd door</div><div class="val">${doc.auteur || ""}</div></div>` : doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>`}
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
@@ -5323,7 +5328,7 @@ function docExportHtml(doc, dossierObj){
         ${pvHeadHtml(doc, dossierObj)}
         ${aanwezigenMetaHtml(doc)}
         <div class="pv-meta">
-          ${doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>`}
+          ${doc.type === "Opdracht" && dossierObj.eenheid === "ae" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div><div><div class="lbl">Geregistreerd door</div><div class="val">${doc.auteur || ""}</div></div>` : doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>`}
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
@@ -5582,11 +5587,17 @@ function getAvailableDocTypes(session, dossierObj){
   const admin = isAdmin(session);
   const eenheid = (dossierObj && dossierObj.eenheid) || "recherche";
   if (eenheid === "ae"){
-    // AE-dossiers hebben vooralsnog één eigen documenttype: de Briefing (titel + secties met
-    // tekst/foto's, plus een optionele externe link). Recherche-documenttypes zijn hier niet
-    // beschikbaar; die blijven exclusief voor Recherche-dossiers (zie hieronder).
+    // AE-dossiers hebben eigen documenttypes: de Briefing (titel + secties met tekst/foto's, plus
+    // een optionele externe link) en de Opdracht (formele opdracht voor een arrestatie/interventie,
+    // die &mdash; anders dan bij de Recherche &mdash; van eender wie kan komen, dus met een vrij
+    // invulbaar "Afkomstig van"-veld i.p.v. een vaste PDK/onderzoeksrechter-keuzelijst; zie
+    // openSimpleDocForm). Recherche-documenttypes zijn hier niet beschikbaar; die blijven exclusief
+    // voor Recherche-dossiers (zie hieronder).
+    const at = toewijzingVoorEenheid(session, "ae");
+    const aeLeiding = !!(at && at.rol === "leiding");
     return [
-      { type: "Briefing", kind: "simple", label: "Briefing", visible: true }
+      { type: "Briefing", kind: "simple", label: "Briefing", visible: true },
+      { type: "Opdracht", kind: "simple", label: "Opdracht &ndash; arrestatie/interventie", visible: admin || aeLeiding }
     ].filter(x => x.visible);
   }
   // Hieronder enkel voor Recherche-documenten, dus de rol/specialisaties van de Recherche-toewijzing
@@ -5652,6 +5663,12 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
   const dossierId = dossierObj.id;
   const existingDocId = existingDoc ? existingDoc.id : null;
   const isEdit = !!existingDoc;
+  // Een Opdracht bij een AE-dossier komt &mdash; anders dan bij de Recherche (altijd PDK/
+  // onderzoeksrechter) &mdash; van eender wie (PDK, onderzoeksrechter, Recherche-leiding, AE-leiding
+  // zelf, ...), dus daar is "Afkomstig van" een vrij invulbaar tekstveld i.p.v. een vaste
+  // keuzelijst, en tonen we (anders dan bij de Recherche) wel een auteur-veld: wie dit hier
+  // geregistreerd heeft.
+  const isAeOpdracht = type === "Opdracht" && dossierObj.eenheid === "ae";
   // Aanwezigen enkel tonen bij de echte verslagen (Algemeen verslag / Bijkomende informatie),
   // niet bij een loutere Melding of een Opdracht van PDK/onderzoeksrechter.
   const toontAanwezigen = type === "Algemeen verslag" || type === "Bijkomende informatie";
@@ -5671,20 +5688,23 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
     datum: (existingDoc && existingDoc.datum) || "",
     tijd: (existingDoc && existingDoc.tijd) || "",
     titel: (existingDoc && existingDoc.titel) || "",
-    afkomstigVan: (existingDoc && existingDoc.afkomstigVan) || "Procureur des Konings",
+    afkomstigVan: (existingDoc && existingDoc.afkomstigVan) || (isAeOpdracht ? "" : "Procureur des Konings"),
     secties: bestaandeSecties,
     aanwezigen: (existingDoc && existingDoc.aanwezigen) || [],
     externLink: (existingDoc && existingDoc.externLink) || ""
   };
 
   function render_(){
-    const afkomstigVeld = type === "Opdracht" ? `
+    const afkomstigVeld = isAeOpdracht ? `
+      <div class="field"><label>Afkomstig van</label>
+        <input id="fAfkomstig" value="${state.afkomstigVan}" placeholder="Bv. PDK, onderzoeksrechter, Recherche-leiding&hellip;">
+      </div>` : (type === "Opdracht" ? `
       <div class="field"><label>Afkomstig van</label>
         <select id="fAfkomstig">
           <option value="Procureur des Konings" ${state.afkomstigVan === "Procureur des Konings" ? "selected" : ""}>Procureur des Konings</option>
           <option value="Onderzoeksrechter" ${state.afkomstigVan === "Onderzoeksrechter" ? "selected" : ""}>Onderzoeksrechter</option>
         </select>
-      </div>` : "";
+      </div>` : "");
     const sectiesHtml = state.secties.map((s, i) => `
       <div class="locblock" data-i="${i}">
         <div class="row"><div class="hint" style="text-transform:uppercase;font-weight:700">Sectie ${i + 1}</div>
@@ -5703,7 +5723,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
 
     modalBody.innerHTML = `
       <div class="modal-head"><h2>${type} ${isEdit ? "bewerken" : "toevoegen"}</h2><button class="modal-close" id="mClose">&times;</button></div>
-      ${type === "Opdracht" ? "" : auteurFieldHtml(session, state.auteur)}
+      ${type === "Opdracht" && !isAeOpdracht ? "" : auteurFieldHtml(session, state.auteur)}
       <div class="row2">
         <div class="field"><label>Datum</label><input class="mono" id="fDatum" value="${state.datum}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
         <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${state.tijd}" placeholder="UU:MM" maxlength="5"></div>
@@ -5728,7 +5748,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
     modalBody.querySelector("#fDatum").addEventListener("input", (e) => { state.datum = fmtDateInput(e.target.value); e.target.value = state.datum; markeerVeldGeldigheid(e.target, state.datum, datumIsGeldig); });
     modalBody.querySelector("#fTijd").addEventListener("input", (e) => { state.tijd = fmtTimeInput(e.target.value); e.target.value = state.tijd; markeerVeldGeldigheid(e.target, state.tijd, tijdIsGeldig); });
     const afkomstigEl = modalBody.querySelector("#fAfkomstig");
-    if (afkomstigEl) afkomstigEl.addEventListener("change", (e) => { state.afkomstigVan = e.target.value; });
+    if (afkomstigEl) afkomstigEl.addEventListener(isAeOpdracht ? "input" : "change", (e) => { state.afkomstigVan = e.target.value; });
     modalBody.querySelector("#fTitel").addEventListener("input", (e) => { state.titel = e.target.value; });
     modalBody.querySelectorAll(".sec-kop").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].kop = e.target.value; }));
     modalBody.querySelectorAll(".sec-postcode").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].postcode = e.target.value; }));
@@ -5738,11 +5758,13 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
     modalBody.querySelectorAll(".loc-remove").forEach(btn => btn.addEventListener("click", () => { state.secties.splice(+btn.dataset.i, 1); render_(); }));
     modalBody.querySelector("#addSecBtn").addEventListener("click", () => { state.secties.push({ kop: "", tekst: "", postcode: "", fotos: [] }); render_(); });
     modalBody.querySelector("#saveSimpleDoc").addEventListener("click", () => {
-      // Bij een Opdracht is er geen "opgesteld door": die komt van de PDK/onderzoeksrechter zelf,
-      // niet van het lid dat ze hier invoert &mdash; dus geen auteur-veld en geen auteur opslaan.
+      // Bij een Recherche-Opdracht is er geen "opgesteld door": die komt van de PDK/onderzoeksrechter
+      // zelf, niet van het lid dat ze hier invoert &mdash; dus geen auteur-veld en geen auteur
+      // opslaan. Bij een AE-Opdracht (isAeOpdracht) komt de opdracht wél van "eender wie" (zie
+      // Afkomstig van), dus daar slaan we wel op wie ze in het portaal geregistreerd heeft.
       if (!datumIsGeldig(state.datum)){ alert("De datum is niet geldig (DD/MM/JJJJ)."); return; }
       if (!tijdIsGeldig(state.tijd)){ alert("Het tijdstip is niet geldig (UU:MM)."); return; }
-      const auteur = type === "Opdracht" ? "" : readAuteur(session);
+      const auteur = (type === "Opdracht" && !isAeOpdracht) ? "" : readAuteur(session);
       const datum = state.datum.trim() || "&ndash;";
       const tijd = state.tijd.trim();
       const titel = state.titel.trim();
