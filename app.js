@@ -1298,6 +1298,16 @@ function sluitMeldingenDropdown(){
     meldingenSluiter = null;
   }
 }
+// Zelfde idee als meldingenOpen/meldingenSluiter hierboven, maar dan voor het kleine menu dat
+// opent bij een klik op de eigen naam rechtsboven ("Profiel aanpassen" / "Wachtwoord wijzigen").
+let wieBenIkMenuOpen = false;
+let wieBenIkMenuSluiter = null;
+function sluitWieBenIkMenu(){
+  if (wieBenIkMenuSluiter){
+    document.removeEventListener("click", wieBenIkMenuSluiter);
+    wieBenIkMenuSluiter = null;
+  }
+}
 const RECHERCHE_OPLEIDING_RUBRIEKEN = [
   { key: "basis", titel: "Basisopleiding rechercheur", type: "basis" },
   { key: "obn", titel: "Opleiding OBN", type: "specialisatie", specialisatie: "OBN" },
@@ -1805,6 +1815,40 @@ function renderMeldingenBel(session){
   }
   return wrap;
 }
+// Eigen naam rechtsboven in de navigatie: een klik opent een klein menu met "Profiel aanpassen"
+// (het persoonlijk profiel, zie openLedenProfielBewerken) en "Wachtwoord wijzigen" (de eigen
+// toegangscode, zie openWijzigCodeModal) &mdash; zelfde dropdown-patroon als het meldingenbelletje.
+function renderWieBenIkMenu(session){
+  sluitWieBenIkMenu();
+  const wrap = el(`<div class="meldingenBel-wrap"></div>`);
+  const btn = el(`<span id="wieBenIk" style="font-size:12px;color:var(--muted2);cursor:pointer;text-decoration:underline" title="Profiel &amp; toegangscode">${session.naam}</span>`);
+  wrap.appendChild(btn);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    wieBenIkMenuOpen = !wieBenIkMenuOpen;
+    renderNav();
+  });
+  if (wieBenIkMenuOpen){
+    const dropdown = el(`<div class="meldingenDropdown" style="width:220px"></div>`);
+    const profielBtn = el(`<button class="meldingenItem"><span>Profiel aanpassen</span></button>`);
+    profielBtn.addEventListener("click", () => { wieBenIkMenuOpen = false; openLedenProfielBewerken(session, session); });
+    const codeBtn = el(`<button class="meldingenItem"><span>Wachtwoord wijzigen</span></button>`);
+    codeBtn.addEventListener("click", () => { wieBenIkMenuOpen = false; openWijzigCodeModal(session); });
+    dropdown.appendChild(profielBtn);
+    dropdown.appendChild(codeBtn);
+    wrap.appendChild(dropdown);
+    setTimeout(() => {
+      wieBenIkMenuSluiter = (e) => {
+        if (!wrap.contains(e.target)){
+          wieBenIkMenuOpen = false;
+          renderNav();
+        }
+      };
+      document.addEventListener("click", wieBenIkMenuSluiter);
+    }, 0);
+  }
+  return wrap;
+}
 function renderNav(){
   const session = getSession();
   const nav = document.getElementById("navlinks");
@@ -1845,10 +1889,9 @@ function renderNav(){
   if (session){
     const who = el(`<div style="display:flex;align-items:center;gap:16px"></div>`);
     who.appendChild(renderMeldingenBel(session));
-    who.appendChild(el(`<span id="wieBenIk" style="font-size:12px;color:var(--muted2);cursor:pointer;text-decoration:underline" title="Mijn toegangscode wijzigen">${session.naam}</span>`));
+    who.appendChild(renderWieBenIkMenu(session));
     who.appendChild(el(`<button class="btn btn-ghost btn-sm" id="logoutBtn">Afmelden</button>`));
     nav.appendChild(who);
-    who.querySelector("#wieBenIk").addEventListener("click", () => openWijzigCodeModal(session));
     who.querySelector("#logoutBtn").addEventListener("click", logout);
   } else {
     const loginBtn = el(`<button class="btn btn-gold btn-sm">Aanmelden</button>`);
@@ -2150,29 +2193,11 @@ function renderLeden(session){
 }
 
 /* ---------------- Persoonlijk profiel ---------------- */
-// Enkele kerncijfers voor op het profiel, volledig berekend uit bestaande data (geen nieuwe
-// velden nodig): aantal documenten waarvan dit lid de auteur is (over alle dossiers/eenheden
-// heen), aantal dossiers waar dit lid als verantwoordelijke op staat, en &mdash; enkel relevant
-// voor een lid met een Recherche-toewijzing &mdash; het aantal opleidingsrubrieken dat behaald is.
-function ledenProfielStatistieken(m){
-  let documenten = 0, dossiersAlsVerantwoordelijke = 0;
-  (db.dossiers || []).forEach(d => {
-    if (d.verantwoordelijke === m.naam) dossiersAlsVerantwoordelijke++;
-    (d.documenten || []).forEach(doc => {
-      const isAuteur = (doc.auteurId !== undefined && doc.auteurId !== null) ? String(doc.auteurId) === String(m.id) : !!doc.auteur && doc.auteur === m.naam;
-      if (isAuteur) documenten++;
-    });
-  });
-  const opleidingenBehaald = toewijzingVoorEenheid(m, "recherche")
-    ? RECHERCHE_OPLEIDING_RUBRIEKEN.filter(r => rechercheOpleidingFase(m, r) === "behaald").length
-    : null;
-  return { documenten, dossiersAlsVerantwoordelijke, opleidingenBehaald };
-}
 // Toont het volledig profiel van een lid: algemene gegevens (foto, naam, dienst(en), callsign(s),
-// status, rol, specialisaties), dienstgegevens (lid sinds, laatst actief), persoonlijke gegevens
-// (verjaardag, bio) en de statistieken hierboven. "Bewerken" (foto/bio/verjaardag) is enkel
-// zichtbaar voor het lid zelf of een admin &mdash; "Lid sinds" blijft bewust een apart,
-// administratief veld, aangepast via Ledenbeheer (zie openMemberForm), niet hier.
+// status, rol, specialisaties), dienstgegevens (lid sinds, laatst actief) en persoonlijke gegevens
+// (verjaardag, bio). "Bewerken" (foto/bio/verjaardag) is enkel zichtbaar voor het lid zelf of een
+// admin &mdash; "Lid sinds" blijft bewust een apart, administratief veld, aangepast via
+// Ledenbeheer (zie openMemberForm), niet hier.
 function openLedenProfiel(m, session){
   const liveM = vindLeefMember(m.id) || m;
   const magBewerken = !!session && (session.id === liveM.id || isAdmin(session));
@@ -2185,7 +2210,6 @@ function openLedenProfiel(m, session){
       </div>
       ${t.specialisaties && t.specialisaties.length ? `<div style="margin-top:8px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="margin:0 6px 4px 0">${s}</span>`).join("")}</div>` : ""}
     </div>`).join("") || `<div class="muted" style="font-size:13px">Geen toewijzingen.</div>`;
-  const stats = ledenProfielStatistieken(liveM);
   openModal(`
     <div class="modal-head"><h2>Profiel</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
@@ -2209,12 +2233,6 @@ function openLedenProfiel(m, session){
       ${liveM.verjaardag ? `<div style="margin-bottom:${liveM.bio ? "10px" : "0"}"><div class="muted" style="font-size:11px">Verjaardag</div><div style="font-weight:700">${liveM.verjaardag}</div></div>` : ""}
       ${liveM.bio ? `<div class="verslag-tekst">${renderOpgemaakteTekst(liveM.bio)}</div>` : ""}
     </div>` : ""}
-    <div class="hint" style="margin-bottom:8px">Statistieken</div>
-    <div class="card" style="display:flex;gap:24px;flex-wrap:wrap">
-      <div><div class="muted" style="font-size:11px">Documenten geschreven</div><div style="font-weight:700;font-size:18px">${stats.documenten}</div></div>
-      <div><div class="muted" style="font-size:11px">Dossiers als verantwoordelijke</div><div style="font-weight:700;font-size:18px">${stats.dossiersAlsVerantwoordelijke}</div></div>
-      ${stats.opleidingenBehaald !== null ? `<div><div class="muted" style="font-size:11px">Opleidingsrubrieken behaald</div><div style="font-weight:700;font-size:18px">${stats.opleidingenBehaald}</div></div>` : ""}
-    </div>
   `, true, { geenWijzigingen: true });
   wireAvatars(document.getElementById("modal-root"));
   document.getElementById("mClose").addEventListener("click", closeModal);
@@ -4334,6 +4352,11 @@ function operationeleKaartTab(eenheidKey, session){
       uitlegWrap.appendChild(row);
     });
   }
+  // Bewust GEEN tekstlabel (postcode) bij elke pin: op deze kaart liggen, anders dan bij de
+  // kaart per dossier, al snel tientallen pins dicht bij elkaar (alle dossiers van een eenheid
+  // samen), en de uit-elkaar-geschoven labels (zie dekonflicteerPinLabels) werden dan onleesbaar
+  // ver van hun eigen pin weggeduwd. De postcode blijft wel meteen zichtbaar via de tooltip
+  // (hover) en staat duidelijk bovenaan het zijpaneel zodra je een pin aanklikt.
   gekend.forEach(pc => {
     const factor = telling[pc] / maxTelling;
     const grootte = Math.round(10 + factor * 22);
@@ -4341,14 +4364,13 @@ function operationeleKaartTab(eenheidKey, session){
     const pin = el(`<div class="map-pin map-pin-clickable" data-pc="${pc}" style="left:${plekken[pc].x * 100}%;top:${plekken[pc].y * 100}%" title="Postcode ${pc} &middot; ${telling[pc]} document(en)">
       <div class="map-pin-inner">
         <div class="map-pin-dot" style="width:${grootte}px;height:${grootte}px;opacity:${opacity}"></div>
-        <div class="map-pin-label">${pc}</div>
       </div>
     </div>`);
     pin.addEventListener("click", () => toonUitleg(pc));
     inner.appendChild(pin);
   });
   if (gekend.length) toonUitleg(gekend[0]);
-  requestAnimationFrame(() => { centreerOpPins(); dekonflicteerPinLabels(inner); });
+  requestAnimationFrame(() => { centreerOpPins(); });
 
   // --- Zoom & pan op de kaart-viewport (zelfde gedrag als de kaart per dossier) ---
   let scale = 1, tx = 0, ty = 0;
