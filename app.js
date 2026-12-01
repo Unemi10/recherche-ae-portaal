@@ -1343,6 +1343,16 @@ function rechercheOpleidingFase(session, rubriek){
   }
   return "theorie-geslaagd";
 }
+// Is de Resultaten-tab voor deze sessie/rubriek op dit moment effectief toegankelijk (zelfde
+// voorwaarde als resultatenKlaar in renderRechercheOpleidingenBlok)? Apart gezet zodat de
+// meldingenbel (zie openstaandeMeldingen, punt 3) nooit doorverwijst naar een "resultaat
+// beschikbaar" dat ondertussen weer op slot zit &mdash; dat gebeurt bijvoorbeeld zodra de
+// herkansingsdatum van een niet-geslaagd examen bereikt is: de fase valt dan terug op "kandidaat"
+// (terug een nieuwe poging wagen is dan het enige relevante), en Resultaten sluit bewust weer af.
+function rechercheResultatenToegankelijk(session, rubriek){
+  const fase = rechercheOpleidingFase(session, rubriek);
+  return fase === "behaald" || fase === "theorie-geslaagd" || fase === "niet-geslaagd-wacht-herkansing";
+}
 // Alle "openstaande taken" voor de ingelogde sessie, gebundeld per rubriek/categorie, voor het
 // meldingenbelletje in de hoofdnavigatie (zie renderMeldingenBel). Dit is bewust een aparte,
 // sessie-brede verzameling i.p.v. enkel de bestaande telbadges (die zitten elk vast op één
@@ -1387,7 +1397,7 @@ function openstaandeMeldingen(session){
     RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
       const rec = opleidingRecord(liveM, r.key);
       const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
-      if (laatste && laatste.gecontroleerdOp && !laatste.kandidaatGezien){
+      if (laatste && laatste.gecontroleerdOp && !laatste.kandidaatGezien && rechercheResultatenToegankelijk(session, r)){
         items.push({
           titel: `${r.titel}: resultaat beschikbaar`,
           aantal: 1,
@@ -3343,7 +3353,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     // relevant. Leiding (magOpleidingenBeheren) ziet alle 3 altijd open, los van de eigen fase, want
     // die moet kunnen beheren ongeacht of ze zelf deze specialisatie al hebben.
     const handleidingKlaar = fase === "behaald" || fase === "theorie-geslaagd";
-    const resultatenKlaar = handleidingKlaar || fase === "niet-geslaagd-wacht-herkansing";
+    const resultatenKlaar = rechercheResultatenToegankelijk(session, actieveRubriek);
     // Praktijkevaluatie is pas relevant zodra de theorie behaald is (zelfde voorwaarde als Handleiding);
     // het aantal kandidaten dat er nog in zit komt, enkel voor Leiding, als telbadge op de tab zelf te
     // staan, zodat dit niet langer "verstopt" zit binnen het Theoretisch-Examen-tabblad.
