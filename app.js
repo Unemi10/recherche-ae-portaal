@@ -1127,14 +1127,19 @@ function comprimeerFoto(file, maxBreedte, kwaliteit){
 // het klaar is (dat ID wordt dan ergens in db.* bijgehouden, bv. in een secties[i].fotos-reeks).
 function uploadFoto(file, session){
   if (!fotosCollectionRef) return Promise.reject(new Error("Geen databaseverbinding."));
-  return comprimeerFoto(file).then(dataUrl => {
-    const id = genereerFotoId();
-    return fotosCollectionRef.doc(id).set({
-      data: dataUrl,
-      doorId: (session && session.id) || null,
-      opTijdstip: new Date().toISOString()
-    }).then(() => id);
-  });
+  return comprimeerFoto(file).then(dataUrl => uploadFotoDataUrl(dataUrl, session));
+}
+// Zelfde opslag als hierboven, maar dan voor een dataURL die al klaar is (bv. het resultaat van de
+// profielfoto-cropper hieronder, die zelf al op canvas bijsnijdt/comprimeert) &mdash; hoeft dus niet
+// nog eens via comprimeerFoto() uit een bestand ingelezen te worden.
+function uploadFotoDataUrl(dataUrl, session){
+  if (!fotosCollectionRef) return Promise.reject(new Error("Geen databaseverbinding."));
+  const id = genereerFotoId();
+  return fotosCollectionRef.doc(id).set({
+    data: dataUrl,
+    doorId: (session && session.id) || null,
+    opTijdstip: new Date().toISOString()
+  }).then(() => id);
 }
 // Verwijdert een foto effectief uit de aparte recherche_fotos-verzameling in Firestore (niet enkel
 // de verwijzing ernaar). Fire-and-forget: de gebruiker hoeft hier niet op te wachten, en als het
@@ -4885,6 +4890,116 @@ function wireAvatars(container){
 // hierboven, dat een hele reeks foto's beheert): toont de huidige profielfoto (klik om te
 // verwijderen) of een "+"-knop om er één te kiezen/uploaden. "state.profielFoto" wordt in place
 // aangepast, net als idsRef bij maakFotoWidget.
+// Laat de gebruiker een net gekozen foto verslepen/in- en uitzoomen binnen een rond kadertje,
+// zodat die zelf bepaalt welk deel van de foto als profielfoto gebruikt wordt (i.p.v. gewoon het
+// midden van de originele foto). Hangt als eigen laag bovenop een eventueel al openstaand
+// formulier (zelfde patroon als openInfoPopup), zodat dat formulier niet verloren gaat. Roept bij
+// "Gebruiken" onBevestigen(dataUrl) aan met het bijgesneden resultaat (een vierkante, al
+// gecomprimeerde JPEG-dataURL, klaar om via uploadFotoDataUrl opgeslagen te worden); bij
+// "Annuleren"/het kruisje gebeurt er niets. "bronUrl" moet een object-URL zijn (zie
+// URL.createObjectURL) &mdash; die wordt hier zelf terug vrijgegeven zodra dit kadertje sluit.
+function openFotoCropper(bronUrl, onBevestigen){
+  const VIEWPORT = 260, OUTPUT = 480, MAX_ZOOM = 4;
+  const overlay = el(`<div class="modal-backdrop" style="z-index:250">
+    <div class="modal" style="max-width:360px">
+      <div class="modal-head"><h2>Foto plaatsen</h2><button class="modal-close" id="cropSluit">&times;</button></div>
+      <div class="hint" style="margin-bottom:12px">Sleep om te verschuiven; gebruik de schuifbalk of scroll om in-/uit te zoomen.</div>
+      <div style="display:flex;justify-content:center;margin-bottom:16px">
+        <div id="cropViewport" style="width:${VIEWPORT}px;height:${VIEWPORT}px;border-radius:50%;overflow:hidden;position:relative;background:#000;cursor:grab;touch-action:none;border:2px solid var(--border2)">
+          <img id="cropImg" src="${bronUrl}" style="position:absolute;left:0;top:0;transform-origin:0 0;user-select:none;pointer-events:none" draggable="false">
+        </div>
+      </div>
+      <input type="range" id="cropZoom" min="0" max="100" value="0" style="width:100%;margin-bottom:16px">
+      <div style="display:flex;gap:10px">
+        <button class="btn btn-ghost" id="cropAnnuleer" style="flex:1;justify-content:center">Annuleren</button>
+        <button class="btn btn-gold" id="cropBevestig" style="flex:1;justify-content:center">Gebruiken</button>
+      </div>
+    </div>
+  </div>`);
+  document.body.appendChild(overlay);
+  const viewport = overlay.querySelector("#cropViewport");
+  const img = overlay.querySelector("#cropImg");
+  const zoomSlider = overlay.querySelector("#cropZoom");
+  function sluiten(){ URL.revokeObjectURL(bronUrl); overlay.remove(); }
+  overlay.querySelector("#cropSluit").addEventListener("click", sluiten);
+  overlay.querySelector("#cropAnnuleer").addEventListener("click", sluiten);
+
+  let baseScale = 1, zoom = 1, offsetX = 0, offsetY = 0, natW = 0, natH = 0;
+  // Zorgt dat de afbeelding altijd het volledige rondje blijft bedekken (geen lege randen), door
+  // de verschuiving te begrenzen tot wat op de huidige zoomgraad nog mogelijk is.
+  function klem(){
+    const w = natW * baseScale * zoom, h = natH * baseScale * zoom;
+    const minX = Math.min(0, VIEWPORT - w), minY = Math.min(0, VIEWPORT - h);
+    offsetX = Math.max(minX, Math.min(0, offsetX));
+    offsetY = Math.max(minY, Math.min(0, offsetY));
+  }
+  function toepassen(){
+    klem();
+    const schaal = baseScale * zoom;
+    img.style.width = (natW * schaal) + "px";
+    img.style.height = (natH * schaal) + "px";
+    img.style.transform = `translate(${offsetX}px, ${offsetY}px)`;
+  }
+  // Zoomt in/uit met het gegeven ankerpunt (standaard het midden van het rondje) dat op zijn plek
+  // blijft staan &mdash; zelfde idee als zoomAt() bij de dossierkaart, maar dan voor dit kadertje.
+  function zetZoom(nieuweZoom, ankerX, ankerY){
+    if (ankerX === undefined){ ankerX = VIEWPORT / 2; ankerY = VIEWPORT / 2; }
+    const oudeSchaal = baseScale * zoom;
+    const imgX = (ankerX - offsetX) / oudeSchaal, imgY = (ankerY - offsetY) / oudeSchaal;
+    zoom = Math.max(1, Math.min(MAX_ZOOM, nieuweZoom));
+    const nieuweSchaal = baseScale * zoom;
+    offsetX = ankerX - imgX * nieuweSchaal;
+    offsetY = ankerY - imgY * nieuweSchaal;
+    zoomSlider.value = String(Math.round(((zoom - 1) / (MAX_ZOOM - 1)) * 100));
+    toepassen();
+  }
+  img.addEventListener("load", () => {
+    natW = img.naturalWidth; natH = img.naturalHeight;
+    baseScale = Math.max(VIEWPORT / natW, VIEWPORT / natH);
+    zoom = 1;
+    offsetX = (VIEWPORT - natW * baseScale) / 2;
+    offsetY = (VIEWPORT - natH * baseScale) / 2;
+    toepassen();
+  });
+  zoomSlider.addEventListener("input", () => {
+    const t = Number(zoomSlider.value) / 100;
+    zetZoom(1 + t * (MAX_ZOOM - 1));
+  });
+  viewport.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    zetZoom(zoom * factor, e.clientX - rect.left, e.clientY - rect.top);
+  }, { passive: false });
+  let slepen = false, startX = 0, startY = 0, startOffX = 0, startOffY = 0;
+  viewport.addEventListener("pointerdown", (e) => {
+    slepen = true;
+    startX = e.clientX; startY = e.clientY; startOffX = offsetX; startOffY = offsetY;
+    viewport.style.cursor = "grabbing";
+    viewport.setPointerCapture(e.pointerId);
+  });
+  viewport.addEventListener("pointermove", (e) => {
+    if (!slepen) return;
+    offsetX = startOffX + (e.clientX - startX);
+    offsetY = startOffY + (e.clientY - startY);
+    toepassen();
+  });
+  function stopSlepen(){ slepen = false; viewport.style.cursor = "grab"; }
+  viewport.addEventListener("pointerup", stopSlepen);
+  viewport.addEventListener("pointercancel", stopSlepen);
+
+  overlay.querySelector("#cropBevestig").addEventListener("click", () => {
+    const schaal = baseScale * zoom;
+    const srcX = Math.max(0, -offsetX / schaal), srcY = Math.max(0, -offsetY / schaal);
+    const srcW = Math.min(VIEWPORT / schaal, natW - srcX), srcH = Math.min(VIEWPORT / schaal, natH - srcY);
+    const canvas = document.createElement("canvas");
+    canvas.width = OUTPUT; canvas.height = OUTPUT;
+    canvas.getContext("2d").drawImage(img, srcX, srcY, srcW, srcH, 0, 0, OUTPUT, OUTPUT);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    sluiten();
+    onBevestigen(dataUrl);
+  });
+}
 function maakProfielFotoWidget(container, state, session){
   function tekenen(){
     container.innerHTML = "";
@@ -4904,11 +5019,18 @@ function maakProfielFotoWidget(container, state, session){
         input.addEventListener("change", () => {
           const file = input.files[0];
           if (!file) return;
-          thumb.textContent = "…";
-          uploadFoto(file, session).then(id => { state.profielFoto = id; tekenen(); }).catch(err => {
-            console.error("Foto uploaden mislukt:", err);
-            alert("Foto uploaden mislukt. Controleer je internetverbinding en probeer opnieuw.");
-            thumb.textContent = "+";
+          if (!file.type || !file.type.startsWith("image/")){ alert("Kies een afbeeldingsbestand."); return; }
+          // Eerst laten verslepen/in-uitzoomen binnen een rond kadertje (openFotoCropper), zodat het
+          // lid zelf bepaalt welk deel van de foto als profielfoto gebruikt wordt; pas het resultaat
+          // daarvan wordt effectief geüpload (dus niet de volledige, ongesneden foto).
+          const objectUrl = URL.createObjectURL(file);
+          openFotoCropper(objectUrl, (dataUrl) => {
+            thumb.textContent = "…";
+            uploadFotoDataUrl(dataUrl, session).then(id => { state.profielFoto = id; tekenen(); }).catch(err => {
+              console.error("Foto uploaden mislukt:", err);
+              alert("Foto uploaden mislukt. Controleer je internetverbinding en probeer opnieuw.");
+              thumb.textContent = "+";
+            });
           });
         });
         input.click();
