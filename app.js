@@ -583,8 +583,8 @@ function magAanvullingBewerken(aanvulling, doc, session, dossierEenheid){
   return !!aanvulling.auteur && aanvulling.auteur === session.naam;
 }
 // Wie mag een NIEUWE aanvulling toevoegen bij dit document? Admin, leiding van de eigen eenheid en
-// de auteur van het document zelf mogen dat altijd. Bij een Algemeen verslag of Bijkomende
-// informatie mag daarnaast eender welk ingelogd lid aanvullen &mdash; dat zijn de "open"
+// de auteur van het document zelf mogen dat altijd. Bij een Algemeen verslag, Bijkomende
+// informatie of Briefing mag daarnaast eender welk ingelogd lid aanvullen &mdash; dat zijn de "open"
 // verslagtypes. Bij een specialisatieverslag (OBN/CSI/GO) mag een lid enkel aanvullen als het ook
 // effectief die specialisatie/rol heeft. Bij Beschikbare resultaten, TAP-dossier en
 // Bijstandsaanvraag blijft het beperkt tot admin/leiding/auteur: dat zijn de "officiële"
@@ -592,7 +592,7 @@ function magAanvullingBewerken(aanvulling, doc, session, dossierEenheid){
 function magAanvullingToevoegen(doc, session, dossierEenheid){
   if (!session) return false;
   if (magDocBewerken(doc, session, dossierEenheid)) return true;
-  if (doc.type === "Algemeen verslag" || doc.type === "Bijkomende informatie") return true;
+  if (doc.type === "Algemeen verslag" || doc.type === "Bijkomende informatie" || doc.type === "Briefing") return true;
   if (doc.specialisatie) return ((toewijzingVoorEenheid(session, "recherche") || {}).specialisaties || []).includes(doc.specialisatie);
   return false;
 }
@@ -4093,10 +4093,9 @@ function dossierKaartTab(d, session){
   return wrap;
 }
 function dossierOverzichtTijdlijn(d, session){
-  // AE-integratie: de AE krijgt op termijn een eigen documentenopzet (nog door de AE-leiding aan
-  // te leveren), die niet past bij de Recherche-documenttypes (OBN/CSI/GO-verslagen,
-  // Bijstandsaanvragen, TAP-dossier, ...). Tot dan tonen we hier enkel een placeholder i.p.v. de
-  // Recherche-documentenwerking &mdash; Samenvatting, Takenlijst en Kaart blijven wel gewoon werken.
+  // AE-dossiers hebben hun eigen documenttype "Briefing" (zie getAvailableDocTypes), los van de
+  // Recherche-documenttypes (OBN/CSI/GO-verslagen, Bijstandsaanvragen, TAP-dossier, ...). De
+  // tijdlijn zelf (dossierTijdlijn) is generiek en werkt voor beide eenheden.
   const isAE = (d.eenheid || "recherche") === "ae";
   const wrap = el(`<div>
     <div class="row" style="margin-bottom:0">
@@ -4116,17 +4115,12 @@ function dossierOverzichtTijdlijn(d, session){
         ${isAE ? `
         <div class="row" style="margin-bottom:16px"><div class="section-title" style="margin:0">Documenten</div></div>
         ${ontvangenBijstandHtml(d)}
-        <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel))">
-          <span class="chip chip-gold">Work in progress</span>
-          <div class="muted" style="font-size:12px;margin-top:10px">De documentenwerking voor AE-dossiers volgt later, met een eigen opzet afgestemd op AE-Tactisch/AE-Interventie &mdash; de Recherche-documenttypes zijn hier bewust niet beschikbaar. Ontvangen bijstandsaanvragen van de Recherche staan wel al hierboven.</div>
-        </div>
-        ` : `
+        ` : ""}
         <div class="row" style="margin-bottom:16px">
           <div class="section-title" style="margin:0">Chronologisch verloop</div>
           ${session ? `<button class="btn btn-gold btn-sm" id="addDocBtn">+ Document toevoegen</button>` : ""}
         </div>
         <div id="tijdlijnEmbed" class="tijdlijn-scroll-box"></div>
-        `}
       </div>
       <div style="flex:1;min-width:220px">${dossierKaartCompactHtml(d)}</div>
     </div>
@@ -4550,7 +4544,8 @@ const DISCORD_TYPE_EMOJI = {
   "Verhoor-verslag": "🗣️",
   "Beschikbare resultaten": "📊",
   "TAP-dossier": "📞",
-  "Bijstandsaanvraag": "🆘"
+  "Bijstandsaanvraag": "🆘",
+  "Briefing": "🗒️"
 };
 // Escaped Discord-opmaaktekens (*, _, ~, `) in vrije tekst, zodat een titel of aanvulling die
 // toevallig zo'n teken bevat de opmaak van de melding hieronder niet doorbreekt.
@@ -4593,6 +4588,7 @@ function docTypeChipClass(type){
   if (type && type.indexOf("Resultaat") === 0) return "chip-open";
   if (type === "Beschikbare resultaten") return "chip-open";
   if (type === "Opdracht") return "chip-gold";
+  if (type === "Briefing") return "chip-type";
   if (type === "Melding") return "chip-status-open";
   if (type === "Algemeen verslag") return "chip-muted-light";
   if (type === "Bijkomende informatie") return "chip-muted-light";
@@ -4900,12 +4896,13 @@ function justitieBadgeSvg(){
 function pvHeadHtml(doc, dossierObj, extraBadgeHtml){
   const isOpdracht = doc.type === "Opdracht";
   const ref = ((dossierObj && dossierObj.naam) || "").toUpperCase() + (doc.id ? " &middot; " + String(doc.id).toUpperCase() : "");
+  const eenheidLabel = (dossierObj && dossierObj.eenheid) === "ae" ? "AE" : "Recherche";
   return `
     <div class="pv-head">
       <div class="pv-head-row">
         <img src="${new URL("assets/logo.png", location.href).href}" alt="" class="pv-logo">
         <div style="flex:1">
-          <div class="pv-eyebrow">Recherche &middot; BelgiëPD</div>
+          <div class="pv-eyebrow">${eenheidLabel} &middot; BelgiëPD</div>
           <h3>${doc.type.toUpperCase()}${extraBadgeHtml || ""}</h3>
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
@@ -5407,7 +5404,7 @@ function docExportHtml(doc, dossierObj){
   // generieke/legacy documenten (enkel titel + link)
   return `
     <div class="pv-doc export-doc">
-      <div class="pv-head"><div class="pv-head-row"><div style="flex:1"><div class="pv-eyebrow">Recherche &middot; BelgiëPD</div><h3>${doc.type.toUpperCase()}</h3></div></div></div>
+      <div class="pv-head"><div class="pv-head-row"><div style="flex:1"><div class="pv-eyebrow">${(dossierObj && dossierObj.eenheid) === "ae" ? "AE" : "Recherche"} &middot; BelgiëPD</div><h3>${doc.type.toUpperCase()}</h3></div></div></div>
       <div class="pv-body">
         <div style="font-size:13px;margin-bottom:10px">${doc.titel || ""}</div>
         <div class="muted" style="font-size:12px">${datumTijdHtml(doc)} &middot; ${doc.auteur || ""}</div>
@@ -5471,7 +5468,7 @@ function genereerDossierExportHtml(d, session){
     <div class="export-dossierhead">
       <img src="${logoUrl}" alt="">
       <div>
-        <div class="pv-eyebrow">Recherche &middot; BelgiëPD &middot; Volledig dossier-export</div>
+        <div class="pv-eyebrow">${(d.eenheid || "recherche") === "ae" ? "AE" : "Recherche"} &middot; BelgiëPD &middot; Volledig dossier-export</div>
         <h2 style="margin:2px 0 0">${d.naam}</h2>
       </div>
     </div>
@@ -5547,7 +5544,7 @@ function genereerDocumentExportHtml(doc, dossierObj){
     <div class="export-dossierhead">
       <img src="${logoUrl}" alt="">
       <div>
-        <div class="pv-eyebrow">Recherche &middot; BelgiëPD &middot; Document-export</div>
+        <div class="pv-eyebrow">${(dossierObj.eenheid || "recherche") === "ae" ? "AE" : "Recherche"} &middot; BelgiëPD &middot; Document-export</div>
         <h2 style="margin:2px 0 0">${doc.type}</h2>
       </div>
     </div>
@@ -5575,13 +5572,22 @@ function exporteerDocumentAlsPdf(doc, dossierObj){
 }
 
 /* ---------------- document toevoegen: type kiezen ---------------- */
-const SIMPLE_DOC_TYPES = ["Melding", "Algemeen verslag", "Bijkomende informatie", "Opdracht"];
+const SIMPLE_DOC_TYPES = ["Melding", "Algemeen verslag", "Bijkomende informatie", "Opdracht", "Briefing"];
 const VERSLAG_DOC_TYPES = ["OBN-verslag", "CSI-verslag", "GO-verslag"];
 
-// Bepaalt, in vaste volgorde, welke documenttypes deze gebruiker mag kiezen.
-function getAvailableDocTypes(session){
+// Bepaalt, in vaste volgorde, welke documenttypes deze gebruiker mag kiezen voor dit dossier.
+function getAvailableDocTypes(session, dossierObj){
   const admin = isAdmin(session);
-  // Dit geldt enkel voor Recherche-documenten, dus de rol/specialisaties van de Recherche-toewijzing
+  const eenheid = (dossierObj && dossierObj.eenheid) || "recherche";
+  if (eenheid === "ae"){
+    // AE-dossiers hebben vooralsnog één eigen documenttype: de Briefing (titel + secties met
+    // tekst/foto's, plus een optionele externe link). Recherche-documenttypes zijn hier niet
+    // beschikbaar; die blijven exclusief voor Recherche-dossiers (zie hieronder).
+    return [
+      { type: "Briefing", kind: "simple", label: "Briefing", visible: true }
+    ].filter(x => x.visible);
+  }
+  // Hieronder enkel voor Recherche-documenten, dus de rol/specialisaties van de Recherche-toewijzing
   // van deze sessie (een lid dat ook AE-toewijzingen heeft, telt hier enkel mee via zijn Recherche-kant).
   const rt = toewijzingVoorEenheid(session, "recherche");
   const leiding = !!(rt && rt.rol === "leiding");
@@ -5603,7 +5609,7 @@ function getAvailableDocTypes(session){
 }
 
 function openDocTypePicker(dossierObj, session){
-  const options = getAvailableDocTypes(session);
+  const options = getAvailableDocTypes(session, dossierObj);
   openModal(`
     <div class="modal-head"><h2>Document toevoegen</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="hint" style="margin-bottom:14px">Kies het type document</div>
@@ -5651,6 +5657,10 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
   // dit ook op de dossierkaart verschijnt &mdash; niet bij een Opdracht (die komt van PDK/
   // onderzoeksrechter en heeft geen eigen locatie).
   const toontPostcode = type === "Melding" || type === "Algemeen verslag" || type === "Bijkomende informatie";
+  // Een optionele externe link (bv. naar een briefing-PowerPoint) enkel bij Briefing, naast de
+  // native secties-opbouw hieronder &mdash; zelfde "externLink"-veld als bij Beschikbare resultaten/
+  // TAP-dossier/Bijstandsaanvraag, zodat de detailweergave (linkLine) dit automatisch oppikt.
+  const toontExternLink = type === "Briefing";
   const bestaandeSecties = existingDoc && existingDoc.secties && existingDoc.secties.length
     ? existingDoc.secties.map(s => ({ kop: s.kop || "", tekst: s.tekst || "", postcode: s.postcode || "", fotos: (s.fotos || []).slice() }))
     : [{ kop: "", tekst: (existingDoc && existingDoc.inhoud) || "", postcode: "", fotos: [] }];
@@ -5661,7 +5671,8 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
     titel: (existingDoc && existingDoc.titel) || "",
     afkomstigVan: (existingDoc && existingDoc.afkomstigVan) || "Procureur des Konings",
     secties: bestaandeSecties,
-    aanwezigen: (existingDoc && existingDoc.aanwezigen) || []
+    aanwezigen: (existingDoc && existingDoc.aanwezigen) || [],
+    externLink: (existingDoc && existingDoc.externLink) || ""
   };
 
   function render_(){
@@ -5700,6 +5711,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
       <div id="sectiesWrap">${sectiesHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
       ${toontAanwezigen ? aanwezigenFieldHtml(state.aanwezigen, dossierObj.eenheid) : ""}
+      ${toontExternLink ? `<div class="field"><label>Externe link (optioneel)</label><input id="fLink" value="${state.externLink}" placeholder="https://..."></div>` : ""}
       <button class="btn btn-gold" id="saveSimpleDoc" style="width:100%;justify-content:center;margin-top:14px">${isEdit ? "Wijzigingen opslaan" : "Opslaan in dossier " + dossierObj.naam}</button>
     `;
     wireEvents();
@@ -5708,6 +5720,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
   function wireEvents(){
     modalBody.querySelector("#mClose").addEventListener("click", closeModal);
     if (toontAanwezigen) wireAanwezigenPills(modalBody, state);
+    if (modalBody.querySelector("#fLink")) modalBody.querySelector("#fLink").addEventListener("input", (e) => { state.externLink = e.target.value; });
     const fAuteurEl = modalBody.querySelector("#fAuteur");
     if (fAuteurEl && isAdmin(session)) fAuteurEl.addEventListener("input", (e) => { state.auteur = e.target.value; });
     modalBody.querySelector("#fDatum").addEventListener("input", (e) => { state.datum = fmtDateInput(e.target.value); e.target.value = state.datum; markeerVeldGeldigheid(e.target, state.datum, datumIsGeldig); });
@@ -5732,6 +5745,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
       const tijd = state.tijd.trim();
       const titel = state.titel.trim();
       const afkomstigVan = type === "Opdracht" ? state.afkomstigVan : undefined;
+      const externLink = toontExternLink ? state.externLink.trim() : undefined;
       const secties = state.secties.map(s => ({ kop: s.kop.trim(), tekst: s.tekst.trim(), postcode: (s.postcode || "").trim(), fotos: s.fotos || [] })).filter(s => s.kop || s.tekst || s.postcode || s.fotos.length);
       if (isEdit){
         const live = vindLeefDoc(dossierId, existingDocId);
@@ -5742,12 +5756,14 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
         liveDoc.aanwezigen = state.aanwezigen;
         delete liveDoc.inhoud;
         if (afkomstigVan !== undefined) liveDoc.afkomstigVan = afkomstigVan;
+        if (externLink !== undefined) liveDoc.externLink = externLink;
         logActiviteit(session, `${type} bewerkt`, live.dossierObj.naam);
       } else {
         const liveDossierObj = vindLeefDossier(dossierId);
         if (!liveDossierObj){ alert("Dit dossier bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
         const newDoc = { id: "d" + (db.nextDocId++), type, auteur, auteurId: session.id, datum, tijd, titel, secties: secties.length ? secties : [{ kop: "", tekst: "", postcode: "", fotos: [] }], aanwezigen: state.aanwezigen, gezienDoor: [session.id] };
         if (afkomstigVan !== undefined) newDoc.afkomstigVan = afkomstigVan;
+        if (externLink !== undefined) newDoc.externLink = externLink;
         liveDossierObj.documenten.push(newDoc);
         logActiviteit(session, `${type} toegevoegd`, liveDossierObj.naam);
       }
@@ -6963,6 +6979,7 @@ function computeDocKindStats(dossierId, eenheidKey){
     "Verslagen (OBN, CSI en GO)": 0,
     "Opdrachten parket/onderzoeksrechter": 0,
     "Bijstandsaanvragen": 0,
+    "Briefings": 0,
     "Beschikbare resultaten & TAP-dossier": 0
   };
   const dossiersVanDezeEenheid = dossiersVanEenheid(eenheidKey);
@@ -6973,6 +6990,7 @@ function computeDocKindStats(dossierId, eenheidKey){
     else if (doc.type === "OBN-verslag" || doc.type === "CSI-verslag" || doc.type === "GO-verslag") tellingen["Verslagen (OBN, CSI en GO)"]++;
     else if (doc.type === "Opdracht") tellingen["Opdrachten parket/onderzoeksrechter"]++;
     else if (doc.type === "Bijstandsaanvraag") tellingen["Bijstandsaanvragen"]++;
+    else if (doc.type === "Briefing") tellingen["Briefings"]++;
     else tellingen["Beschikbare resultaten & TAP-dossier"]++;
   }));
   return tellingen;
