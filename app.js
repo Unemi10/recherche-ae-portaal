@@ -264,6 +264,11 @@ function migrateDb(data){
     // RECHERCHE_OPLEIDING_RUBRIEKEN. Leeg object; de eigenlijke rubriek-subvelden worden lazy
     // aangemaakt (zie opleidingRecord) zodra een leidinggevende voor dit lid iets registreert.
     if (!m.opleidingen) m.opleidingen = {};
+    // Migratie: de praktijkevaluatie-status "gestart" viel in de praktijk niet te onderscheiden van
+    // "lopende" &mdash; beide statussen worden hier samengevoegd tot "lopende" (zie PRAKTIJK_STATUS_LABEL).
+    Object.values(m.opleidingen).forEach(rec => {
+      if (rec && rec.praktijk && rec.praktijk.status === "gestart") rec.praktijk.status = "lopende";
+    });
   });
   if (!data.opleidingHandleidingen) data.opleidingHandleidingen = {};
   // Migratie: een handleiding was vroeger één platte tekst (string); wordt nu, net als een
@@ -1357,10 +1362,12 @@ function openstaandeMeldingen(session){
       });
     });
     // 2) Praktijkevaluatie (specialisaties) / rechtstreekse toekenning (basisopleiding): kandidaten
-    // die de theorie al gehaald hebben en nog wachten op de volgende stap (zie
-    // praktijkKandidatenVoorRubriek, dezelfde telling als de subtab-badges).
+    // die de theorie al gehaald hebben en nog wachten op een actie van Leiding (zie
+    // praktijkActieNodigVoorRubriek) &mdash; een kandidaat waarvan de praktijkevaluatie al "lopende" is,
+    // wordt al opgevolgd en hoeft niet voortdurend in de meldingenbel te blijven staan. De subtab-
+    // telbadge zelf (zie renderRechercheOpleidingenBlok) blijft wel het volledige aantal tonen.
     RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
-      const n = praktijkKandidatenVoorRubriek(r).length;
+      const n = praktijkActieNodigVoorRubriek(r).length;
       if (n) items.push({
         titel: r.type === "specialisatie" ? `${r.titel}: praktijkevaluatie` : `${r.titel}: klaar voor toekenning`,
         aantal: n,
@@ -2778,8 +2785,18 @@ function openExamenControleForm(rubriek, memberId, pogingId){
   });
 }
 // Praktijkstatus-labels (zie opleidingRecord().praktijk.status), gebruikt in zowel het
-// Leiding-beheerscherm hieronder als de latere opleidingshistoriek (fase 5).
-const PRAKTIJK_STATUS_LABEL = { gestart: "Gestart", lopende: "Lopende", geslaagd: "Geslaagd", "niet-geslaagd": "Niet geslaagd" };
+// Leiding-beheerscherm hieronder als de latere opleidingshistoriek (fase 5). "Gestart" en "Lopende"
+// waren in de praktijk niet te onderscheiden en zijn samengevoegd tot enkel "Lopende" (zie migratie
+// hierboven bij de leden-normalisatie).
+const PRAKTIJK_STATUS_LABEL = { lopende: "Lopende", geslaagd: "Geslaagd", "niet-geslaagd": "Niet geslaagd" };
+// Kleur voor de eindstatus van een praktijkevaluatie, zoals elders al gebruikt voor het
+// theoretisch examen (geslaagd = groen, niet geslaagd = rood). "Lopende" (of geen status) krijgt
+// bewust geen kleur &mdash; dat is geen eindstatus.
+function praktijkStatusKleur(status){
+  if (status === "geslaagd") return "var(--green)";
+  if (status === "niet-geslaagd") return "#e05f5f";
+  return "inherit";
+}
 // Is de theorie voor dit lid (effectief, los van de sessie/viewer) geslaagd? Kijkt naar de laatst
 // gecontroleerde poging &mdash; zodra die geslaagd is, blijft dat zo (er komen geen nieuwe pogingen meer
 // bij zolang de kandidaat in de fase "theorie-geslaagd" zit, zie rechercheOpleidingFase).
@@ -2822,6 +2839,16 @@ function praktijkKandidatenVoorRubriek(rubriek){
     return theorieGeslaagdVoorLid(m, rubriek) && !rec.toegekendOp;
   });
 }
+// Zelfde lijst, maar enkel de kandidaten die nog echt actie vragen van Leiding: nog niet gestart,
+// geslaagd (specialisatie toekennen) of niet geslaagd (herbeoordelen). Een praktijkevaluatie die
+// "lopende" is, wordt al opgevolgd en hoeft niet voortdurend in de meldingenbel te blijven staan
+// (zie openstaandeMeldingen) &mdash; de subtab-telbadge zelf blijft wel het volledige aantal tonen.
+function praktijkActieNodigVoorRubriek(rubriek){
+  return praktijkKandidatenVoorRubriek(rubriek).filter(m => {
+    const rec = opleidingRecord(m, rubriek.key);
+    return rec.praktijk.status !== "lopende";
+  });
+}
 // Praktijkevaluatie-beheer voor Leiding: eigen tabblad (zie renderRechercheOpleidingenBlok), los van
 // het Theoretisch Examen, want dit is een duidelijk aparte stap die pas relevant wordt nadat de
 // theorie al bevestigd is. Toont alle kandidaten die de theorie al gehaald hebben en nog niet de
@@ -2840,7 +2867,7 @@ function renderPraktijkEvaluatie(rubriek){
     const kaart = el(`
       <div class="card" style="margin-bottom:12px">
         <div class="row" style="margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">
-          <div style="font-weight:700">${escapeHtml(m.naam)}</div>
+          <div style="font-weight:700">${escapeHtml(m.naam)} ${rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd" ? `<span style="font-weight:700;color:${praktijkStatusKleur(rec.praktijk.status)}">&middot; ${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</span>` : ""}</div>
           <button class="btn btn-gold btn-sm" style="display:${rec.praktijk.status === "geslaagd" ? "inline-flex" : "none"}">Specialisatie toekennen</button>
         </div>
         <div class="field" style="max-width:220px;margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">
@@ -3157,7 +3184,7 @@ function renderOpleidingsHistoriek(session){
         const rec = m.opleidingen[rubriek.key];
         const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
         const resultaatLabel = !laatste ? "&mdash;" : (!laatste.gecontroleerdOp ? "In behandeling" : (laatste.geslaagd ? "Geslaagd" : "Niet geslaagd"));
-        const praktijkLabel = (rec.praktijk && rec.praktijk.status) ? `${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}${rec.praktijk.datum ? " (" + rec.praktijk.datum + ")" : ""}` : "&mdash;";
+        const praktijkLabel = (rec.praktijk && rec.praktijk.status) ? `<span style="color:${praktijkStatusKleur(rec.praktijk.status)}">${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</span>${rec.praktijk.datum ? " (" + rec.praktijk.datum + ")" : ""}` : "&mdash;";
         const row = el(`<tr>
           <td style="font-weight:600">${escapeHtml(m.naam)}</td>
           <td>${laatste ? laatste.afgelegdOp : "&mdash;"}</td>
@@ -3231,12 +3258,20 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     // daarom enkel voor de specialisatie-rubrieken (OBN/CSI/GO). Voor de basisopleiding gebeurt de
     // toekenning rechtstreeks vanuit het Theoretisch-Examen-tabblad (zie renderExamenVragenBeheer).
     const praktijkAantal = (kanBeheren && actieveRubriek.type === "specialisatie") ? praktijkKandidatenVoorRubriek(actieveRubriek).length : 0;
-    const subtabs = [
-      { key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren },
-      { key: "handleiding", label: "Opleiding / Handleiding", open: handleidingKlaar || kanBeheren },
-      { key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren }
-    ];
-    if (actieveRubriek.type === "specialisatie"){
+    const subtabs = [];
+    // Voor Leiding blijven alle tabbladen altijd zichtbaar (die moet alles kunnen beheren/nakijken,
+    // los van de eigen fase). Voor een kandidaat/lid verdwijnt "Theoretisch Examen" volledig (i.p.v.
+    // enkel op slot) zodra de theorie al geslaagd is &mdash; dat tabblad heeft dan niets meer te melden
+    // en het resultaat staat sowieso al bij "Resultaten".
+    if (kanBeheren || fase !== "theorie-geslaagd" && fase !== "behaald"){
+      subtabs.push({ key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren });
+    }
+    subtabs.push({ key: "handleiding", label: "Opleiding / Handleiding", open: handleidingKlaar || kanBeheren });
+    subtabs.push({ key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren });
+    // Zelfde redenering voor "Praktijkevaluatie": zodra de rubriek effectief behaald is (toegekend),
+    // heeft dit tabblad voor de kandidaat zelf niets meer te doen &mdash; het praktijkresultaat komt dan
+    // mee te staan bij "Resultaten" (zie hieronder) zodat het raadpleegbaar blijft.
+    if (actieveRubriek.type === "specialisatie" && (kanBeheren || fase !== "behaald")){
       subtabs.push({ key: "praktijk", label: "Praktijkevaluatie" + (praktijkAantal ? ` (${praktijkAantal})` : ""), open: handleidingKlaar || kanBeheren });
     }
     if (!view.opleidingSubtab || !subtabs.some(t => t.key === view.opleidingSubtab)){
@@ -3339,6 +3374,21 @@ function renderRechercheOpleidingenBlok(session, metDivider){
             </div>
           `);
           content.appendChild(resultaatHtml);
+          // Zodra de rubriek behaald is, verdwijnt het aparte Praktijkevaluatie-tabblad voor de
+          // kandidaat (zie subtabs hierboven) &mdash; het praktijkresultaat blijft dan hier bij
+          // Resultaten raadpleegbaar, met dezelfde groen/rood-kleuring als de eindstatus.
+          if (actieveRubriek.type === "specialisatie" && fase === "behaald" && rec.praktijk && rec.praktijk.status){
+            content.appendChild(el(`
+              <div class="card" style="margin-top:14px">
+                <div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:10px">Praktijkevaluatie</div>
+                <div style="display:flex;gap:24px;flex-wrap:wrap">
+                  <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${praktijkStatusKleur(rec.praktijk.status)}">${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</div></div>
+                  <div><div class="muted" style="font-size:11px">Datum</div><div style="font-weight:700;font-size:16px">${rec.praktijk.datum || "&mdash;"}</div></div>
+                  <div><div class="muted" style="font-size:11px">Evaluator</div><div style="font-weight:700;font-size:16px">${escapeHtml(rec.praktijk.evaluator || "")}</div></div>
+                </div>
+              </div>
+            `));
+          }
           if (!kanBeheren && !laatste.kandidaatGezien){
             // Blijft nog even in de set staan na het opslaan: DB.save triggert enkele ms later een
             // automatische re-render (via onSnapshot) met de nu al opgeslagen kandidaatGezien=true,
@@ -3363,7 +3413,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
         content.appendChild(el(`
           <div class="card">
             <div style="display:flex;gap:24px;flex-wrap:wrap">
-              <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px">${status ? PRAKTIJK_STATUS_LABEL[status] : "Nog niet gestart"}</div></div>
+              <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${praktijkStatusKleur(status)}">${status ? PRAKTIJK_STATUS_LABEL[status] : "Nog niet gestart"}</div></div>
               ${status ? `<div><div class="muted" style="font-size:11px">Datum</div><div style="font-weight:700;font-size:16px">${rec.praktijk.datum || "&mdash;"}</div></div>` : ""}
               ${status ? `<div><div class="muted" style="font-size:11px">Evaluator</div><div style="font-weight:700;font-size:16px">${escapeHtml(rec.praktijk.evaluator || "")}</div></div>` : ""}
             </div>
