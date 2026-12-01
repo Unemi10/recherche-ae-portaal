@@ -163,6 +163,11 @@ function seedData(){
         omschrijving: "Interne opleiding voor nieuwe rechercheurs in opleiding: opbouw van een verhoor, cautieplicht en verslaggeving.",
         organisator: "Dex", dossierId: null, aangemaaktDoor: "Dex", aangemaaktOp: "25/11/2026" }
     ],
+    // Mededelingen: korte, informatieve berichten van leiding/hoofdrechercheur (nieuwe richtlijn,
+    // aankondiging,...) zonder dat er per se een datum/aanwezigheid bij hoort — zie
+    // renderMededelingen. Optioneel te koppelen aan een agendapunt (gekoppeldAgendaId) voor
+    // wanneer het wél om een moment met aanwezigheidsregistratie gaat (bv. een opleiding).
+    mededelingen: [],
     // Handleidingtekst per opleidingsrubriek (zie RECHERCHE_OPLEIDING_RUBRIEKEN) &mdash; één gedeelde
     // tekst voor iedereen, door Leiding bewerkt, enkel raadpleegbaar als naslagwerk ná het behalen
     // van de rubriek (zie renderRechercheOpleidingenBlok).
@@ -329,6 +334,7 @@ function migrateDb(data){
   if (data.nextActieId === undefined) data.nextActieId = 1;
   if (!data.activiteitenlog) data.activiteitenlog = [];
   if (!data.agenda) data.agenda = [];
+  if (!data.mededelingen) data.mededelingen = [];
   // "Ontmoeting" is hernoemd naar "Meeting" (professionelere, kortere benaming); bestaande
   // agendapunten met het oude type volgen automatisch mee. Elk agendapunt krijgt daarnaast een
   // leeg aanwezigheid-object als dat nog ontbreekt (oudere data van vóór de RSVP-checklist).
@@ -673,6 +679,10 @@ function vindLeefMember(memberId){
 // een dossier).
 function vindLeefAgendaItem(agendaId){
   return (db.agenda || []).find(x => x.id === agendaId) || null;
+}
+// Zelfde reden/patroon, maar voor een mededeling.
+function vindLeefMededeling(mededelingId){
+  return (db.mededelingen || []).find(x => x.id === mededelingId) || null;
 }
 function wireAanvullingenKnoppen(doc, dossierObj, session){
   const dossierId = dossierObj.id, docId = doc.id;
@@ -1095,6 +1105,9 @@ function genereerVoertuigId(){
 }
 function genereerAgendaId(){
   return "ag" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+function genereerMededelingId(){
+  return "md" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 // Leest een gekozen bestand in, tekent het verkleind op een canvas en levert het resultaat als
 // JPEG-base64 op (ruim voldoende leesbaar voor een dossier, maar typisch maar enkele tientallen
@@ -2038,6 +2051,13 @@ function renderOverOns(){
       </div>
       ` : ""}
 
+      ${session ? `
+      <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <span>Mededelingen</span>
+        ${magMededelingenBeheren(session) ? `<button class="btn btn-gold btn-sm" id="newMededelingBtn">+ Mededeling</button>` : ""}
+      </div>
+      <div id="mededelingenSectieWrap" style="margin-top:12px"></div>
+      ` : `
       <div class="section-title">Twee diensten, één platform</div>
       <div class="about-grid">
         <div class="card" style="display:flex;gap:16px;align-items:flex-start">
@@ -2134,8 +2154,14 @@ function renderOverOns(){
           </div>
         </div>
       </div>
+      ` }
     </div>
   `);
+
+  const mededelingenWrap = wrap.querySelector("#mededelingenSectieWrap");
+  if (mededelingenWrap) mededelingenWrap.appendChild(mededelingenSectieHtml(session));
+  const newMededelingBtn = wrap.querySelector("#newMededelingBtn");
+  if (newMededelingBtn) newMededelingBtn.addEventListener("click", () => openMededelingForm(null));
 
   const cta = wrap.querySelector("#heroCta");
   if (session){
@@ -2384,6 +2410,11 @@ const AGENDA_AANWEZIG_STATUSSEN = [
 // aanduiden, niet het agendapunt zelf aanmaken/bewerken/verwijderen.
 function magAgendaBeheren(session){
   return heeftRol(session, ["leiding", "hoofdrechercheur"]) || isAdmin(session);
+}
+// Zelfde groep als magAgendaBeheren (leiding/hoofdrechercheur(-teamleider)/admin) mag een
+// mededeling plaatsen/bewerken/verwijderen; een gewoon lid mag mededelingen enkel lezen.
+function magMededelingenBeheren(session){
+  return magAgendaBeheren(session);
 }
 // Elk ingelogd lid mag een agendapunt voorstellen (status "voorgesteld"); enkel leiding/
 // hoofdrechercheur/admin kan zo'n voorstel goedkeuren (status "goedgekeurd") of afwijzen.
@@ -2721,6 +2752,128 @@ function openAgendaForm(item){
         DB.save(db);
         closeModal();
         go("agenda");
+      });
+    });
+  }
+}
+
+/* ---------------- Mededelingen (zie renderOverOns) ---------------- */
+// Lijstje met mededelingen voor de startpagina: enkel zichtbaar voor een aangemelde sessie (zie
+// renderOverOns, waar dit de "Twee diensten, één platform"-structuur vervangt — die hoeft niet
+// telkens opnieuw getoond aan wie al aangemeld is). Zichtbaarheid per mededeling volgt dezelfde
+// scope-logica (LRD/AE/beide) als een agendapunt; vandaar het hergebruik van agendaZichtbaarVoor.
+function mededelingenSectieHtml(session){
+  const zichtbare = (db.mededelingen || [])
+    .filter(item => agendaZichtbaarVoor(session, item))
+    .slice()
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const wrap = el(`<div></div>`);
+  if (!zichtbare.length){
+    wrap.appendChild(el(`<div class="card muted" style="font-size:13px">Nog geen mededelingen.</div>`));
+  } else {
+    zichtbare.forEach(item => wrap.appendChild(mededelingRowHtml(item, session)));
+  }
+  return wrap;
+}
+// Eén mededeling-kaart: titel, auteur/datum (en, enkel voor admin, de zichtbaarheids-scope net als
+// bij een agendapunt), de opgemaakte tekst zelf, en &mdash; indien gekoppeld &mdash; een knop die
+// rechtstreeks naar en met highlight op het bijhorende agendapunt springt (zelfde deep-link-
+// patroon als een Discord-aankondiging, zie pasPendingDeepLinkToe).
+function mededelingRowHtml(item, session){
+  const canBeheer = magMededelingenBeheren(session);
+  const gekoppeld = item.gekoppeldAgendaId ? vindLeefAgendaItem(item.gekoppeldAgendaId) : null;
+  const row = el(`<div class="card" style="margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+      <div style="flex:1;min-width:220px">
+        <div style="font-weight:700;font-size:15px">${item.titel}</div>
+        <div class="hint" style="margin-top:4px">${item.auteur}${item.aangemaaktOp ? " &middot; " + item.aangemaaktOp : ""}${isAdmin(session) ? ` &middot; <span class="chip ${AGENDA_SCOPE_CHIP[item.scope || "beide"]}">${AGENDA_SCOPE_LABEL[item.scope || "beide"]}</span>` : ""}</div>
+      </div>
+      ${canBeheer ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm edit-mededeling-btn">Bewerken</button><button class="btn btn-ghost btn-sm delete-mededeling-btn">Verwijderen</button></div>` : ""}
+    </div>
+    ${item.tekst ? `<div class="muted verslag-tekst" style="margin-top:10px;font-size:13px">${renderOpgemaakteTekst(item.tekst)}</div>` : ""}
+    ${gekoppeld ? `<div style="margin-top:10px"><button class="btn btn-ghost btn-sm open-agendapunt-btn">Bekijk agendapunt: ${gekoppeld.titel} &rarr;</button></div>` : ""}
+  </div>`);
+  const editBtn = row.querySelector(".edit-mededeling-btn");
+  if (editBtn) editBtn.addEventListener("click", () => openMededelingForm(item));
+  const deleteBtn = row.querySelector(".delete-mededeling-btn");
+  if (deleteBtn) deleteBtn.addEventListener("click", () => {
+    confirmModal(`Mededeling "${item.titel}" verwijderen?`, () => {
+      db.mededelingen = (db.mededelingen || []).filter(x => x.id !== item.id);
+      logActiviteit(session, `Mededeling verwijderd: "${item.titel}"`);
+      DB.save(db);
+      render();
+    });
+  });
+  const openAgendapuntBtn = row.querySelector(".open-agendapunt-btn");
+  if (openAgendapuntBtn) openAgendapuntBtn.addEventListener("click", () => {
+    pendingDeepLink = { agendaId: item.gekoppeldAgendaId };
+    pasPendingDeepLinkToe(session);
+  });
+  return row;
+}
+// Aanmaak-/bewerkformulier voor een mededeling &mdash; zelfde opzet als openAgendaForm, maar zonder
+// datum/tijd/aanwezigheid: een mededeling is geen moment, enkel een bericht. Het optionele
+// agendapunt waaraan gekoppeld kan worden, is beperkt tot agendapunten die deze sessie ook
+// effectief mag zien (zelfde scope-redenering als bij het koppelen van een dossier in
+// openAgendaForm).
+function openMededelingForm(item){
+  const isNew = !item;
+  const mededelingId = item ? item.id : null;
+  const session = getSession();
+  const obj = item || { id: null, titel: "", tekst: "", scope: eenhedenVan(session)[0] || "recherche", gekoppeldAgendaId: null };
+  const zichtbareEenhedenVoorKoppeling = zichtbareEenhedenVoor(session);
+  const agendaOpties = (db.agenda || [])
+    .filter(a => zichtbareEenhedenVoorKoppeling.includes(a.scope || "beide") || (a.scope || "beide") === "beide" || a.id === obj.gekoppeldAgendaId)
+    .slice()
+    .sort((a, b) => dateSortKey(a.datum, a.tijd) - dateSortKey(b.datum, b.tijd));
+  openModal(`
+    <div class="modal-head"><h2>${isNew ? "Mededeling plaatsen" : "Mededeling bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Titel</label><input id="fMedTitel" value="${obj.titel}"></div>
+    <div class="field"><label>Tekst</label><textarea id="fMedTekst" rows="5" style="resize:vertical">${obj.tekst}</textarea></div>
+    <div class="field"><label>Zichtbaar voor</label>
+      <select id="fMedScope">${AGENDA_SCOPE_OPTIES.map(o => `<option value="${o.key}" ${(obj.scope || "recherche") === o.key ? "selected" : ""}>${o.label}</option>`).join("")}</select>
+    </div>
+    <div class="field"><label>Koppel aan agendapunt (optioneel)</label>
+      <select id="fMedAgenda">
+        <option value="">&mdash; geen &mdash;</option>
+        ${agendaOpties.map(a => `<option value="${a.id}" ${obj.gekoppeldAgendaId === a.id ? "selected" : ""}>${a.titel} (${a.datum})</option>`).join("")}
+      </select>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:10px">
+      <button class="btn btn-gold" id="saveMededeling">Opslaan</button>
+      ${!isNew ? `<button class="btn btn-danger" id="deleteMededeling">Mededeling verwijderen</button>` : ""}
+    </div>
+  `);
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  maakOpmaakToolbar(document.getElementById("fMedTekst"));
+  document.getElementById("saveMededeling").addEventListener("click", () => {
+    const titel = document.getElementById("fMedTitel").value.trim();
+    if (!titel) return;
+    const tekst = document.getElementById("fMedTekst").value.trim();
+    const scope = document.getElementById("fMedScope").value;
+    const gekoppeldAgendaId = document.getElementById("fMedAgenda").value || null;
+    if (isNew){
+      if (!db.mededelingen) db.mededelingen = [];
+      db.mededelingen.push({ id: genereerMededelingId(), titel, tekst, scope, gekoppeldAgendaId, auteur: session.naam, aangemaaktOp: nuAlsDatum(), ts: Date.now() });
+      logActiviteit(session, `Mededeling geplaatst: "${titel}"`);
+    } else {
+      const live = vindLeefMededeling(mededelingId);
+      if (!live){ alert("Deze mededeling bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
+      live.titel = titel; live.tekst = tekst; live.scope = scope; live.gekoppeldAgendaId = gekoppeldAgendaId;
+      logActiviteit(session, `Mededeling bewerkt: "${titel}"`);
+    }
+    DB.save(db);
+    closeModal();
+    go("overons");
+  });
+  if (!isNew){
+    document.getElementById("deleteMededeling").addEventListener("click", () => {
+      confirmModal(`Mededeling "${obj.titel}" verwijderen?`, () => {
+        db.mededelingen = (db.mededelingen || []).filter(x => x.id !== mededelingId);
+        logActiviteit(session, `Mededeling verwijderd: "${obj.titel}"`);
+        DB.save(db);
+        closeModal();
+        go("overons");
       });
     });
   }
