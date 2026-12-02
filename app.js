@@ -1218,16 +1218,23 @@ function flushPendingVerwijderdeFotoIds(){
 }
 const fotoCache = {};
 // Haalt (eenmalig, niet live) de beeldgegevens van een foto op en roept dan onGeladen(dataUrl) aan;
-// bij een reeds gecachete foto gebeurt dat meteen en synchroon.
-function laadFoto(id, onGeladen){
+// bij een reeds gecachete foto gebeurt dat meteen en synchroon. Bestaat de foto niet (meer) in de
+// database &mdash; bv. een profielfoto-ID dat (door de ondertussen gefixte bug in
+// alleGebruikteFotoIds) ooit als weeskopie verwijderd werd &mdash; of lukt het ophalen niet, dan
+// wordt de optionele onNietGevonden aangeroepen zodat de aanroeper een nette terugval kan tonen
+// (zie wireAvatars) in plaats van stil niets te doen (een lege/blijvend lege plek).
+function laadFoto(id, onGeladen, onNietGevonden){
   if (fotoCache[id]){ onGeladen(fotoCache[id]); return; }
-  if (!fotosCollectionRef) return;
+  if (!fotosCollectionRef){ if (onNietGevonden) onNietGevonden(); return; }
   fotosCollectionRef.doc(id).get().then(snap => {
     if (snap.exists){
       fotoCache[id] = snap.data().data;
       onGeladen(fotoCache[id]);
-    }
-  }).catch(err => console.error("Foto laden mislukt:", err));
+    } else if (onNietGevonden) onNietGevonden();
+  }).catch(err => {
+    console.error("Foto laden mislukt:", err);
+    if (onNietGevonden) onNietGevonden();
+  });
 }
 function openFotoLightbox(dataUrl){
   const overlay = document.createElement("div");
@@ -5117,7 +5124,11 @@ function avatarHtml(m, maat){
 }
 function wireAvatars(container){
   container.querySelectorAll(".profiel-avatar[data-foto-id]").forEach(div => {
-    laadFoto(div.dataset.fotoId, (dataUrl) => { div.style.backgroundImage = `url(${dataUrl})`; });
+    laadFoto(div.dataset.fotoId, (dataUrl) => { div.style.backgroundImage = `url(${dataUrl})`; }, () => {
+      // Foto niet (meer) gevonden: val terug op hetzelfde placeholder-icoon als een lid zonder
+      // profielfoto, i.p.v. een stille, blijvend lege/zwarte cirkel te tonen.
+      div.innerHTML = PERSOON_THUMB_SVG;
+    });
   });
 }
 // Enkelvoudige, bewerkbare foto-widget voor het persoonlijk profiel (anders dan maakFotoWidget
@@ -7912,6 +7923,11 @@ function alleGebruikteFotoIds(){
   Object.values(db.opleidingHandleidingen || {}).forEach(h => {
     (h.secties || []).forEach(s => { if (s.fotos) s.fotos.forEach(id => ids.add(id)); });
   });
+  // Profielfoto's (zie avatarHtml/openLedenProfielBewerken) gebruiken diezelfde fotos-verzameling,
+  // maar stonden hier nog niet bij &mdash; zonder dit zou de opruimfunctie elke profielfoto als
+  // weeskopie beschouwen en bij "Definitief verwijderen" permanent wissen, terwijl die nog gewoon
+  // op een profiel staat (zie ook de migratie-fix hieronder voor reeds zo verdwenen foto's).
+  (db.members || []).forEach(m => { if (m.profielFoto) ids.add(m.profielFoto); });
   return ids;
 }
 // Beheer-tabblad (enkel admin): spoort foto's op die nog in de recherche_fotos-verzameling staan
