@@ -245,6 +245,9 @@ function migrateDb(data){
     if (m.laatstActief === undefined) m.laatstActief = null;
     if (m.bio === undefined) m.bio = "";
     if (m.verjaardag === undefined) m.verjaardag = "";
+    // Nota's/waarschuwingen/sancties (Leiding-only, zie magNotasBeheren/openNotasForm hieronder):
+    // losstaand van het profiel zelf, enkel bereikbaar via Ledenbeheer.
+    if (!Array.isArray(m.notas)) m.notas = [];
     // AE-integratie: een lid kan tegelijk actief zijn in meerdere diensten (bv. zowel Recherche als
     // AE) of binnen de AE in beide afdelingen tegelijk &mdash; elke zo'n combinatie heeft zijn eigen
     // rol, specialisatie(s) en callsign nodig (bv. Hoofdrechercheur bij de Recherche, maar Operator
@@ -274,6 +277,16 @@ function migrateDb(data){
       // mondelinge opleiding/presentatie gevolgd heeft, geeft enkel toegang tot de opleidingspagina
       // (zie RECHERCHE_OPLEIDING_RUBRIEKEN/magRechercheRubriekZien), nog geen echte specialisatie.
       if (t.eenheid === "recherche" && !Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
+      // Zelfde opzet, maar voor de basisopleiding zelf: voorheen gaf de rol "Rechercheur in
+      // opleiding" automatisch toegang tot de basisopleidingspagina, zonder dat Leiding dit apart
+      // moest aanvinken (in tegenstelling tot OBN/CSI/GO, die altijd al een kandidatenbeheer hadden).
+      // Een lid dat al in opleiding was vóór deze wijziging, wordt hier eenmalig gegradueerd
+      // (kandidaatBasis = true) zodat niemand plots de toegang verliest; een nieuw toegewezen
+      // "opleiding"-rol vereist voortaan wel de expliciete aanvinking door Leiding, net als bij een
+      // specialisatie.
+      if (t.eenheid === "recherche" && t.kandidaatBasis === undefined){
+        t.kandidaatBasis = t.rol === "opleiding";
+      }
     });
     // Opleidingshistoriek/-status per rubriek (examens, praktijkevaluatie, toekenning) &mdash; zie
     // RECHERCHE_OPLEIDING_RUBRIEKEN. Leeg object; de eigenlijke rubriek-subvelden worden lazy
@@ -854,11 +867,17 @@ function isVandaagVerjaardag(ddmm){
   return !!ddmm && nuAlsDatum().slice(0, 5) === ddmm;
 }
 // "01/12/2026 14:45" (zoals opgeslagen, zie nuAlsDatumTijd) -> "01/12/2026 om 14:45" voor
-// weergave op het profiel; het opgeslagen formaat zelf blijft ongewijzigd.
-function laatstActiefWeergave(waarde){
-  if (!waarde) return "Onbekend";
+// weergave op het profiel (en elders waar een datum+tijd leesbaar getoond wordt, bv. de
+// examenresultaten); het opgeslagen formaat zelf blijft ongewijzigd. Lege waarde geeft gewoon "" terug
+// (i.t.t. laatstActiefWeergave hieronder, die specifiek "Onbekend" toont voor dat ene profielveld).
+function datumTijdOmWeergave(waarde){
+  if (!waarde) return "";
   const spatie = waarde.indexOf(" ");
   return spatie === -1 ? waarde : waarde.slice(0, spatie) + " om " + waarde.slice(spatie + 1);
+}
+function laatstActiefWeergave(waarde){
+  if (!waarde) return "Onbekend";
+  return datumTijdOmWeergave(waarde);
 }
 // Centrale activiteitenlog (Beheer &mdash; tabblad "Activiteitenlog"): elke belangrijke mutatie
 // (document/dossier/lid/betrokkene/voertuig aanmaken, bewerken of verwijderen) roept dit aan met
@@ -1356,8 +1375,10 @@ const RECHERCHE_OPLEIDING_RUBRIEKEN = [
   { key: "csi", titel: "Opleiding CSI", type: "specialisatie", specialisatie: "CSI" },
   { key: "go", titel: "Opleiding GO", type: "specialisatie", specialisatie: "GO" }
 ];
-// Mag deze sessie de rubriek-pagina openen? Basis staat open voor iedereen met een
-// Recherche-toewijzing (dat is net het startpunt); een specialisatie-rubriek staat open zodra het
+// Mag deze sessie de rubriek-pagina openen? Basis staat open zodra het lid de basisopleiding al
+// behaald heeft (naslagwerk, rol minstens Rechercheur) of er expliciet kandidaat voor aangeduid is
+// door Leiding (zie kandidaatBasis/renderKandidatenBeheer) &mdash; dus niet langer automatisch enkel
+// op basis van de rol "Rechercheur in opleiding". Een specialisatie-rubriek staat open zodra het
 // lid er kandidaat voor is, of de specialisatie al effectief behaald heeft (naslagwerk).
 function magRechercheRubriekZien(session, rubriek){
   if (isAdmin(session)) return true;
@@ -1366,7 +1387,7 @@ function magRechercheRubriekZien(session, rubriek){
   // Leiding (magOpleidingenBeheren) moet elke rubriek kunnen openen om te beheren (examens valideren,
   // praktijk invullen, toekennen, ...), ook een specialisatie die ze zelf niet hebben/nastreven.
   if (t.rol === "leiding") return true;
-  if (rubriek.type === "basis") return true;
+  if (rubriek.type === "basis") return !(t.rol === "opleiding" && !t.kandidaatBasis);
   if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie) || (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
   return false;
 }
@@ -1374,7 +1395,10 @@ function magRechercheRubriekZien(session, rubriek){
 function rechercheRubriekIsKandidaat(session, rubriek){
   const t = toewijzingVoorEenheid(session, "recherche");
   if (!t) return false;
-  if (rubriek.type === "basis") return t.rol === "opleiding";
+  // Net als bij een specialisatie (hieronder) volstaat de rol "Rechercheur in opleiding" op zich
+  // niet meer &mdash; Leiding moet de kandidaat ook hier eerst aanvinken in het kandidatenbeheer
+  // (zie renderKandidatenBeheer) voor de basisopleidingspagina effectief toegankelijk wordt.
+  if (rubriek.type === "basis") return t.rol === "opleiding" && !!t.kandidaatBasis;
   if (rubriek.type === "specialisatie") return !(t.specialisaties || []).includes(rubriek.specialisatie) && (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
   return false;
 }
@@ -2976,10 +3000,10 @@ function renderMeldingen(session){
   return wrap;
 }
 // Korte uitleg getoond op een vergrendeld tegeltje, zodat meteen duidelijk is waarom het (nog)
-// niet klikbaar is. Basis is nooit vergrendeld (zie magRechercheRubriekZien), dus enkel de
-// specialisatie-rubrieken hebben hier iets te tonen.
+// niet klikbaar is &mdash; geldt zowel voor een specialisatie als (sinds de kandidatenbeheer-vereiste
+// hiervoor) de basisopleiding zelf.
 function rechercheRubriekVereisteLabel(r){
-  if (r.type === "specialisatie") return `Vereist kandidaatstatus (toegekend door Leiding)`;
+  if (r.type === "specialisatie" || r.type === "basis") return `Vereist kandidaatstatus (toegekend door Leiding)`;
   return "";
 }
 // Mag deze sessie kandidaatstatussen toekennen/intrekken en examens/praktijk/toekenningen
@@ -3054,23 +3078,32 @@ function openHandleidingEditForm(rubriek, session){
 
   render_();
 }
-// Kandidaten voor een specialisatie-rubriek beheren (Leiding-only): lijst van Recherche-leden die
-// de specialisatie nog niet behaald hebben, met een aanvinkbare kandidaatstatus per lid.
+// Kandidaten voor een rubriek beheren (Leiding-only): lijst van Recherche-leden die de rubriek nog
+// niet behaald hebben, met een aanvinkbare kandidaatstatus per lid. Werkt zowel voor een
+// specialisatie (OBN/CSI/GO, kandidaatSpecialisaties-array) als voor de basisopleiding zelf
+// (kandidaatBasis-vlag) &mdash; bij de basisopleiding komen enkel leden met de rol "Rechercheur in
+// opleiding" in aanmerking (wie al "Rechercheur" of hoger is, heeft de basis per definitie al
+// behaald en hoeft dus geen kandidaat meer te zijn).
 function renderKandidatenBeheer(rubriek){
+  const isBasis = rubriek.type === "basis";
   const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
     const t = toewijzingVoorEenheid(m, "recherche");
-    return t && !(t.specialisaties || []).includes(rubriek.specialisatie);
+    if (!t) return false;
+    return isBasis ? t.rol === "opleiding" : !(t.specialisaties || []).includes(rubriek.specialisatie);
   });
+  const geenLedenTekst = isBasis
+    ? "Geen leden beschikbaar (niemand heeft momenteel de rol “Rechercheur in opleiding”)."
+    : "Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden).";
   const wrap = el(`
     <div class="card" style="margin-bottom:20px">
       <div class="section-title" style="margin-bottom:10px">Kandidaten beheren</div>
       ${leden.length ? leden.map(m => {
         const t = toewijzingVoorEenheid(m, "recherche");
-        const isKandidaat = (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
+        const isKandidaat = isBasis ? !!t.kandidaatBasis : (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
         return `<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
           <input type="checkbox" class="kandidaatCheck" data-member-id="${m.id}" ${isKandidaat ? "checked" : ""}> ${m.naam}
         </label>`;
-      }).join("") : `<div class="muted" style="font-size:13px">Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden).</div>`}
+      }).join("") : `<div class="muted" style="font-size:13px">${geenLedenTekst}</div>`}
     </div>
   `);
   wrap.querySelectorAll(".kandidaatCheck").forEach(cb => {
@@ -3079,13 +3112,18 @@ function renderKandidatenBeheer(rubriek){
       const m = db.members.find(x => x.id === memberId);
       const t = m && toewijzingVoorEenheid(m, "recherche");
       if (!t) return;
-      if (!Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
-      if (cb.checked){
-        if (!t.kandidaatSpecialisaties.includes(rubriek.specialisatie)) t.kandidaatSpecialisaties.push(rubriek.specialisatie);
-        logActiviteit(getSession(), `${m.naam} aangeduid als kandidaat ${rubriek.titel}`);
+      if (isBasis){
+        t.kandidaatBasis = cb.checked;
+        logActiviteit(getSession(), cb.checked ? `${m.naam} aangeduid als kandidaat ${rubriek.titel}` : `Kandidaatstatus ${rubriek.titel} ingetrokken voor ${m.naam}`);
       } else {
-        t.kandidaatSpecialisaties = t.kandidaatSpecialisaties.filter(s => s !== rubriek.specialisatie);
-        logActiviteit(getSession(), `Kandidaatstatus ${rubriek.titel} ingetrokken voor ${m.naam}`);
+        if (!Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
+        if (cb.checked){
+          if (!t.kandidaatSpecialisaties.includes(rubriek.specialisatie)) t.kandidaatSpecialisaties.push(rubriek.specialisatie);
+          logActiviteit(getSession(), `${m.naam} aangeduid als kandidaat ${rubriek.titel}`);
+        } else {
+          t.kandidaatSpecialisaties = t.kandidaatSpecialisaties.filter(s => s !== rubriek.specialisatie);
+          logActiviteit(getSession(), `Kandidaatstatus ${rubriek.titel} ingetrokken voor ${m.naam}`);
+        }
       }
       DB.save(db);
       render();
@@ -3156,7 +3194,7 @@ function renderOpenstaandeExamens(rubriek){
       <div class="row">
         <div>
           <div style="font-weight:600">${escapeHtml(member.naam || member.id)}</div>
-          <div class="muted" style="font-size:12px">Ingediend op ${poging.afgelegdOp}</div>
+          <div class="muted" style="font-size:12px">Ingediend op ${datumTijdOmWeergave(poging.afgelegdOp)}${poging.duurSeconden != null ? ` &middot; duurtijd ${formatMMSS(poging.duurSeconden * 1000)}` : ""}</div>
         </div>
         <button class="btn btn-gold btn-sm">Controleren</button>
       </div>
@@ -3195,7 +3233,8 @@ function openExamenControleForm(rubriek, memberId, pogingId){
       <div class="card" style="margin-bottom:14px;display:flex;gap:24px">
         <div><div class="muted" style="font-size:11px">Score</div><div style="font-weight:700;font-size:16px">${poging.percentage}%</div></div>
         <div><div class="muted" style="font-size:11px">Resultaat</div><div style="font-weight:700;font-size:16px;color:${poging.geslaagd ? "var(--green)" : "#e05f5f"}">${poging.geslaagd ? "Geslaagd" : "Niet geslaagd"}</div></div>
-        <div><div class="muted" style="font-size:11px">Afgelegd op</div><div style="font-weight:700;font-size:16px">${poging.afgelegdOp}</div></div>
+        <div><div class="muted" style="font-size:11px">Afgelegd op</div><div style="font-weight:700;font-size:16px">${datumTijdOmWeergave(poging.afgelegdOp)}</div></div>
+        ${poging.duurSeconden != null ? `<div><div class="muted" style="font-size:11px">Duurtijd</div><div style="font-weight:700;font-size:16px">${formatMMSS(poging.duurSeconden * 1000)}</div></div>` : ""}
       </div>
       ${vragenHtml}
       ${!poging.geslaagd ? `
@@ -3205,6 +3244,8 @@ function openExamenControleForm(rubriek, memberId, pogingId){
       <button class="btn btn-gold" id="bevestigExamenBtn" style="margin-top:10px">Bevestigen</button>
     </div>
   `, true);
+  const fHerkansingEl = document.getElementById("fHerkansing");
+  if (fHerkansingEl) fHerkansingEl.addEventListener("input", (e) => { e.target.value = fmtDateInput(e.target.value); markeerVeldGeldigheid(e.target, e.target.value, datumIsGeldig); });
   document.getElementById("bevestigExamenBtn").addEventListener("click", () => {
     let herkansingVanaf = null;
     if (!poging.geslaagd){
@@ -3507,9 +3548,14 @@ function dienExamenIn(rubriek, liveM, rec, antwoorden){
     gegevenIndex: (antwoorden[v.vraagId] !== undefined) ? antwoorden[v.vraagId] : null
   }));
   const resultaat = berekenExamenScore(vragenMetAntwoord);
+  // Duurtijd van de afname (in seconden, vanaf het bewaarde startmoment tot nu) &mdash; geen
+  // beoordeling op zich, maar een nuttig gegeven voor Leiding bij de controle: een opvallend korte
+  // duurtijd kan erop wijzen dat iemand het examen niet ernstig genomen heeft.
+  const duurSeconden = sessieData.gestartOp ? Math.max(0, Math.round((Date.now() - new Date(sessieData.gestartOp).getTime()) / 1000)) : null;
   rec.pogingen.push({
     id: "pog" + Date.now(),
     afgelegdOp: nuAlsDatumTijd(),
+    duurSeconden,
     vragen: vragenMetAntwoord,
     score: resultaat.score,
     percentage: resultaat.percentage,
@@ -3831,7 +3877,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       </div>
     `);
     detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
-    if (kanBeheren && actieveRubriek.type === "specialisatie"){
+    if (kanBeheren){
       detail.querySelector("#kandidatenBeheerSlot").appendChild(renderKandidatenBeheer(actieveRubriek));
     }
     const tabBar = detail.querySelector("#opleidingSubtabs");
@@ -3913,7 +3959,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
                 <div style="display:flex;gap:24px;flex-wrap:wrap">
                   <div><div class="muted" style="font-size:11px">Status</div><div style="font-weight:700;font-size:16px;color:${laatste.geslaagd ? "var(--green)" : "#e05f5f"}">${laatste.geslaagd ? "Geslaagd" : "Niet geslaagd"}</div></div>
                   <div><div class="muted" style="font-size:11px">Score</div><div style="font-weight:700;font-size:16px">${laatste.percentage}%</div></div>
-                  <div><div class="muted" style="font-size:11px">Datum van aflegging</div><div style="font-weight:700;font-size:16px">${laatste.afgelegdOp}</div></div>
+                  <div><div class="muted" style="font-size:11px">Datum van aflegging</div><div style="font-weight:700;font-size:16px">${datumTijdOmWeergave(laatste.afgelegdOp)}</div></div>
                   ${!laatste.geslaagd && laatste.herkansingVanaf ? `<div><div class="muted" style="font-size:11px">Herkansing mogelijk vanaf</div><div style="font-weight:700;font-size:16px">${laatste.herkansingVanaf}</div></div>` : ""}
                 </div>
               </div>
@@ -4028,8 +4074,17 @@ function renderOpleidingen(session){
   // eenheid &mdash; een lid ziet enkel het blok (of de blokken) van de eenhe(i)d(en) waar het zelf een
   // toewijzing voor heeft (dus ook beide, bij een lid dat zowel Recherche als AE combineert); de
   // admin ziet altijd beide.
+  // Zodra er een specifieke opleidingsrubriek geopend is (detailpagina van bv. OBN of de
+  // basisopleiding), toont dit enkel nog het blok van de eenheid waartoe die rubriek behoort &mdash;
+  // niet ook het blok (of de "work in progress"-kaart) van de andere eenheid eronder. Op de gewone
+  // tegeltjeslijst (geen rubriek open) en op de opleidingshistoriek blijven beide blokken na elkaar
+  // zichtbaar voor een combi-lid, zoals voorheen.
+  const eenheden = zichtbareEenhedenVoor(session);
+  const rubriekOpen = view.tab === "opleidingen" && !!view.opleidingRubriek && !view.opleidingHistoriek;
+  const actieveEenheid = rubriekOpen && RECHERCHE_OPLEIDING_RUBRIEKEN.some(r => r.key === view.opleidingRubriek) ? "recherche" : null;
+  const teTonenEenheden = actieveEenheid ? eenheden.filter(e => e === actieveEenheid) : eenheden;
   const wrap = el(`<div></div>`);
-  zichtbareEenhedenVoor(session).forEach((eenheidKey, i) => {
+  teTonenEenheden.forEach((eenheidKey, i) => {
     if (eenheidKey === "recherche") wrap.appendChild(renderRechercheOpleidingenBlok(session, i > 0));
     else wrap.appendChild(opleidingenBlokVoorEenheid("AE", i > 0));
   });
@@ -7167,6 +7222,86 @@ function memberManageLevel(viewerSession, m){
   return beste;
 }
 
+// Nota's/waarschuwingen/sancties per lid (zie gesprek met Leiding): bewust NIET op het profiel
+// zelf, enkel bereikbaar vanuit Ledenbeheer, en enkel voor Leiding (geen hoofdrechercheur/
+// teamleider, en zeker niet het lid zelf) &mdash; dat maakt dit automatisch "afgeschermd" zonder er
+// een aparte zichtbaarheidsregel op het profiel voor nodig te hebben.
+const NOTA_TYPE_LABEL = { nota: "Nota", waarschuwing: "Waarschuwing", sanctie: "Sanctie" };
+const NOTA_TYPE_CHIP = { nota: "chip-muted", waarschuwing: "chip-gold", sanctie: "chip-alert" };
+function magNotasBeheren(session){
+  return isAdmin(session) || heeftRol(session, ["leiding"]);
+}
+function genereerNotaId(){
+  return "nt" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+// Nota's-modal voor één lid (Leiding-only): geschiedenis van nota's/waarschuwingen/sancties
+// (nieuwste eerst), elk met type, tekst, auteur en datum, en onderaan een formulier om een nieuwe
+// toe te voegen. De activiteitenlog-regel vermeldt bewust enkel het type en de betrokkene, niet de
+// inhoud zelf &mdash; dat blijft enkel hier binnen dit scherm raadpleegbaar.
+function openNotasForm(member){
+  const renderLijst = () => {
+    const live = db.members.find(x => x.id === member.id);
+    const notas = (live && live.notas) || [];
+    const sorted = notas.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    return sorted.length ? sorted.map(n => `
+      <div class="card" style="margin-bottom:8px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div>
+            <span class="chip ${NOTA_TYPE_CHIP[n.type] || "chip-muted"}">${NOTA_TYPE_LABEL[n.type] || n.type}</span>
+            <div class="hint" style="margin-top:6px">${n.auteur}${n.datum ? " &middot; " + n.datum : ""}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm del-nota" data-id="${n.id}">Verwijderen</button>
+        </div>
+        <div class="muted" style="margin-top:10px;font-size:13px;white-space:pre-wrap">${escapeHtml(n.tekst)}</div>
+      </div>
+    `).join("") : `<div class="muted" style="font-size:13px">Nog geen nota's voor dit lid.</div>`;
+  };
+  openModal(`
+    <div class="modal-head"><h2>Nota's &mdash; ${escapeHtml(member.naam)}</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div id="notasLijst" style="margin-bottom:18px">${renderLijst()}</div>
+    <div class="section-title" style="margin-bottom:10px;font-size:14px">Nieuwe nota toevoegen</div>
+    <div class="field"><label>Type</label>
+      <select id="fNotaType">${Object.keys(NOTA_TYPE_LABEL).map(k => `<option value="${k}">${NOTA_TYPE_LABEL[k]}</option>`).join("")}</select>
+    </div>
+    <div class="field"><label>Tekst</label><textarea id="fNotaTekst" rows="4" style="resize:vertical"></textarea></div>
+    <button class="btn btn-gold" id="addNotaBtn" style="width:100%;justify-content:center">Toevoegen</button>
+  `, true);
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  const wire = () => {
+    document.querySelectorAll(".del-nota").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const notaId = btn.dataset.id;
+        confirmModal("Deze nota verwijderen?", () => {
+          const live = db.members.find(x => x.id === member.id);
+          if (!live) return;
+          const nota = (live.notas || []).find(n => n.id === notaId);
+          live.notas = (live.notas || []).filter(n => n.id !== notaId);
+          logActiviteit(getSession(), `${nota ? NOTA_TYPE_LABEL[nota.type] || "Nota" : "Nota"} verwijderd voor ${live.naam}`);
+          DB.save(db);
+          document.getElementById("notasLijst").innerHTML = renderLijst();
+          wire();
+          render();
+        });
+      });
+    });
+  };
+  wire();
+  document.getElementById("addNotaBtn").addEventListener("click", () => {
+    const type = document.getElementById("fNotaType").value;
+    const tekst = document.getElementById("fNotaTekst").value.trim();
+    if (!tekst) return;
+    const live = db.members.find(x => x.id === member.id);
+    if (!live){ alert("Dit lid bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
+    if (!Array.isArray(live.notas)) live.notas = [];
+    live.notas.push({ id: genereerNotaId(), type, tekst, auteur: getSession().naam, datum: nuAlsDatumTijd(), ts: Date.now() });
+    logActiviteit(getSession(), `${NOTA_TYPE_LABEL[type]} toegevoegd voor ${live.naam}`);
+    DB.save(db);
+    document.getElementById("fNotaTekst").value = "";
+    document.getElementById("notasLijst").innerHTML = renderLijst();
+    wire();
+    render();
+  });
+}
 // Bouwt één ledentabel op (gedeeld door de "alles samen"-weergave voor een eenheidsleiding en de
 // per-eenheid secties die de admin te zien krijgt). "rijen" is, net als in ledenTabelHtml, een
 // lijst van {member, toewijzing}-paren i.p.v. een platte ledenlijst; "sorted" wordt doorgegeven
@@ -7174,15 +7309,18 @@ function memberManageLevel(viewerSession, m){
 // blijven werken.
 function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
   const sorted = rijen.slice().sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0));
-  // Vaste kolombreedtes (table-layout:fixed), zelfde reden als in ledenTabelHtml hierboven.
+  const magNotas = magNotasBeheren(session);
+  // Vaste kolombreedtes (table-layout:fixed), zelfde reden als in ledenTabelHtml hierboven. Laatste
+  // kolom is iets breder geworden sinds de "Nota's"-knop (Leiding-only) er ook in past.
   const wrap = el(`<div class="card" style="padding:0;overflow-x:auto"><table class="simple" style="table-layout:fixed">
-    <colgroup>${viewerIsAdmin ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col><col style="width:140px"></colgroup>
+    <colgroup>${viewerIsAdmin ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col><col style="width:${magNotas ? "210" : "140"}px"></colgroup>
     <thead><tr>${viewerIsAdmin ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
     <tbody></tbody>
   </table></div>`);
   const body = wrap.querySelector("tbody");
   sorted.forEach(({ member: m, toewijzing: t }, i) => {
     const level = memberManageLevel(session, m);
+    const notasAantal = (m.notas || []).length;
     const tr = el(`<tr>
       ${viewerIsAdmin ? `<td style="white-space:nowrap;padding-right:6px">
         <button class="btn btn-ghost btn-sm move-up" data-id="${m.id}" style="padding:7px 9px;margin-right:4px${i === 0 ? ";opacity:.3;cursor:default" : ""}" ${i === 0 ? "disabled" : ""} title="Omhoog">&uarr;</button>
@@ -7194,9 +7332,15 @@ function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
       <td class="muted mono" style="word-break:break-all;font-size:11.5px">${m.discordId || "&mdash;"}</td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
       <td>${t.specialisaties.join(", ") || "&mdash;"}</td>
-      <td style="text-align:right">${level !== "none" ? `<button class="btn btn-ghost btn-sm edit-m" data-id="${m.id}">${level === "status" ? "Status wijzigen" : "Bewerken"}</button>` : `<span class="muted" style="font-size:11px">Geen toegang</span>`}</td>
+      <td style="text-align:right">
+        <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+          ${level !== "none" ? `<button class="btn btn-ghost btn-sm edit-m" data-id="${m.id}">${level === "status" ? "Status wijzigen" : "Bewerken"}</button>` : (!magNotas ? `<span class="muted" style="font-size:11px">Geen toegang</span>` : "")}
+          ${magNotas ? `<button class="btn btn-ghost btn-sm notas-m" data-id="${m.id}">Nota's${notasAantal ? ` (${notasAantal})` : ""}</button>` : ""}
+        </div>
+      </td>
     </tr>`);
     if (level !== "none") tr.querySelector(".edit-m").addEventListener("click", () => openMemberForm(m, session));
+    if (magNotas) tr.querySelector(".notas-m").addEventListener("click", () => openNotasForm(m));
     if (viewerIsAdmin){
       const upBtn = tr.querySelector(".move-up");
       const downBtn = tr.querySelector(".move-down");
@@ -7276,8 +7420,12 @@ function genereerUniekeToegangscode(){
 
 // Nieuwe, lege toewijzing voor een gegeven eenheid, met zinvolle standaardwaarden per eenheid
 // (zelfde standaard-rol als voorheen: "Rechercheur in opleiding" bij Recherche, "Operator" bij AE).
+// kandidaatBasis start hier bewust expliciet op false (i.p.v. ongedefinieerd) zodat de
+// grandfather-migratie in migrateDb (die enkel ongedefinieerde waarden ophaalt uit de rol) een
+// kersverse toewijzing niet alsnog automatisch kandidaat maakt &mdash; Leiding moet dat voortaan altijd
+// zelf aanvinken in het kandidatenbeheer, net als bij een specialisatie.
 function nieuweToewijzing(eenheidKey){
-  return { eenheid: eenheidKey, afdeling: eenheidKey === "ae" ? "tactisch" : null, rol: eenheidKey === "ae" ? "lid" : "opleiding", specialisaties: [], callsign: "" };
+  return { eenheid: eenheidKey, afdeling: eenheidKey === "ae" ? "tactisch" : null, rol: eenheidKey === "ae" ? "lid" : "opleiding", specialisaties: [], callsign: "", kandidaatSpecialisaties: [], kandidaatBasis: false };
 }
 function openMemberForm(member, viewerSession){
   // Zie openSimpleDocForm hierboven: enkel het ID bewaren, bij opslaan altijd live opzoeken.
