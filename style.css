@@ -66,9 +66,9 @@ button{font-family:inherit}
   display:inline-block; width:7px; height:7px; border-radius:999px; background:var(--green);
   box-shadow:0 0 0 2px rgba(95,211,138,.22); flex-shrink:0; margin-right:7px; vertical-align:middle;
 }
-.online-bel-btn.heeft-meldingen{color:var(--green)}
-.online-bel-btn.heeft-meldingen:hover{color:var(--green)}
-.online-bel-badge{background:var(--green); color:#0a2015}
+.meldingenBel-btn.online-bel-btn.heeft-meldingen{color:var(--green)}
+.meldingenBel-btn.online-bel-btn.heeft-meldingen:hover{color:var(--green)}
+.meldingenBel-badge.online-bel-badge{background:var(--green); color:#0a2015}
 
 /* ---------- meldingenbelletje (hoofdnavigatie) ---------- */
 .meldingenBel-wrap{position:relative}
