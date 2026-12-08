@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r15";
+const APP_BUILD = "2026-12-08-r16";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -4974,7 +4974,7 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
 function renderRechercheOpleidingenBlok(session, metDivider){
   return renderOpleidingenBlokVoorGroep(session, "recherche", "LRD", metDivider);
 }
-const OPLEIDING_GROEP_TITEL = { recherche: "LRD", tactisch: "AE &mdash; Tactisch", interventie: "AE &mdash; Interventie" };
+const OPLEIDING_GROEP_TITEL = { recherche: "LRD", tactisch: "AE — Tactisch", interventie: "AE — Interventie" };
 function renderOpleidingen(session){
   // AE-integratie: LRD-opleidingen bovenaan, de 2 AE-afdelingen (Tactisch/Interventie) elk in hun
   // eigen blok eronder, volledig afgeschermd per groep &mdash; een lid ziet enkel het blok (of de
