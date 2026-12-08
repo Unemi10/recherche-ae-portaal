@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r31";
+const APP_BUILD = "2026-12-08-r32";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -3866,7 +3866,7 @@ function openAgendaForm(item){
   maakOpmaakToolbar(document.getElementById("fOmschrijving"));
   document.getElementById("saveAgenda").addEventListener("click", () => {
     const titel = document.getElementById("fTitel").value.trim();
-    if (!titel) return;
+    if (!titel){ alert("Vul een titel in."); return; }
     const type = document.getElementById("fType").value;
     const datum = document.getElementById("fDatum").value.trim();
     const tijd = document.getElementById("fTijd").value.trim();
@@ -3996,7 +3996,7 @@ function openMededelingForm(item){
   maakOpmaakToolbar(document.getElementById("fMedTekst"));
   document.getElementById("saveMededeling").addEventListener("click", () => {
     const titel = document.getElementById("fMedTitel").value.trim();
-    if (!titel) return;
+    if (!titel){ alert("Vul een titel in."); return; }
     const tekst = document.getElementById("fMedTekst").value.trim();
     const scope = document.getElementById("fMedScope").value;
     const gekoppeldAgendaId = document.getElementById("fMedAgenda").value || null;
@@ -5947,7 +5947,7 @@ function renderActiesCard(container, d, session){
     if (addBtn) addBtn.addEventListener("click", () => {
       const input = container.querySelector("#fNieuweActie");
       const tekst = input.value.trim();
-      if (!tekst) return;
+      if (!tekst){ alert("Vul een omschrijving in."); return; }
       const liveDossierObj = vindLeefDossier(dossierId);
       if (!liveDossierObj){ alert("Dit dossier bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); render(); return; }
       const toegewezenRaw = container.querySelector("#fActieToegewezen").value;
@@ -6012,7 +6012,7 @@ function openOverzichtForm(d){
   maakOpmaakToolbar(document.getElementById("fSamenv"));
   document.getElementById("saveOverzicht").addEventListener("click", () => {
     const naam = document.getElementById("fNaam").value.trim();
-    if (!naam) return;
+    if (!naam){ alert("Vul een naam in."); return; }
     const typeDelict = document.getElementById("fType").value.trim();
     const status = document.getElementById("fStatus").value;
     const verantwoordelijke = document.getElementById("fVerantw").value.trim();
@@ -6632,7 +6632,7 @@ function openBetrokkeneForm(d, betrokkene){
     const [tag, tagClass] = document.getElementById("fTag").value.split("|");
     const signalement = document.getElementById("fSignalement").value.trim();
     const fotos = state.fotos;
-    if (!naam) return;
+    if (!naam){ alert("Vul een naam in."); return; }
     if (isNew){
       const liveDossierObj = vindLeefDossier(dossierId);
       if (!liveDossierObj){ alert("Dit dossier bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
@@ -8342,7 +8342,7 @@ function openAanvullingForm(doc, dossierObj, session, existingAanvulling){
     const datum = datumWaarde.trim() || "&ndash;";
     const tijd = tijdWaarde.trim();
     const tekst = (modalBody.querySelector("#fATekst").value || "").trim();
-    if (!tekst) return;
+    if (!tekst){ alert("Vul een tekst in."); return; }
     // Het document (en het dossier erboven) hier opnieuw opzoeken aan de hand van hun ID, in
     // plaats van de "doc"/"dossierObj" te gebruiken die bij het openen van dit formulier werden
     // meegegeven: als er ondertussen (terwijl dit formulier openstond) een nieuwe Firestore-
@@ -8559,7 +8559,7 @@ function openNotasForm(member){
   document.getElementById("addNotaBtn").addEventListener("click", () => {
     const type = document.getElementById("fNotaType").value;
     const tekst = document.getElementById("fNotaTekst").value.trim();
-    if (!tekst) return;
+    if (!tekst){ alert("Vul een tekst in."); return; }
     const live = db.members.find(x => x.id === member.id);
     if (!live){ alert("Dit lid bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
     if (!Array.isArray(live.notas)) live.notas = [];
