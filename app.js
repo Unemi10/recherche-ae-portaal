@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r22";
+const APP_BUILD = "2026-12-08-r23";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -69,6 +69,16 @@ let ledencodesRef = null;
 // het minste zou mogen uitmaken voor andere, niet-gerelateerde dossiers (die nooit tegelijk
 // "op slot" hoeven te staan enkel omdat iemand ergens anders iets opslaat).
 let dossiersRef = null;
+// "Nu online"-balk (zie startOnlinePresence/renderOnlineBalk hieronder): elk ingelogd lid schrijft
+// hier, zolang zijn tab open/zichtbaar is, elke minuut een klein "ik ben hier"-document met enkel
+// naam + tijdstip. BEWUST een eigen, aparte collectie i.p.v. een veld in het hoofddocument: dat zou
+// via DB.save() een volwaardige, versie-gecontroleerde transactie per heartbeat betekenen (en dus
+// voortdurend schrijfconflicten met iedereen die tegelijk iets anders aan het opslaan is). Hier is
+// elk document gewoon een onafhankelijke .set() op de eigen sleutel (lid-ID), zonder versiecontrole
+// nodig. Vereist, in tegenstelling tot toegangscodesRef/ledencodesRef hierboven, WEL een
+// Firestore-rule die list()/query() op deze collectie toelaat (voor eender welke ingelogde sessie) —
+// de inhoud (naam + tijdstip) is niet gevoelig, dus dat kan hier gewoon.
+let onlineRef = null;
 try {
   if (typeof firebase === "undefined") throw new Error("Firebase-script niet geladen (CDN onbereikbaar?).");
   firebase.initializeApp(firebaseConfig);
@@ -81,6 +91,7 @@ try {
   toegangscodesRef = firebase.firestore().collection("recherche_toegangscodes_test");
   ledencodesRef = firebase.firestore().collection("recherche_ledencodes_test");
   dossiersRef = firebase.firestore().collection("recherche_dossiers_test");
+  onlineRef = firebase.firestore().collection("recherche_online_test");
 } catch (err){
   console.error("Firebase-initialisatie mislukt:", err);
   document.addEventListener("DOMContentLoaded", () => {
@@ -1068,6 +1079,99 @@ function logout(){
   meldingenOpen = false;
   view = { tab: "overons" };
   render();
+}
+
+/* ---------------- "Nu online"-balk ---------------- */
+// Zie onlineRef hierboven voor waarom dit een eigen collectie is i.p.v. een veld in het hoofddocument.
+// Een lid telt als online zolang zijn laatste heartbeat niet ouder is dan dit interval.
+const ONLINE_STALE_MS = 3 * 60 * 1000;
+const ONLINE_HEARTBEAT_MS = 60 * 1000;
+// Lid-ID (string) waarvoor de heartbeat/listener hieronder momenteel actief zijn, of null. Dient om
+// zorgVoorOnlinePresence() (aangeroepen bij elke render()) te laten zien of er al dan niet iets moet
+// starten/stoppen, zonder bij elke render opnieuw een interval/listener op te zetten.
+let onlinePresenceActiefVoor = null;
+let onlineHeartbeatTimer = null;
+let onlineStaleTimer = null;
+let onlineListenerUnsub = null;
+// { ledId(string): { naam, laatstActief(ms) } } — bijgehouden via abonneerOpOnlineLeden hieronder.
+let dbOnlineLeden = {};
+function stuurOnlineHeartbeat(session){
+  if (!onlineRef || !session) return;
+  onlineRef.doc(String(session.id)).set({
+    naam: session.naam,
+    laatstActief: firebase.firestore.FieldValue.serverTimestamp()
+  }).catch(err => console.error("Online-heartbeat mislukt:", err));
+}
+function onlineVisibilityHandler(){
+  if (document.visibilityState !== "visible") return;
+  const session = getSession();
+  if (session) stuurOnlineHeartbeat(session);
+}
+function abonneerOpOnlineLeden(){
+  if (onlineListenerUnsub || !onlineRef) return;
+  onlineListenerUnsub = onlineRef.onSnapshot(snap => {
+    const nieuw = {};
+    snap.forEach(doc => {
+      const data = doc.data();
+      nieuw[doc.id] = {
+        naam: data.naam,
+        laatstActief: (data.laatstActief && data.laatstActief.toMillis) ? data.laatstActief.toMillis() : 0
+      };
+    });
+    dbOnlineLeden = nieuw;
+    renderOnlineBalk();
+  }, err => console.error("Online-leden-synchronisatie verloren:", err));
+}
+function startOnlinePresence(session){
+  onlinePresenceActiefVoor = String(session.id);
+  stuurOnlineHeartbeat(session);
+  abonneerOpOnlineLeden();
+  if (!onlineHeartbeatTimer){
+    onlineHeartbeatTimer = setInterval(() => {
+      const s = getSession();
+      if (s) stuurOnlineHeartbeat(s);
+    }, ONLINE_HEARTBEAT_MS);
+  }
+  if (!onlineStaleTimer) onlineStaleTimer = setInterval(renderOnlineBalk, 30000);
+  document.addEventListener("visibilitychange", onlineVisibilityHandler);
+}
+function stopOnlinePresence(){
+  if (onlineHeartbeatTimer){ clearInterval(onlineHeartbeatTimer); onlineHeartbeatTimer = null; }
+  if (onlineStaleTimer){ clearInterval(onlineStaleTimer); onlineStaleTimer = null; }
+  document.removeEventListener("visibilitychange", onlineVisibilityHandler);
+  if (onlineListenerUnsub){ onlineListenerUnsub(); onlineListenerUnsub = null; }
+  // Best-effort: eigen document meteen weg bij afmelden, i.p.v. te wachten tot het vanzelf
+  // "verouderd" raakt (ONLINE_STALE_MS) — lukt dit niet (bv. geen verbinding meer), dan verdwijnt
+  // het sowieso vanzelf na die termijn.
+  if (onlinePresenceActiefVoor && onlineRef) onlineRef.doc(onlinePresenceActiefVoor).delete().catch(() => {});
+  onlinePresenceActiefVoor = null;
+  dbOnlineLeden = {};
+  renderOnlineBalk();
+}
+// Start/stopt de heartbeat + listener hierboven in functie van de huidige sessie — aangeroepen bij
+// elke render() (zie hieronder), dus dit moet goedkoop zijn als er niets veranderd is.
+function zorgVoorOnlinePresence(session){
+  const id = session ? String(session.id) : null;
+  if (id === onlinePresenceActiefVoor) return;
+  if (onlinePresenceActiefVoor !== null) stopOnlinePresence();
+  if (id !== null) startOnlinePresence(session);
+}
+function renderOnlineBalk(){
+  const balk = document.getElementById("online-balk");
+  if (!balk) return;
+  const session = getSession();
+  if (!session){ balk.innerHTML = ""; balk.classList.add("leeg"); return; }
+  const nu = Date.now();
+  const actief = Object.entries(dbOnlineLeden)
+    .filter(([, v]) => (nu - v.laatstActief) < ONLINE_STALE_MS)
+    .sort(([idA, a], [idB, b]) => (a.naam || "").localeCompare(b.naam || ""));
+  if (!actief.length){ balk.innerHTML = ""; balk.classList.add("leeg"); return; }
+  balk.classList.remove("leeg");
+  const chips = actief.map(([id, v]) => {
+    const isJij = id === String(session.id);
+    return `<span class="online-lid-chip"><span class="online-lid-dot"></span>${escapeHtml(v.naam || "Lid")}${isJij ? " (jij)" : ""}</span>`;
+  }).join("");
+  balk.innerHTML = `<span class="online-balk-label">Nu online &middot; ${actief.length}</span>${chips}`;
 }
 
 /* ---------------- view state ---------------- */
@@ -9245,6 +9349,7 @@ function render(){
 
   // guard: if logged-out user is on a tab that requires login, send home
   const session = getSession();
+  zorgVoorOnlinePresence(session);
   const protectedTabs = ["home", "dossiers", "agenda", "opleidingen", "beheer", "meldingen"];
   if (!session && protectedTabs.includes(view.tab)) view.tab = "overons";
   if (session && !magBeheerZien(session) && view.tab === "beheer") view.tab = "dossiers";
@@ -9264,6 +9369,7 @@ function render(){
 
   renderNav();
   renderApp();
+  renderOnlineBalk();
 }
 
 render();
