@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r3";
+const APP_BUILD = "2026-12-08-r4";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -331,6 +331,10 @@ function migrateDb(data){
       // mondelinge opleiding/presentatie gevolgd heeft, geeft enkel toegang tot de opleidingspagina
       // (zie RECHERCHE_OPLEIDING_RUBRIEKEN/magRechercheRubriekZien), nog geen echte specialisatie.
       if (t.eenheid === "recherche" && !Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
+      // Zelfde opzet, maar voor een door Leiding zelf aangemaakte opleiding (zie
+      // data.aangemaakteOpleidingen/alleLrdRubrieken) &mdash; kandidaatstatus per lid, los van de
+      // vaste basis-/specialisatierubrieken hierboven.
+      if (t.eenheid === "recherche" && !Array.isArray(t.kandidaatCustom)) t.kandidaatCustom = [];
       // Zelfde opzet, maar voor de basisopleiding zelf: voorheen gaf de rol "Rechercheur in
       // opleiding" automatisch toegang tot de basisopleidingspagina, zonder dat Leiding dit apart
       // moest aanvinken (in tegenstelling tot OBN/CSI/GO, die altijd al een kandidatenbeheer hadden).
@@ -366,6 +370,11 @@ function migrateDb(data){
   });
   if (!data.examenVragen) data.examenVragen = {};
   if (!data.examenInstellingen) data.examenInstellingen = {};
+  // Door LRD-Leiding zelf aangemaakte opleidingen (naast de 4 vaste rubrieken hierboven) — zie
+  // alleLrdRubrieken/openNieuweOpleidingForm. Elke rubriek: { key, titel, type: "custom",
+  // secties: { examen, handleiding, resultaten, praktijk }, toekenning: null | { type: "rol"|
+  // "specialisatie", waarde } }.
+  if (!Array.isArray(data.aangemaakteOpleidingen)) data.aangemaakteOpleidingen = [];
   // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
   // zichtbaar/bewerkbaar voor leden van diezelfde eenheid (zie renderDossierLijst/renderApp).
   // Bestaande dossiers (allemaal van vóór de AE-integratie) zijn Recherche-dossiers.
@@ -1640,6 +1649,126 @@ const RECHERCHE_OPLEIDING_RUBRIEKEN = [
   { key: "csi", titel: "Opleiding CSI", type: "specialisatie", specialisatie: "CSI" },
   { key: "go", titel: "Opleiding GO", type: "specialisatie", specialisatie: "GO" }
 ];
+// Alle LRD-opleidingsrubrieken: de 4 vaste hierboven, aangevuld met de door Leiding zelf
+// aangemaakte opleidingen (zie data.aangemaakteOpleidingen/openNieuweOpleidingForm). Overal waar
+// vroeger rechtstreeks over RECHERCHE_OPLEIDING_RUBRIEKEN geloopt werd (tegellijst, meldingenbel,
+// openstaande examens, opleidingshistoriek, ...) gebeurt dat nu via deze functie, zodat een
+// zelf aangemaakte opleiding daar vanzelf in meeloopt.
+function alleLrdRubrieken(){
+  return RECHERCHE_OPLEIDING_RUBRIEKEN.concat(db.aangemaakteOpleidingen || []);
+}
+// Heeft deze rubriek een theoretisch examen (en dus ook een kandidaat-/examenfase)? Voor de 2 vaste
+// types altijd waar; voor een zelf aangemaakte opleiding hangt dat af van de bij aanmaak aangevinkte
+// sectie "Theoretisch examen" (zie openNieuweOpleidingForm).
+function rubriekVereistTheorie(rubriek){
+  if (rubriek.type === "custom") return !!(rubriek.secties && rubriek.secties.examen);
+  return true;
+}
+// Heeft deze rubriek een aparte praktijkevaluatie-stap (los van een rechtstreekse toekenning zodra
+// de theorie geslaagd is, zie renderKlaarVoorToekenningBasis)? Voor "specialisatie" altijd waar, voor
+// "basis" nooit; voor "custom" hangt dat af van de aangevinkte sectie "Praktijkgedeelte".
+function rubriekVereistPraktijk(rubriek){
+  if (rubriek.type === "custom") return !!(rubriek.secties && rubriek.secties.praktijk);
+  return rubriek.type === "specialisatie";
+}
+// Heeft deze rubriek een Handleiding-/Resultaten-tabblad? Voor de 2 vaste types altijd waar, voor
+// "custom" hangt dat af van de bij aanmaak aangevinkte secties.
+function rubriekHeeftHandleiding(rubriek){
+  if (rubriek.type === "custom") return !!(rubriek.secties && rubriek.secties.handleiding);
+  return true;
+}
+function rubriekHeeftResultaten(rubriek){
+  if (rubriek.type === "custom") return !!(rubriek.secties && rubriek.secties.resultaten);
+  return true;
+}
+// Rollen die via een zelf aangemaakte opleiding toegekend mogen worden — bewust beperkt tot
+// "Rechercheur" en "Hoofdrechercheur" (niet "Leiding", dat blijft iets voor Ledenbeheer zelf).
+const CUSTOM_TOEKENNING_ROLLEN = { lid: "Rechercheur", hoofdrechercheur: "Hoofdrechercheur" };
+// Nieuwe, zelf aangemaakte opleiding toevoegen (Leiding-only, zie magOpleidingenBeheren): titel +
+// welke van de 4 vaste onderdelen (examen/handleiding/resultaten/praktijk) van toepassing zijn, en
+// optioneel een automatische toekenning (specialisatie of rol) zodra de opleiding wordt toegekend
+// (zie kentRechercheRubriekToe). Eenmaal aangemaakt zijn secties/toekenning niet meer te wijzigen
+// (enkel te verwijderen, zie verwijderCustomOpleiding) — dat houdt de logica overzichtelijk en
+// vermijdt inconsistente tussentoestanden bij leden die al kandidaat zijn.
+function openNieuweOpleidingForm(){
+  openModal(`
+    <div class="modal-head"><h2>Nieuwe opleiding</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Titel</label><input id="fTitel" placeholder="Bv. Opleiding ondervraging minderjarigen"></div>
+    <div class="field">
+      <label>Onderdelen</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fExamen" checked> Theoretisch examen (meerkeuzevragen, zelf in te vullen na aanmaken)</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fHandleiding" checked> Opleiding / Handleiding (naslagwerk)</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fResultaten" checked> Resultaten</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fPraktijk"> Praktijkgedeelte (aparte praktijkevaluatie vóór toekenning)</label>
+    </div>
+    <div class="field">
+      <label>Kent dit bij voltooiing automatisch iets toe? (optioneel)</label>
+      <select id="fToekenningType">
+        <option value="">Geen &mdash; enkel registratie</option>
+        <option value="specialisatie">Specialisatie</option>
+        <option value="rol">Rol</option>
+      </select>
+    </div>
+    <div class="field" id="toekenningWaardeWrap" style="display:none">
+      <label id="toekenningWaardeLabel">Waarde</label>
+      <select id="fToekenningWaarde"></select>
+    </div>
+    <div class="hint" style="margin-bottom:12px">Secties en toekenning zijn na het aanmaken niet meer te wijzigen; de opleiding kan wel later verwijderd worden.</div>
+    <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveNieuweOpleiding">Aanmaken</button></div>
+  `);
+  document.getElementById("mClose").addEventListener("click", closeModal);
+  const typeSelect = document.getElementById("fToekenningType");
+  const waardeWrap = document.getElementById("toekenningWaardeWrap");
+  const waardeSelect = document.getElementById("fToekenningWaarde");
+  const waardeLabel = document.getElementById("toekenningWaardeLabel");
+  typeSelect.addEventListener("change", () => {
+    if (typeSelect.value === "specialisatie"){
+      waardeWrap.style.display = "";
+      waardeLabel.textContent = "Specialisatie";
+      waardeSelect.innerHTML = RECHERCHE_SPECIALISATIES.map(s => `<option value="${s}">${s}</option>`).join("");
+    } else if (typeSelect.value === "rol"){
+      waardeWrap.style.display = "";
+      waardeLabel.textContent = "Rol";
+      waardeSelect.innerHTML = Object.entries(CUSTOM_TOEKENNING_ROLLEN).map(([val, label]) => `<option value="${val}">${label}</option>`).join("");
+    } else {
+      waardeWrap.style.display = "none";
+      waardeSelect.innerHTML = "";
+    }
+  });
+  document.getElementById("saveNieuweOpleiding").addEventListener("click", () => {
+    const titel = document.getElementById("fTitel").value.trim();
+    if (!titel){
+      alert("Vul een titel in.");
+      return;
+    }
+    const secties = {
+      examen: document.getElementById("fExamen").checked,
+      handleiding: document.getElementById("fHandleiding").checked,
+      resultaten: document.getElementById("fResultaten").checked,
+      praktijk: document.getElementById("fPraktijk").checked
+    };
+    const toekenningType = typeSelect.value;
+    const toekenning = toekenningType ? { type: toekenningType, waarde: waardeSelect.value } : null;
+    if (!db.aangemaakteOpleidingen) db.aangemaakteOpleidingen = [];
+    const key = "cust" + Date.now() + Math.floor(Math.random() * 1000);
+    db.aangemaakteOpleidingen.push({ key, titel, type: "custom", secties, toekenning });
+    logActiviteit(getSession(), `Opleiding "${titel}" aangemaakt`);
+    closeModal();
+    DB.save(db);
+    render();
+  });
+}
+// Zelf aangemaakte opleiding verwijderen (Leiding-only) &mdash; verwijdert enkel de rubriek zelf
+// (examenvragen/handleiding/opleidingsgegevens van leden blijven, net als bij een vaste rubriek na
+// een opkuis-verwijdering, onschadelijk achter onder dezelfde, dan niet meer gebruikte key).
+function verwijderCustomOpleiding(rubriek){
+  confirmModal(`Opleiding "${escapeHtml(rubriek.titel)}" verwijderen? Dit verwijdert enkel de opleiding zelf (kandidaten/resultaten die eraan hingen blijven in de opleidingshistoriek van de betrokken leden staan). Dit kan niet ongedaan gemaakt worden.`, () => {
+    db.aangemaakteOpleidingen = (db.aangemaakteOpleidingen || []).filter(r => r.key !== rubriek.key);
+    logActiviteit(getSession(), `Opleiding "${rubriek.titel}" verwijderd`);
+    DB.save(db);
+    go("opleidingen");
+  }, "Verwijderen");
+}
 // Mag deze sessie de rubriek-pagina openen? Basis staat open zodra het lid de basisopleiding al
 // behaald heeft (naslagwerk, rol minstens Rechercheur) of er expliciet kandidaat voor aangeduid is
 // door Leiding (zie kandidaatBasis/renderKandidatenBeheer) &mdash; dus niet langer automatisch enkel
@@ -1654,6 +1783,7 @@ function magRechercheRubriekZien(session, rubriek){
   if (t.rol === "leiding") return true;
   if (rubriek.type === "basis") return !(t.rol === "opleiding" && !t.kandidaatBasis);
   if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie) || (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
+  if (rubriek.type === "custom") return rechercheRubriekIsBehaald(session, rubriek) || (t.kandidaatCustom || []).includes(rubriek.key);
   return false;
 }
 // Is deze sessie op dit moment kandidaat voor de rubriek (bezig, nog niet behaald)?
@@ -1665,6 +1795,7 @@ function rechercheRubriekIsKandidaat(session, rubriek){
   // (zie renderKandidatenBeheer) voor de basisopleidingspagina effectief toegankelijk wordt.
   if (rubriek.type === "basis") return t.rol === "opleiding" && !!t.kandidaatBasis;
   if (rubriek.type === "specialisatie") return !(t.specialisaties || []).includes(rubriek.specialisatie) && (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
+  if (rubriek.type === "custom") return !rechercheRubriekIsBehaald(session, rubriek) && (t.kandidaatCustom || []).includes(rubriek.key);
   return false;
 }
 // Heeft deze sessie de rubriek al effectief behaald (rol minstens Rechercheur, resp. de
@@ -1674,6 +1805,10 @@ function rechercheRubriekIsBehaald(session, rubriek){
   if (!t) return false;
   if (rubriek.type === "basis") return (RECHERCHE_ROL_RANG[t.rol] ?? 0) >= RECHERCHE_ROL_RANG.lid;
   if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie);
+  if (rubriek.type === "custom"){
+    const liveM = db.members.find(x => x.id === session.id);
+    return !!(liveM && opleidingRecord(liveM, rubriek.key).toegekendOp);
+  }
   return false;
 }
 // Opleidingsrecord van een lid voor één rubriek (pogingen/praktijk/toekenning) &mdash; leesversie
@@ -1734,7 +1869,7 @@ function openstaandeMeldingen(session){
     openstaandeExamenControles(session).forEach(o => {
       perRubriek[o.rubriek.key] = (perRubriek[o.rubriek.key] || 0) + 1;
     });
-    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+    alleLrdRubrieken().forEach(r => {
       const n = perRubriek[r.key] || 0;
       if (n) items.push({
         titel: `${r.titel}: examen${n > 1 ? "s" : ""} te controleren`,
@@ -1747,20 +1882,26 @@ function openstaandeMeldingen(session){
     // praktijkActieNodigVoorRubriek) &mdash; een kandidaat waarvan de praktijkevaluatie al "lopende" is,
     // wordt al opgevolgd en hoeft niet voortdurend in de meldingenbel te blijven staan. De subtab-
     // telbadge zelf (zie renderRechercheOpleidingenBlok) blijft wel het volledige aantal tonen.
-    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+    alleLrdRubrieken().forEach(r => {
       const n = praktijkActieNodigVoorRubriek(r).length;
-      if (n) items.push({
-        titel: r.type === "specialisatie" ? `${r.titel}: praktijkevaluatie` : `${r.titel}: klaar voor toekenning`,
-        aantal: n,
-        ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: r.type === "specialisatie" ? "praktijk" : "examen" })
-      });
+      if (n){
+        const vereistPraktijkHier = rubriekVereistPraktijk(r);
+        items.push({
+          titel: vereistPraktijkHier ? `${r.titel}: praktijkevaluatie` : `${r.titel}: klaar voor toekenning`,
+          aantal: n,
+          // Zonder praktijkgedeelte staat het "Klaar voor toekenning"-blok los van een specifiek
+          // subtabblad (zie renderRechercheOpleidingenBlok) en volstaat het enkel de rubriek te
+          // openen, zonder subtab te forceren (die hoeft dan niet eens te bestaan).
+          ga: () => go("opleidingen", vereistPraktijkHier ? { opleidingRubriek: r.key, opleidingSubtab: "praktijk" } : { opleidingRubriek: r.key })
+        });
+      }
     });
   }
   // 3) Eigen resultaat beschikbaar maar nog niet bekeken — zelfde voorwaarde als de banner op de
   // Resultaten-tab (zie kandidaatGezien), geldt voor iedereen die ooit kandidaat was, los van rol.
   const liveM = db.members.find(x => x.id === session.id);
   if (liveM){
-    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+    alleLrdRubrieken().forEach(r => {
       const rec = opleidingRecord(liveM, r.key);
       const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
       if (laatste && laatste.gecontroleerdOp && !laatste.kandidaatGezien && rechercheResultatenToegankelijk(session, r)){
@@ -1817,7 +1958,7 @@ function openstaandeExamenControles(session){
   if (!magOpleidingenBeheren(session)) return [];
   const result = [];
   zichtbareLedenVanEenheid("recherche").forEach(m => {
-    RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(r => {
+    alleLrdRubrieken().forEach(r => {
       opleidingRecord(m, r.key).pogingen.forEach(p => { if (!p.gecontroleerdOp) result.push({ member: m, rubriek: r, poging: p }); });
     });
   });
@@ -3336,7 +3477,7 @@ function renderMeldingen(session){
 // niet klikbaar is &mdash; geldt zowel voor een specialisatie als (sinds de kandidatenbeheer-vereiste
 // hiervoor) de basisopleiding zelf.
 function rechercheRubriekVereisteLabel(r){
-  if (r.type === "specialisatie" || r.type === "basis") return `Vereist kandidaatstatus (toegekend door Leiding)`;
+  if (r.type === "specialisatie" || r.type === "basis" || r.type === "custom") return `Vereist kandidaatstatus (toegekend door Leiding)`;
   return "";
 }
 // Mag deze sessie kandidaatstatussen toekennen/intrekken en examens/praktijk/toekenningen
@@ -3419,20 +3560,26 @@ function openHandleidingEditForm(rubriek, session){
 // behaald en hoeft dus geen kandidaat meer te zijn).
 function renderKandidatenBeheer(rubriek){
   const isBasis = rubriek.type === "basis";
+  const isSpecialisatie = rubriek.type === "specialisatie";
   const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
     const t = toewijzingVoorEenheid(m, "recherche");
     if (!t) return false;
-    return isBasis ? t.rol === "opleiding" : !(t.specialisaties || []).includes(rubriek.specialisatie);
+    if (isBasis) return t.rol === "opleiding";
+    if (isSpecialisatie) return !(t.specialisaties || []).includes(rubriek.specialisatie);
+    // custom: wie de opleiding nog niet (effectief) voltooid heeft.
+    return !opleidingRecord(m, rubriek.key).toegekendOp;
   });
   const geenLedenTekst = isBasis
     ? "Geen leden beschikbaar (niemand heeft momenteel de rol “Rechercheur in opleiding”)."
-    : "Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden).";
+    : isSpecialisatie
+    ? "Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden)."
+    : "Geen leden beschikbaar (iedereen heeft deze opleiding al voltooid, of er zijn geen Recherche-leden).";
   const wrap = el(`
     <div class="card" style="margin-bottom:20px">
       <div class="section-title" style="margin-bottom:10px">Kandidaten beheren</div>
       ${leden.length ? leden.map(m => {
         const t = toewijzingVoorEenheid(m, "recherche");
-        const isKandidaat = isBasis ? !!t.kandidaatBasis : (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
+        const isKandidaat = isBasis ? !!t.kandidaatBasis : isSpecialisatie ? (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie) : (t.kandidaatCustom || []).includes(rubriek.key);
         return `<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
           <input type="checkbox" class="kandidaatCheck" data-member-id="${m.id}" ${isKandidaat ? "checked" : ""}> ${escapeHtml(m.naam)}
         </label>`;
@@ -3448,13 +3595,22 @@ function renderKandidatenBeheer(rubriek){
       if (isBasis){
         t.kandidaatBasis = cb.checked;
         logActiviteit(getSession(), cb.checked ? `${m.naam} aangeduid als kandidaat ${rubriek.titel}` : `Kandidaatstatus ${rubriek.titel} ingetrokken voor ${m.naam}`);
-      } else {
+      } else if (isSpecialisatie){
         if (!Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
         if (cb.checked){
           if (!t.kandidaatSpecialisaties.includes(rubriek.specialisatie)) t.kandidaatSpecialisaties.push(rubriek.specialisatie);
           logActiviteit(getSession(), `${m.naam} aangeduid als kandidaat ${rubriek.titel}`);
         } else {
           t.kandidaatSpecialisaties = t.kandidaatSpecialisaties.filter(s => s !== rubriek.specialisatie);
+          logActiviteit(getSession(), `Kandidaatstatus ${rubriek.titel} ingetrokken voor ${m.naam}`);
+        }
+      } else {
+        if (!Array.isArray(t.kandidaatCustom)) t.kandidaatCustom = [];
+        if (cb.checked){
+          if (!t.kandidaatCustom.includes(rubriek.key)) t.kandidaatCustom.push(rubriek.key);
+          logActiviteit(getSession(), `${m.naam} aangeduid als kandidaat ${rubriek.titel}`);
+        } else {
+          t.kandidaatCustom = t.kandidaatCustom.filter(k => k !== rubriek.key);
           logActiviteit(getSession(), `Kandidaatstatus ${rubriek.titel} ingetrokken voor ${m.naam}`);
         }
       }
@@ -3672,6 +3828,18 @@ function kentRechercheRubriekToe(m, rubriek){
       t.kandidaatSpecialisaties = (t.kandidaatSpecialisaties || []).filter(s => s !== rubriek.specialisatie);
     } else if (rubriek.type === "basis" && t.rol === "opleiding"){
       t.rol = "lid";
+    } else if (rubriek.type === "custom"){
+      t.kandidaatCustom = (t.kandidaatCustom || []).filter(k => k !== rubriek.key);
+      // Optionele toekenning, enkel indien zo ingesteld bij het aanmaken van deze opleiding (zie
+      // openNieuweOpleidingForm) — anders is dit puur registratie, zonder effect op rol/specialisatie.
+      if (rubriek.toekenning && rubriek.toekenning.type === "specialisatie"){
+        if (!Array.isArray(t.specialisaties)) t.specialisaties = [];
+        if (!t.specialisaties.includes(rubriek.toekenning.waarde)) t.specialisaties.push(rubriek.toekenning.waarde);
+      } else if (rubriek.toekenning && rubriek.toekenning.type === "rol"){
+        // Enkel een effectieve promotie (nooit terugzetten) — een lid dat al Hoofdrechercheur of
+        // Leiding is, verliest die rol dus niet door een lagere opleiding alsnog toe te kennen.
+        if ((RECHERCHE_ROL_RANG[t.rol] ?? 0) < (RECHERCHE_ROL_RANG[rubriek.toekenning.waarde] ?? 0)) t.rol = rubriek.toekenning.waarde;
+      }
     }
     const rec = ensureOpleidingRecord(m, rubriek.key);
     rec.toegekendOp = nuAlsDatum();
@@ -3687,7 +3855,8 @@ function kentRechercheRubriekToe(m, rubriek){
 function praktijkKandidatenVoorRubriek(rubriek){
   return zichtbareLedenVanEenheid("recherche").filter(m => {
     const rec = opleidingRecord(m, rubriek.key);
-    return theorieGeslaagdVoorLid(m, rubriek) && !rec.toegekendOp;
+    const theorieOk = rubriekVereistTheorie(rubriek) ? theorieGeslaagdVoorLid(m, rubriek) : true;
+    return theorieOk && !rec.toegekendOp;
   });
 }
 // Zelfde lijst, maar enkel de kandidaten die nog echt een eerste/nieuwe actie vragen van Leiding:
@@ -3716,6 +3885,7 @@ function renderPraktijkEvaluatie(rubriek){
     wrap.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Geen kandidaten in de praktijkevaluatie voor deze rubriek op dit moment.</div></div>`));
     return wrap;
   }
+  const knopLabel = rubriek.type === "specialisatie" ? "Specialisatie toekennen" : (rubriek.type === "custom" && !rubriek.toekenning) ? "Voltooid markeren" : "Toekennen";
   kandidaten.forEach(m => {
     const rec = ensureOpleidingRecord(m, rubriek.key);
     const eerdereHerkansingen = (rec.praktijkHistoriek || []).length;
@@ -3723,7 +3893,7 @@ function renderPraktijkEvaluatie(rubriek){
       <div class="card" style="margin-bottom:12px">
         <div class="row" style="margin-bottom:${rec.praktijk.evaluator ? "8px" : "0"}">
           <div style="font-weight:700">${escapeHtml(m.naam)} ${rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd" ? `<span style="font-weight:700;color:${praktijkStatusKleur(rec.praktijk.status)}">&middot; ${PRAKTIJK_STATUS_LABEL[rec.praktijk.status]}</span>` : ""}</div>
-          <button class="btn btn-gold btn-sm" style="display:${rec.praktijk.status === "geslaagd" ? "inline-flex" : "none"}">Specialisatie toekennen</button>
+          <button class="btn btn-gold btn-sm" style="display:${rec.praktijk.status === "geslaagd" ? "inline-flex" : "none"}">${knopLabel}</button>
         </div>
         ${eerdereHerkansingen ? `<div class="muted" style="font-size:12px;margin-bottom:8px">Eerdere poging(en): ${(rec.praktijkHistoriek || []).map(e => `${PRAKTIJK_STATUS_LABEL[e.status] || "Nog niet gestart"} (${e.datum || "&mdash;"})`).join(", ")}</div>` : ""}
         <div class="field" style="max-width:220px;margin-bottom:${rec.praktijk.status === "niet-geslaagd" ? "0" : (rec.praktijk.evaluator ? "8px" : "0")}">
@@ -3784,11 +3954,12 @@ function renderKlaarVoorToekenningBasis(rubriek){
     </div>
   `);
   const lijst = wrap.querySelector("#toekenningLijst");
+  const knopLabel = rubriek.type === "basis" ? "Rol toekennen" : (rubriek.type === "custom" && !rubriek.toekenning) ? "Voltooid markeren" : "Toekennen";
   kandidaten.forEach(m => {
     const row = el(`
       <div class="row">
         <div style="font-weight:600">${escapeHtml(m.naam)}</div>
-        <button class="btn btn-gold btn-sm">Rol toekennen</button>
+        <button class="btn btn-gold btn-sm">${knopLabel}</button>
       </div>
     `);
     row.querySelector("button").addEventListener("click", () => kentRechercheRubriekToe(m, rubriek));
@@ -3803,15 +3974,13 @@ function renderExamenVragenBeheer(rubriek){
   const wrap = el(`
     <div>
       <div id="openstaandeExamensSlot"></div>
-      <div id="toekenningBasisSlot"></div>
       <div id="vragenBeheerSlot"></div>
     </div>
   `);
   wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
-  if (rubriek.type === "basis") wrap.querySelector("#toekenningBasisSlot").appendChild(renderKlaarVoorToekenningBasis(rubriek));
   const beheerSlot = wrap.querySelector("#vragenBeheerSlot");
   if (!kanVragenBeheren){
-    beheerSlot.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het beheer van de examenvragen en de tijdslimiet is voorbehouden aan een admin. Als Leiding kan je hierboven wel ingediende examens valideren${rubriek.type === "basis" ? " en de rol toekennen" : " en de praktijkevaluatie invullen"}.</div></div>`));
+    beheerSlot.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het beheer van de examenvragen en de tijdslimiet is voorbehouden aan een admin. Als Leiding kan je hierboven wel ingediende examens valideren${!rubriekVereistPraktijk(rubriek) ? " en de toekenning doen" : " en de praktijkevaluatie invullen"}.</div></div>`));
     return wrap;
   }
   const beheer = el(`
@@ -4059,6 +4228,12 @@ function verwijderOpleidingsRecord(m, rubriek){
         t.kandidaatSpecialisaties = (t.kandidaatSpecialisaties || []).filter(s => s !== rubriek.specialisatie);
       } else if (rubriek.type === "basis" && t.rol === "lid"){
         t.rol = "opleiding";
+      } else if (rubriek.type === "custom"){
+        t.kandidaatCustom = (t.kandidaatCustom || []).filter(k => k !== rubriek.key);
+        // Een eventuele automatische toekenning (zie kentRechercheRubriekToe/rubriek.toekenning)
+        // wordt hier bewust NIET teruggedraaid: een specialisatie/rol kan intussen ook via een andere
+        // weg bevestigd zijn, en dit opruimscherm is uitdrukkelijk enkel bedoeld om testgegevens van
+        // de opleiding zelf (examens/praktijk/toekenningsdatum) te wissen.
       }
     }
     if (m.opleidingen) delete m.opleidingen[rubriek.key];
@@ -4079,7 +4254,7 @@ function renderOpleidingsHistoriek(session){
   `);
   wrap.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
   const container = wrap.querySelector("#historiekTabellen");
-  RECHERCHE_OPLEIDING_RUBRIEKEN.forEach(rubriek => {
+  alleLrdRubrieken().forEach(rubriek => {
     const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
       const rec = m.opleidingen && m.opleidingen[rubriek.key];
       return !!(rec && (rec.pogingen.length || rec.toegekendOp || (rec.praktijk && rec.praktijk.status)));
@@ -4136,7 +4311,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     return historiekWrap;
   }
   const gevraagdeRubriek = (view.tab === "opleidingen" && view.opleidingRubriek)
-    ? RECHERCHE_OPLEIDING_RUBRIEKEN.find(r => r.key === view.opleidingRubriek)
+    ? alleLrdRubrieken().find(r => r.key === view.opleidingRubriek)
     : null;
   // Rechtstreeks naar een rubriek-URL springen waar niet aan voldaan is (of die niet bestaat) mag
   // uiteraard niet alsnog toegang geven &mdash; val dan gewoon terug op de tegeltjeslijst.
@@ -4177,41 +4352,62 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     // gevolgd door een rechtstreekse toekenning van de rol "Rechercheur") &mdash; dit tabblad bestaat
     // daarom enkel voor de specialisatie-rubrieken (OBN/CSI/GO). Voor de basisopleiding gebeurt de
     // toekenning rechtstreeks vanuit het Theoretisch-Examen-tabblad (zie renderExamenVragenBeheer).
-    const praktijkAantal = (kanBeheren && actieveRubriek.type === "specialisatie") ? praktijkKandidatenVoorRubriek(actieveRubriek).length : 0;
+    const vereistPraktijk = rubriekVereistPraktijk(actieveRubriek);
+    const praktijkAantal = (kanBeheren && vereistPraktijk) ? praktijkKandidatenVoorRubriek(actieveRubriek).length : 0;
     const subtabs = [];
     // Voor Leiding blijven alle tabbladen altijd zichtbaar (die moet alles kunnen beheren/nakijken,
     // los van de eigen fase). Voor een kandidaat/lid verdwijnt "Theoretisch Examen" volledig (i.p.v.
     // enkel op slot) zodra de theorie al geslaagd is &mdash; dat tabblad heeft dan niets meer te melden
-    // en het resultaat staat sowieso al bij "Resultaten".
-    if (kanBeheren || fase !== "theorie-geslaagd" && fase !== "behaald"){
+    // en het resultaat staat sowieso al bij "Resultaten". Een zelf aangemaakte opleiding zonder
+    // theoretisch examen (zie rubriekVereistTheorie) krijgt dit tabblad helemaal niet.
+    if (rubriekVereistTheorie(actieveRubriek) && (kanBeheren || fase !== "theorie-geslaagd" && fase !== "behaald")){
       subtabs.push({ key: "examen", label: "Theoretisch Examen" + (fase === "wacht-op-verwerking" ? " (reeds afgelegd)" : ""), open: fase === "kandidaat" || kanBeheren });
     }
-    subtabs.push({ key: "handleiding", label: "Opleiding / Handleiding", open: handleidingKlaar || kanBeheren });
-    subtabs.push({ key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren });
+    if (rubriekHeeftHandleiding(actieveRubriek)) subtabs.push({ key: "handleiding", label: "Opleiding / Handleiding", open: handleidingKlaar || kanBeheren });
+    if (rubriekHeeftResultaten(actieveRubriek)) subtabs.push({ key: "resultaten", label: "Resultaten", open: resultatenKlaar || kanBeheren });
     // Zelfde redenering voor "Praktijkevaluatie": zodra de rubriek effectief behaald is (toegekend),
     // heeft dit tabblad voor de kandidaat zelf niets meer te doen &mdash; het praktijkresultaat komt dan
     // mee te staan bij "Resultaten" (zie hieronder) zodat het raadpleegbaar blijft.
-    if (actieveRubriek.type === "specialisatie" && (kanBeheren || fase !== "behaald")){
+    if (vereistPraktijk && (kanBeheren || fase !== "behaald")){
       subtabs.push({ key: "praktijk", label: "Praktijkevaluatie" + (praktijkAantal ? ` (${praktijkAantal})` : ""), open: handleidingKlaar || kanBeheren });
     }
     if (!view.opleidingSubtab || !subtabs.some(t => t.key === view.opleidingSubtab)){
-      if (fase === "behaald") view.opleidingSubtab = "handleiding";
-      else if (fase === "theorie-geslaagd" || fase === "niet-geslaagd-wacht-herkansing") view.opleidingSubtab = "resultaten";
-      else view.opleidingSubtab = "examen";
+      if (fase === "behaald" && subtabs.some(t => t.key === "handleiding")) view.opleidingSubtab = "handleiding";
+      else if ((fase === "theorie-geslaagd" || fase === "niet-geslaagd-wacht-herkansing") && subtabs.some(t => t.key === "resultaten")) view.opleidingSubtab = "resultaten";
+      else if (subtabs.some(t => t.key === "examen")) view.opleidingSubtab = "examen";
+      else view.opleidingSubtab = subtabs.length ? subtabs[0].key : null;
     }
+    // "Klaar voor toekenning": zonder apart praktijkgedeelte (basisopleiding, of een zelf aangemaakte
+    // opleiding zonder praktijksectie) kan Leiding meteen toekennen zodra de theorie geslaagd is (of,
+    // bij een opleiding zonder theoretisch examen, zodra iemand kandidaat is) &mdash; dit stond vroeger
+    // binnen het Theoretisch-Examen-tabblad, maar staat nu hier los van (dat tabblad bestaat soms niet
+    // eens, zie hierboven).
+    const toonToekenningBoard = kanBeheren && !vereistPraktijk;
     const detail = el(`
       <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
         <div class="section-title" style="margin-bottom:16px">LRD</div>
-        <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken" style="margin-bottom:16px">&larr; Terug naar opleidingen</button>
+        <div class="row" style="margin-bottom:16px">
+          <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken">&larr; Terug naar opleidingen</button>
+          ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="verwijderCustomBtn" style="color:#e05f5f">Opleiding verwijderen</button>` : ""}
+        </div>
         <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)}</div>
         <div id="kandidatenBeheerSlot"></div>
-        <div style="display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:24px" id="opleidingSubtabs"></div>
+        <div id="toekenningBoardSlot"></div>
+        ${subtabs.length ? `<div style="display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:24px" id="opleidingSubtabs"></div>` : ""}
         <div id="opleidingSubtabContent"></div>
       </div>
     `);
     detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
+    const verwijderBtn = detail.querySelector("#verwijderCustomBtn");
+    if (verwijderBtn) verwijderBtn.addEventListener("click", () => verwijderCustomOpleiding(actieveRubriek));
     if (kanBeheren){
       detail.querySelector("#kandidatenBeheerSlot").appendChild(renderKandidatenBeheer(actieveRubriek));
+      if (toonToekenningBoard) detail.querySelector("#toekenningBoardSlot").appendChild(renderKlaarVoorToekenningBasis(actieveRubriek));
+    }
+    const content = detail.querySelector("#opleidingSubtabContent");
+    if (!subtabs.length){
+      content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Deze opleiding heeft geen examen, handleiding, resultaten of praktijkgedeelte ingesteld &mdash; enkel kandidaten aanduiden en toekennen hierboven.</div></div>`));
+      return detail;
     }
     const tabBar = detail.querySelector("#opleidingSubtabs");
     subtabs.forEach(t => {
@@ -4219,7 +4415,6 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       b.addEventListener("click", () => go("opleidingen", { opleidingRubriek: actieveRubriek.key, opleidingSubtab: t.key }));
       tabBar.appendChild(b);
     });
-    const content = detail.querySelector("#opleidingSubtabContent");
     const huidigeTab = subtabs.find(t => t.key === view.opleidingSubtab);
     if (huidigeTab.key === "examen"){
       if (kanBeheren){
@@ -4231,7 +4426,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       } else if (fase === "niet-geslaagd-wacht-herkansing"){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Een nieuwe poging is nog niet mogelijk. Raadpleeg de Resultaten voor de datum waarop een herkansing kan.</div></div>`));
       } else if (fase === "theorie-geslaagd"){
-        const vervolgTekst = actieveRubriek.type === "basis" ? "de toekenning volgt via Leiding" : "de praktijkevaluatie volgt via Leiding";
+        const vervolgTekst = vereistPraktijk ? "de praktijkevaluatie volgt via Leiding" : "de toekenning volgt via Leiding";
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is reeds geslaagd. Raadpleeg de Resultaten; ${vervolgTekst}.</div></div>`));
       } else {
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het theoretisch examen is niet (meer) van toepassing &mdash; deze rubriek is al behaald.</div></div>`));
@@ -4266,6 +4461,18 @@ function renderRechercheOpleidingenBlok(session, metDivider){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Resultaten worden zichtbaar na het afleggen en verwerken van het theoretisch examen.</div></div>`));
       } else if (kanBeheren && !liveM){
         content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Resultaten zijn per kandidaat te raadplegen via diens opleidingshistoriek.</div></div>`));
+      } else if (!rubriekVereistTheorie(actieveRubriek)){
+        // Een zelf aangemaakte opleiding zonder theoretisch examen (zie rubriekVereistTheorie) heeft
+        // geen examenresultaat om te tonen &mdash; enkel, indien van toepassing, het praktijkresultaat
+        // en/of de toekenningsstatus.
+        const rec = liveM ? opleidingRecord(liveM, actieveRubriek.key) : { praktijk: {} };
+        if (vereistPraktijk && rec.praktijk && rec.praktijk.status){
+          content.appendChild(el(`<div><div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:8px">Praktijkevaluatie</div>${praktijkGeschiedenisHtml(rec)}</div>`));
+        } else if (rec.toegekendOp){
+          content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Deze opleiding is toegekend/voltooid op ${escapeHtml(rec.toegekendOp)}.</div></div>`));
+        } else {
+          content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Nog geen resultaten geregistreerd.</div></div>`));
+        }
       } else {
         // liveM is hier altijd gekend (resultatenKlaar is enkel bereikbaar voor een kandidaat/lid met
         // minstens één gecontroleerde poging) &mdash; behalve voor Leiding die zelf geen kandidaat is,
@@ -4283,7 +4490,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
           // Het label "Theoretisch examen" verduidelijkt waar dit resultaat over gaat zodra er
           // hieronder ook een apart Praktijkevaluatie-blokje bijkomt (anders zou het net lijken alsof
           // dit ene resultaat de volledige rubriek dekt).
-          const toontPraktijkBlok = actieveRubriek.type === "specialisatie" && fase === "behaald" && rec.praktijk && rec.praktijk.status;
+          const toontPraktijkBlok = vereistPraktijk && fase === "behaald" && rec.praktijk && rec.praktijk.status;
           const resultaatHtml = el(`
             <div>
               ${banner}
@@ -4391,12 +4598,18 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
       <div class="row" style="margin-bottom:16px">
         <div class="section-title" style="margin:0">LRD</div>
-        ${kanBeherenTegellijst ? `<button class="btn btn-ghost btn-sm" id="opleidingHistoriekBtn">Opleidingshistoriek</button>` : ""}
+        <div style="display:flex;gap:8px">
+          ${kanBeherenTegellijst ? `<button class="btn btn-ghost btn-sm" id="nieuweOpleidingBtn">+ Nieuwe opleiding</button>` : ""}
+          ${kanBeherenTegellijst ? `<button class="btn btn-ghost btn-sm" id="opleidingHistoriekBtn">Opleidingshistoriek</button>` : ""}
+        </div>
       </div>
-      ${RECHERCHE_OPLEIDING_RUBRIEKEN.map(rubriekTileHtml).join("")}
+      ${alleLrdRubrieken().map(rubriekTileHtml).join("")}
     </div>
   `);
-  if (kanBeherenTegellijst) wrap.querySelector("#opleidingHistoriekBtn").addEventListener("click", () => go("opleidingen", { opleidingHistoriek: true }));
+  if (kanBeherenTegellijst){
+    wrap.querySelector("#opleidingHistoriekBtn").addEventListener("click", () => go("opleidingen", { opleidingHistoriek: true }));
+    wrap.querySelector("#nieuweOpleidingBtn").addEventListener("click", () => openNieuweOpleidingForm());
+  }
   wrap.querySelectorAll(".opleiding-rubriek-tile[data-klikbaar='1']").forEach(tile => {
     tile.addEventListener("click", () => go("opleidingen", { opleidingRubriek: tile.dataset.key }));
   });
@@ -4414,7 +4627,7 @@ function renderOpleidingen(session){
   // zichtbaar voor een combi-lid, zoals voorheen.
   const eenheden = zichtbareEenhedenVoor(session);
   const rubriekOpen = view.tab === "opleidingen" && !!view.opleidingRubriek && !view.opleidingHistoriek;
-  const actieveEenheid = rubriekOpen && RECHERCHE_OPLEIDING_RUBRIEKEN.some(r => r.key === view.opleidingRubriek) ? "recherche" : null;
+  const actieveEenheid = rubriekOpen && alleLrdRubrieken().some(r => r.key === view.opleidingRubriek) ? "recherche" : null;
   const teTonenEenheden = actieveEenheid ? eenheden.filter(e => e === actieveEenheid) : eenheden;
   const wrap = el(`<div></div>`);
   teTonenEenheden.forEach((eenheidKey, i) => {
@@ -7764,7 +7977,7 @@ function genereerUniekeToegangscodeAsync(){
 // kersverse toewijzing niet alsnog automatisch kandidaat maakt &mdash; Leiding moet dat voortaan altijd
 // zelf aanvinken in het kandidatenbeheer, net als bij een specialisatie.
 function nieuweToewijzing(eenheidKey){
-  return { eenheid: eenheidKey, afdeling: eenheidKey === "ae" ? "tactisch" : null, rol: eenheidKey === "ae" ? "lid" : "opleiding", specialisaties: [], callsign: "", kandidaatSpecialisaties: [], kandidaatBasis: false };
+  return { eenheid: eenheidKey, afdeling: eenheidKey === "ae" ? "tactisch" : null, rol: eenheidKey === "ae" ? "lid" : "opleiding", specialisaties: [], callsign: "", kandidaatSpecialisaties: [], kandidaatBasis: false, kandidaatCustom: [] };
 }
 function openMemberForm(member, viewerSession){
   // Zie openSimpleDocForm hierboven: enkel het ID bewaren, bij opslaan altijd live opzoeken.
