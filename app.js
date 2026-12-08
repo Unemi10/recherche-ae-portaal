@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r10";
+const APP_BUILD = "2026-12-08-r11";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -1715,14 +1715,20 @@ function hernoemSpecialisatie(groep, key, nieuweNaam){
   DB.save(db);
   return { ok: true };
 }
-// Specialisatie verwijderen — verwijdert enkel de keuze voor de toekomst (keuzelijsten in het
-// lid-/toewijzingsformulier en bij het aanmaken van een nieuwe opleiding); leden die de specialisatie
-// al hebben, en eventuele opleidingsrubrieken/verslagtypes die er via de vaste key naar verwijzen
-// (bv. de ingebakken OBN/CSI/GO-opleidingen), blijven gewoon werken — enkel de key verdwijnt uit de
-// algemene keuzelijst, net als bij een verwijderde opleiding.
+// Verwijdert een specialisatie volledig: zowel uit de keuzelijst (voor de toekomst) als bij elk lid
+// dat ze al had of waarvoor ze als kandidaat liep — anders bleef de key als "specxxxxxxx" op de
+// ledenlijst/het ledenprofiel staan omdat specialisatieNaam() geen weergavenaam meer kan opzoeken.
 function verwijderSpecialisatie(groep, key){
   const naam = specialisatieNaam(key);
   specialisatieGroepLijstVervang(groep, specialisatieGroepLijst(groep).filter(s => s.key !== key));
+  (db.members || []).forEach(m => {
+    (m.toewijzingen || []).forEach(t => {
+      const hoortBijGroep = groep === "recherche" ? t.eenheid === "recherche" : (t.eenheid === "ae" && (t.afdeling || "tactisch") === groep);
+      if (!hoortBijGroep) return;
+      if (Array.isArray(t.specialisaties)) t.specialisaties = t.specialisaties.filter(s => s !== key);
+      if (Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = t.kandidaatSpecialisaties.filter(s => s !== key);
+    });
+  });
   logActiviteit(getSession(), `Specialisatie "${naam}" verwijderd`);
   DB.save(db);
 }
@@ -1762,7 +1768,7 @@ function openSpecialisatiesBeheerForm(session){
     document.querySelectorAll(".del-spec").forEach(btn => {
       btn.addEventListener("click", () => {
         const key = btn.dataset.key;
-        confirmModal(`Specialisatie "${escapeHtml(specialisatieNaam(key))}" verwijderen? Leden die ze al hebben, behouden ze gewoon; ze verdwijnt enkel als keuze voor de toekomst.`, () => {
+        confirmModal(`Specialisatie "${escapeHtml(specialisatieNaam(key))}" verwijderen? Ze wordt ook bij leden die ze al hebben (of als kandidaat) verwijderd, en verdwijnt als keuze voor de toekomst.`, () => {
           verwijderSpecialisatie(huidigeGroep, key);
           tekenLijst();
         }, "Verwijderen");
@@ -2006,6 +2012,33 @@ function verwijderCustomOpleiding(rubriek){
     DB.save(db);
     go("opleidingen");
   }, "Verwijderen");
+}
+// Zelf aangemaakte opleiding hernoemen (Leiding-only) — wijzigt enkel de titel; secties, toekenning
+// en alle historiek/kandidaatgegevens die naar de (onveranderde) key verwijzen, blijven onaangeroerd.
+function hernoemCustomOpleiding(rubriek){
+  openModal(`
+    <div class="modal-head"><h2>Opleiding hernoemen</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Titel</label><input id="fHernoemTitel" value="${escapeHtml(rubriek.titel)}"></div>
+    <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveHernoemTitel">Opslaan</button></div>
+  `);
+  document.getElementById("mClose").addEventListener("click", () => go("opleidingen", { opleidingRubriek: rubriek.key }));
+  document.getElementById("saveHernoemTitel").addEventListener("click", () => {
+    const nieuweTitel = document.getElementById("fHernoemTitel").value.trim();
+    if (!nieuweTitel){
+      alert("Vul een titel in.");
+      return;
+    }
+    const r = (db.aangemaakteOpleidingen || []).find(x => x.key === rubriek.key);
+    if (!r){
+      closeModal();
+      return;
+    }
+    const vorigeTitel = r.titel;
+    r.titel = nieuweTitel;
+    logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
+    DB.save(db);
+    go("opleidingen", { opleidingRubriek: rubriek.key });
+  });
 }
 // Mag deze sessie de rubriek-pagina openen? Basis staat open zodra het lid de basisopleiding al
 // behaald heeft (naslagwerk, rol minstens Rechercheur) of er expliciet kandidaat voor aangeduid is
@@ -4633,6 +4666,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
         <div class="section-title" style="margin-bottom:16px">LRD</div>
         <div class="row" style="margin-bottom:16px">
           <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken">&larr; Terug naar opleidingen</button>
+          ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="hernoemCustomBtn">Titel bewerken</button>` : ""}
           ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="verwijderCustomBtn" style="color:#e05f5f">Opleiding verwijderen</button>` : ""}
           ${kanBeheren && actieveRubriek.type === "specialisatie" ? `<button class="btn btn-ghost btn-sm" id="archiefToggleBtn">${rubriekIsGearchiveerd(actieveRubriek) ? "Activeren" : "Archiveren"}</button>` : ""}
         </div>
@@ -4644,6 +4678,8 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       </div>
     `);
     detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
+    const hernoemBtn = detail.querySelector("#hernoemCustomBtn");
+    if (hernoemBtn) hernoemBtn.addEventListener("click", () => hernoemCustomOpleiding(actieveRubriek));
     const verwijderBtn = detail.querySelector("#verwijderCustomBtn");
     if (verwijderBtn) verwijderBtn.addEventListener("click", () => verwijderCustomOpleiding(actieveRubriek));
     const archiefBtn = detail.querySelector("#archiefToggleBtn");
