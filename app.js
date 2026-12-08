@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r9";
+const APP_BUILD = "2026-12-08-r10";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -393,6 +393,19 @@ function migrateDb(data){
     data.specialisaties = vasteKeys.map(k => ({ key: k, naam: k }))
       .concat(overgenomenCustom.map(s => ({ key: s, naam: s })));
     delete data.aangemaakteSpecialisaties;
+  }
+  // AE-specialisaties: zelfde data-gedreven { key, naam }[]-model, maar per afdeling (tactisch/
+  // interventie) — zie openSpecialisatiesBeheerForm (AE-leiding/admin-only). Gezaaid met de vroeger
+  // hardcoded AE_SPECIALISATIES-lijsten (key=naam, dus bestaande ledengegevens blijven werken).
+  if (!data.aeSpecialisaties || typeof data.aeSpecialisaties !== "object"){
+    const vasteAe = {
+      tactisch: ["Basis", "Medic", "EOD", "Sniper", "Piloot (DAFA)", "K9", "Breacher"],
+      interventie: ["Basis", "Medic", "ERT", "First Speaker"]
+    };
+    data.aeSpecialisaties = {
+      tactisch: vasteAe.tactisch.map(s => ({ key: s, naam: s })),
+      interventie: vasteAe.interventie.map(s => ({ key: s, naam: s }))
+    };
   }
   // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
   // zichtbaar/bewerkbaar voor leden van diezelfde eenheid (zie renderDossierLijst/renderApp).
@@ -1614,66 +1627,87 @@ const ROL_CHIP_CLASS = { leiding: "chip-gold", opleiding: "chip-pending", lid: "
 // verschillen per eenheid.
 const AE_ROL_LABEL = { leiding: "Leiding", hoofdrechercheur: "Teamleider", lid: "Operator" };
 const AE_AFDELING_LABEL = { tactisch: "AE-Tactisch (EAGLE)", interventie: "AE-Interventie (FALCON)" };
-const AE_SPECIALISATIES = {
-  tactisch: ["Basis", "Medic", "EOD", "Sniper", "Piloot (DAFA)", "K9", "Breacher"],
-  interventie: ["Basis", "Medic", "ERT", "First Speaker"]
-};
-// Alle Recherche-specialisaties: { key, naam }[]. De key is onveranderlijk (gebruikt om een
-// specialisatie te matchen op een lid se toewijzing, in opleidingsrubrieken, verslagtypes, ...);
-// enkel de naam (de weergavetekst) kan achteraf aangepast worden via het beheerscherm hieronder.
-// Volledig data-gedreven (db.specialisaties) &mdash; zie DB-migratie voor de initiële 3 (OBN/CSI/GO).
+// Specialisatie-"groepen": "recherche" (één gezamenlijke lijst) en de 2 AE-afdelingen (elk hun
+// eigen lijst). Elke groep is data-gedreven: { key, naam }[], de key onveranderlijk (gebruikt om een
+// specialisatie te matchen op een lid se toewijzing, in opleidingsrubrieken, verslagtypes, ...),
+// enkel de naam (weergavetekst) kan achteraf aangepast worden via het beheerscherm hieronder.
+// Volledig data-gedreven (db.specialisaties resp. db.aeSpecialisaties.tactisch/interventie) &mdash;
+// zie DB-migratie voor de initiële waarden (de vroegere OBN/CSI/GO resp. AE_SPECIALISATIES-constante).
+const SPECIALISATIE_GROEP_LABEL = { recherche: "Recherche", tactisch: "AE &mdash; Tactisch", interventie: "AE &mdash; Interventie" };
+function specialisatieGroepLijst(groep){
+  if (groep === "recherche") return db.specialisaties || [];
+  return (db.aeSpecialisaties && db.aeSpecialisaties[groep]) || [];
+}
+function specialisatieGroepLijstVervang(groep, lijst){
+  if (groep === "recherche"){ db.specialisaties = lijst; return; }
+  if (!db.aeSpecialisaties) db.aeSpecialisaties = {};
+  db.aeSpecialisaties[groep] = lijst;
+}
+// Recherche-specialisaties (kortere naam, overal elders in de app gebruikt waar enkel de Recherche
+// relevant is: ledenformulier, toewijzingsformulier, toekenning bij een zelf aangemaakte opleiding).
 function alleSpecialisaties(){
-  return db.specialisaties || [];
+  return specialisatieGroepLijst("recherche");
 }
-// Weergavenaam van een specialisatie-key; valt terug op de key zelf als de specialisatie intussen
-// verwijderd is (zie verwijderSpecialisatie) — zo blijft een oudere, reeds toegekende specialisatie
-// altijd nog iets zinnigs tonen i.p.v. leeg te komen staan.
-function specialisatieNaam(key){
-  const s = (db.specialisaties || []).find(x => x.key === key);
-  return s ? s.naam : key;
-}
-// AE's specialisaties zijn een vaste, per-afdeling string-lijst (zie AE_SPECIALISATIES) — hier
-// genormaliseerd naar dezelfde { key, naam }-vorm als alleSpecialisaties(), zodat de checkbox-
-// rendering hieronder (specialisatieCheckboxenHtml) voor beide eenheden identiek kan blijven.
+// AE-specialisaties van één afdeling, genormaliseerd naar dezelfde { key, naam }-vorm als
+// alleSpecialisaties(), zodat de checkbox-rendering hieronder (specialisatieCheckboxenHtml) voor
+// beide eenheden identiek kan blijven.
 function aeSpecialisatieOpties(afdelingKey){
-  return (AE_SPECIALISATIES[afdelingKey] || []).map(s => ({ key: s, naam: s }));
+  return specialisatieGroepLijst(afdelingKey);
+}
+// Weergavenaam van een specialisatie-key, over alle groepen heen (Recherche + beide AE-afdelingen) —
+// gebruikt in chips/tabellen die Recherche- en AE-leden door elkaar tonen. Valt terug op de key zelf
+// als de specialisatie intussen verwijderd is (zie verwijderSpecialisatie) — zo blijft een oudere,
+// reeds toegekende specialisatie altijd nog iets zinnigs tonen i.p.v. leeg te komen staan.
+function specialisatieNaam(key){
+  const groepen = ["recherche", "tactisch", "interventie"];
+  for (const groep of groepen){
+    const s = specialisatieGroepLijst(groep).find(x => x.key === key);
+    if (s) return s.naam;
+  }
+  return key;
 }
 // Gedeelde checkbox-groep-HTML voor een specialisatiekeuze (lid-/toewijzingsformulier) — opties is
 // een { key, naam }[] (zie alleSpecialisaties/aeSpecialisatieOpties), geselecteerd de huidige keys.
 function specialisatieCheckboxenHtml(opties, geselecteerd, cls){
   return opties.map(o => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="${cls}" value="${escapeHtml(o.key)}" ${geselecteerd.includes(o.key) ? "checked" : ""}> ${escapeHtml(o.naam)}</label>`).join("");
 }
-// Mag deze sessie specialisaties beheren (toevoegen/hernoemen/verwijderen)? Enkel Leiding binnen de
-// eigen dienst (hier: Recherche) en admin — zie openSpecialisatiesBeheerForm. AE heeft een eigen,
-// vaste specialisatie-indeling per afdeling (zie AE_SPECIALISATIES) die hier niet aangepast wordt.
-function magSpecialisatiesBeheren(session){
-  if (isAdmin(session)) return true;
-  return toewijzingenVoorEenheid(session, "recherche").some(t => t.rol === "leiding");
+// Welke specialisatie-groepen mag deze sessie beheren (toevoegen/hernoemen/verwijderen)? Admin altijd
+// alle 3; anders enkel de groep(en) van de eigen dienst: Leiding Recherche -> "recherche", Leiding AE
+// -> beide AE-afdelingen (AE-leiding wordt, net als bij magVolgordeBeheren, niet per afdeling
+// opgesplitst — wie leiding is in één AE-afdeling, beheert de specialisaties van de hele AE).
+function beheerbareSpecialisatieGroepen(session){
+  if (isAdmin(session)) return ["recherche", "tactisch", "interventie"];
+  const groepen = [];
+  if (toewijzingenVoorEenheid(session, "recherche").some(t => t.rol === "leiding")) groepen.push("recherche");
+  if (toewijzingenVoorEenheid(session, "ae").some(t => t.rol === "leiding")) groepen.push("tactisch", "interventie");
+  return groepen;
 }
-// Nieuwe specialisatie toevoegen (enkel via het beheerscherm, zie magSpecialisatiesBeheren). Geeft
-// { ok: true } bij succes, of { ok: false, fout } met een boodschap om aan de gebruiker te tonen.
-function voegNieuweSpecialisatieToe(naam){
+// Nieuwe specialisatie toevoegen aan een groep (enkel via het beheerscherm, zie
+// beheerbareSpecialisatieGroepen). Geeft { ok: true } bij succes, of { ok: false, fout } met een
+// boodschap om aan de gebruiker te tonen.
+function voegNieuweSpecialisatieToe(groep, naam){
   const schoon = (naam || "").trim();
   if (!schoon) return { ok: false, fout: "Vul een naam in." };
-  if (alleSpecialisaties().some(s => s.naam.toLowerCase() === schoon.toLowerCase())){
+  const lijst = specialisatieGroepLijst(groep);
+  if (lijst.some(s => s.naam.toLowerCase() === schoon.toLowerCase())){
     return { ok: false, fout: "Deze specialisatie bestaat al." };
   }
-  if (!Array.isArray(db.specialisaties)) db.specialisaties = [];
   const key = "spec" + Date.now() + Math.floor(Math.random() * 1000);
-  db.specialisaties.push({ key, naam: schoon });
-  logActiviteit(getSession(), `Specialisatie "${schoon}" aangemaakt`);
+  specialisatieGroepLijstVervang(groep, lijst.concat([{ key, naam: schoon }]));
+  logActiviteit(getSession(), `Specialisatie "${schoon}" aangemaakt (${SPECIALISATIE_GROEP_LABEL[groep].replace("&mdash;", "-")})`);
   DB.save(db);
   return { ok: true };
 }
 // Specialisatie hernoemen — enkel de weergavenaam wijzigt, de key (en dus elke bestaande koppeling:
 // leden die ze al hebben, opleidingsrubrieken, verslagtypes) blijft onaangeroerd.
-function hernoemSpecialisatie(key, nieuweNaam){
+function hernoemSpecialisatie(groep, key, nieuweNaam){
   const schoon = (nieuweNaam || "").trim();
   if (!schoon) return { ok: false, fout: "Vul een naam in." };
-  if (alleSpecialisaties().some(s => s.key !== key && s.naam.toLowerCase() === schoon.toLowerCase())){
+  const lijst = specialisatieGroepLijst(groep);
+  if (lijst.some(s => s.key !== key && s.naam.toLowerCase() === schoon.toLowerCase())){
     return { ok: false, fout: "Deze naam is al in gebruik door een andere specialisatie." };
   }
-  const s = (db.specialisaties || []).find(x => x.key === key);
+  const s = lijst.find(x => x.key === key);
   if (!s) return { ok: false, fout: "Specialisatie niet gevonden." };
   const vorigeNaam = s.naam;
   s.naam = schoon;
@@ -1686,21 +1720,28 @@ function hernoemSpecialisatie(key, nieuweNaam){
 // al hebben, en eventuele opleidingsrubrieken/verslagtypes die er via de vaste key naar verwijzen
 // (bv. de ingebakken OBN/CSI/GO-opleidingen), blijven gewoon werken — enkel de key verdwijnt uit de
 // algemene keuzelijst, net als bij een verwijderde opleiding.
-function verwijderSpecialisatie(key){
-  db.specialisaties = (db.specialisaties || []).filter(s => s.key !== key);
-  logActiviteit(getSession(), `Specialisatie "${specialisatieNaam(key)}" verwijderd`);
+function verwijderSpecialisatie(groep, key){
+  const naam = specialisatieNaam(key);
+  specialisatieGroepLijstVervang(groep, specialisatieGroepLijst(groep).filter(s => s.key !== key));
+  logActiviteit(getSession(), `Specialisatie "${naam}" verwijderd`);
   DB.save(db);
 }
-// Losstaand beheerscherm voor Recherche-specialisaties (Leiding/admin-only, zie
-// magSpecialisatiesBeheren), bereikbaar vanuit Ledenbeheer. Alle specialisaties — ook de 3 die bij
-// de start van de app al ingebakken zaten (OBN/CSI/GO) — kunnen hier hernoemd en verwijderd worden;
-// een opleiding kan ze daarna via "+ Nieuwe opleiding" koppelen.
+// Losstaand beheerscherm voor specialisaties (Leiding/admin-only, zie beheerbareSpecialisatieGroepen),
+// bereikbaar vanuit Ledenbeheer. Alle specialisaties — ook de oorspronkelijk ingebakken (OBN/CSI/GO,
+// en de AE-specialisaties per afdeling) — kunnen hier hernoemd en verwijderd worden; een
+// LRD-opleiding kan een Recherche-specialisatie nadien via "+ Nieuwe opleiding" koppelen.
 function openSpecialisatiesBeheerForm(session){
+  const groepen = beheerbareSpecialisatieGroepen(session);
+  if (!groepen.length) return;
+  let huidigeGroep = groepen[0];
   function tekenLijst(){
-    const lijst = alleSpecialisaties();
+    const lijst = specialisatieGroepLijst(huidigeGroep);
     openModal(`
       <div class="modal-head"><h2>Specialisaties beheren</h2><button class="modal-close" id="mClose">&times;</button></div>
-      <div class="hint" style="margin-bottom:12px">Recherche-specialisaties. Een specialisatie kan nadien gekoppeld worden aan een opleiding via "+ Nieuwe opleiding". Hernoemen verandert enkel de weergavenaam; bestaande koppelingen (leden die ze al hebben, ingebakken opleidingen) blijven intact.</div>
+      ${groepen.length > 1 ? `<div class="field"><label>Groep</label>
+        <select id="fGroep">${groepen.map(g => `<option value="${g}" ${g === huidigeGroep ? "selected" : ""}>${SPECIALISATIE_GROEP_LABEL[g]}</option>`).join("")}</select>
+      </div>` : ""}
+      <div class="hint" style="margin-bottom:12px">${huidigeGroep === "recherche" ? `Recherche-specialisaties. Een specialisatie kan nadien gekoppeld worden aan een opleiding via "+ Nieuwe opleiding".` : `AE-specialisaties (${SPECIALISATIE_GROEP_LABEL[huidigeGroep].replace("AE &mdash; ", "")}).`} Hernoemen verandert enkel de weergavenaam; bestaande koppelingen (leden die ze al hebben) blijven intact.</div>
       <div style="margin-bottom:16px">
         ${lijst.length ? lijst.map(s => `
           <div class="row">
@@ -1716,11 +1757,13 @@ function openSpecialisatiesBeheerForm(session){
       <div style="display:flex;gap:10px"><button class="btn btn-gold" id="addSpecBtn">Toevoegen</button></div>
     `, true);
     document.getElementById("mClose").addEventListener("click", closeModal);
+    const groepSel = document.getElementById("fGroep");
+    if (groepSel) groepSel.addEventListener("change", () => { huidigeGroep = groepSel.value; tekenLijst(); });
     document.querySelectorAll(".del-spec").forEach(btn => {
       btn.addEventListener("click", () => {
         const key = btn.dataset.key;
         confirmModal(`Specialisatie "${escapeHtml(specialisatieNaam(key))}" verwijderen? Leden die ze al hebben, behouden ze gewoon; ze verdwijnt enkel als keuze voor de toekomst.`, () => {
-          verwijderSpecialisatie(key);
+          verwijderSpecialisatie(huidigeGroep, key);
           tekenLijst();
         }, "Verwijderen");
       });
@@ -1736,7 +1779,7 @@ function openSpecialisatiesBeheerForm(session){
         `);
         document.getElementById("mClose2").addEventListener("click", () => tekenLijst());
         document.getElementById("saveHernoemSpec").addEventListener("click", () => {
-          const resultaat = hernoemSpecialisatie(key, document.getElementById("fHernoemSpec").value);
+          const resultaat = hernoemSpecialisatie(huidigeGroep, key, document.getElementById("fHernoemSpec").value);
           if (!resultaat.ok){
             alert(resultaat.fout);
             return;
@@ -1747,7 +1790,7 @@ function openSpecialisatiesBeheerForm(session){
     });
     document.getElementById("addSpecBtn").addEventListener("click", () => {
       const input = document.getElementById("fNieuweSpec");
-      const resultaat = voegNieuweSpecialisatieToe(input.value);
+      const resultaat = voegNieuweSpecialisatieToe(huidigeGroep, input.value);
       if (!resultaat.ok){
         alert(resultaat.fout);
         return;
@@ -2819,7 +2862,7 @@ function renderOverOns(){
                   <div style="font-size:15px;font-weight:700;margin-bottom:2px">AE-Tactisch</div>
                   <div class="org-subtitle">Roepnaam: EAGLE</div>
                   <div class="muted" style="font-size:13px;line-height:1.5;margin:8px 0">Planning en uitvoering van tactische operaties en huiszoekingen.</div>
-                  <div>${AE_SPECIALISATIES.tactisch.map(s => `<span class="chip chip-muted" style="margin:0 4px 4px 0">${s}</span>`).join("")}</div>
+                  <div>${aeSpecialisatieOpties("tactisch").map(s => `<span class="chip chip-muted" style="margin:0 4px 4px 0">${escapeHtml(s.naam)}</span>`).join("")}</div>
                 </div>
               </div>
               <div class="org-branch">
@@ -2828,7 +2871,7 @@ function renderOverOns(){
                   <div style="font-size:15px;font-weight:700;margin-bottom:2px">AE-Interventie</div>
                   <div class="org-subtitle">Roepnaam: FALCON</div>
                   <div class="muted" style="font-size:13px;line-height:1.5;margin:8px 0">Snelle, directe interventies en crisisrespons.</div>
-                  <div>${AE_SPECIALISATIES.interventie.map(s => `<span class="chip chip-muted" style="margin:0 4px 4px 0">${s}</span>`).join("")}</div>
+                  <div>${aeSpecialisatieOpties("interventie").map(s => `<span class="chip chip-muted" style="margin:0 4px 4px 0">${escapeHtml(s.naam)}</span>`).join("")}</div>
                 </div>
               </div>
             </div>
@@ -8239,7 +8282,7 @@ function beheerLeden(session){
   // nuttig; ziet iemand toch maar één eenheid, dan is een kop boven de enige tabel overbodig.
   const toonGroepsKop = zichtbareEenheden.length > 1;
   const alleZichtbaar = zichtbareLeden();
-  const viewerMagSpecBeheren = magSpecialisatiesBeheren(session);
+  const viewerMagSpecBeheren = beheerbareSpecialisatieGroepen(session).length > 0;
   const wrap = el(`<div>
     <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       ${viewerMagToevoegen ? `<button class="btn btn-gold btn-sm" id="addMemberBtn">+ Lid toevoegen</button>` : ""}
