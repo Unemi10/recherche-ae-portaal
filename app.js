@@ -18,6 +18,15 @@ let firestoreDocRef = null;
 // maar elk in hun eigen klein document in een aparte collectie, enkel opgehaald wanneer een foto
 // ook echt getoond moet worden. Zo blijft alles behalve de foto's zelf razendsnel synchroniseren.
 let fotosCollectionRef = null;
+// Toegangscodes staan BEWUST niet (meer) in het hoofddocument en ook niet samen in één
+// doorzoekbare collectie: "recherche_toegangscodes_test/{code}" (document-ID = de code zelf) en
+// "recherche_ledencodes_test/{memberId}" (document-ID = het lid-ID) zijn elk enkel op te vragen
+// via get() op een gekende, exacte sleutel. De Firestore-rules staan voor beide bewust GEEN
+// list()/query() toe — enkel iemand die de code (of het lid-ID) al kent kan het bijhorende
+// document opvragen. Zo kan niemand, ook geen ingelogde sessie, ooit nog "alle codes in één
+// keer" binnenhalen, zoals voorheen wel kon via het ene gedeelde hoofddocument.
+let toegangscodesRef = null;
+let ledencodesRef = null;
 try {
   if (typeof firebase === "undefined") throw new Error("Firebase-script niet geladen (CDN onbereikbaar?).");
   firebase.initializeApp(firebaseConfig);
@@ -27,6 +36,8 @@ try {
   // naar de echte site (die wel gewoon "hoofddata"/"recherche_fotos" blijft gebruiken).
   firestoreDocRef = firebase.firestore().collection("recherche").doc("test_hoofddata");
   fotosCollectionRef = firebase.firestore().collection("recherche_fotos_test");
+  toegangscodesRef = firebase.firestore().collection("recherche_toegangscodes_test");
+  ledencodesRef = firebase.firestore().collection("recherche_ledencodes_test");
 } catch (err){
   console.error("Firebase-initialisatie mislukt:", err);
   document.addEventListener("DOMContentLoaded", () => {
@@ -754,15 +765,26 @@ function wireAanvullingenKnoppen(doc, dossierObj, session){
 function magBeheerZien(session){
   return heeftRol(session, ["leiding", "hoofdrechercheur"]);
 }
+// Geeft een Promise<boolean> terug (ipv rechtstreeks true/false): de code wordt nu via een
+// gericht get()-op-exacte-sleutel bij Firestore opgevraagd (zie toegangscodesRef hierboven) in
+// plaats van lokaal in een al-binnengehaalde lijst te zoeken, dus dit kan niet meer synchroon.
 function login(code){
-  const entry = db.accessCodes.find(c => c.code.toUpperCase() === code.trim().toUpperCase());
-  if (!entry) return false;
-  sessionStorage.setItem("rpd_session_member", String(entry.memberId));
-  // "Laatst actief" wordt enkel hier, één keer per aanmelding, bijgewerkt (niet bij elke klik) —
-  // zie het persoonlijk profiel.
-  const m = db.members.find(x => x.id === entry.memberId);
-  if (m){ m.laatstActief = nuAlsDatumTijd(); DB.save(db); }
-  return true;
+  if (!toegangscodesRef) return Promise.resolve(false);
+  const normCode = code.trim().toUpperCase();
+  if (!normCode) return Promise.resolve(false);
+  return toegangscodesRef.doc(normCode).get().then(docSnap => {
+    if (!docSnap.exists) return false;
+    const memberId = docSnap.data().memberId;
+    sessionStorage.setItem("rpd_session_member", String(memberId));
+    // "Laatst actief" wordt enkel hier, één keer per aanmelding, bijgewerkt (niet bij elke klik) —
+    // zie het persoonlijk profiel.
+    const m = db.members.find(x => x.id === memberId);
+    if (m){ m.laatstActief = nuAlsDatumTijd(); DB.save(db); }
+    return true;
+  }).catch(err => {
+    console.error("Inloggen mislukt:", err);
+    return false;
+  });
 }
 function logout(){
   sessionStorage.removeItem("rpd_session_member");
@@ -2041,12 +2063,17 @@ function openLoginModal(){
   maakWachtwoordToggleWerkend("codeInput");
   const doLogin = () => {
     const code = document.getElementById("codeInput").value;
-    if (login(code)){
-      closeModal();
-      if (!pasPendingDeepLinkToe(getSession())) go("home");
-    } else {
-      document.getElementById("loginError").style.display = "block";
-    }
+    const btn = document.getElementById("doLogin");
+    btn.disabled = true;
+    login(code).then(ok => {
+      btn.disabled = false;
+      if (ok){
+        closeModal();
+        if (!pasPendingDeepLinkToe(getSession())) go("home");
+      } else {
+        document.getElementById("loginError").style.display = "block";
+      }
+    });
   };
   document.getElementById("doLogin").addEventListener("click", doLogin);
   document.getElementById("codeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); });
@@ -2055,10 +2082,19 @@ function openLoginModal(){
 // Elk ingelogd lid kan zijn eigen toegangscode wijzigen naar iets persoonlijks, zodat de
 // oorspronkelijk toegewezen code (vaak willekeurig gegenereerd) niet voorgoed hoeft te blijven.
 function openWijzigCodeModal(session){
-  const huidigeCode = (db.accessCodes.find(c => c.memberId === session.id) || {}).code || "";
+  // Eigen huidige code wordt enkel via een gericht get()-op-eigen-lid-ID opgevraagd (nooit een
+  // list() over alle codes) — zie ledencodesRef hierboven.
+  ledencodesRef.doc(String(session.id)).get().then(snap => {
+    openWijzigCodeModalMetHuidigeCode(session, snap.exists ? snap.data().code : "");
+  }).catch(err => {
+    console.error("Ophalen huidige toegangscode mislukt:", err);
+    openWijzigCodeModalMetHuidigeCode(session, "");
+  });
+}
+function openWijzigCodeModalMetHuidigeCode(session, huidigeCode){
   openModal(`
     <div class="modal-head"><h2>Mijn toegangscode wijzigen</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div class="muted" style="font-size:13px;line-height:1.6;margin-bottom:14px">Huidige code: <strong>${huidigeCode}</strong>. Kies hieronder een nieuwe code (minstens 4 tekens, enkel letters en cijfers).</div>
+    <div class="muted" style="font-size:13px;line-height:1.6;margin-bottom:14px">Huidige code: <strong>${escapeHtml(huidigeCode || "(geen)")}</strong>. Kies hieronder een nieuwe code (minstens 4 tekens, enkel letters en cijfers).</div>
     ${wachtwoordVeldHtml("nieuweCodeInput", "Nieuwe toegangscode", 'autofocus maxlength="20"')}
     <div id="codeWijzigenError" style="color:var(--red);font-size:12px;margin-bottom:10px;display:none"></div>
     <button class="btn btn-gold" id="doWijzigCode" style="width:100%;justify-content:center">Opslaan</button>
@@ -2074,19 +2110,41 @@ function openWijzigCodeModal(session){
       errEl.style.display = "block";
       return;
     }
-    const bestaatAl = db.accessCodes.some(c => c.code === nieuw && c.memberId !== session.id);
-    if (bestaatAl){
-      errEl.textContent = "Deze code is al in gebruik door iemand anders. Kies een andere.";
+    if (nieuw === huidigeCode){ closeModal(); return; }
+    const btn = document.getElementById("doWijzigCode");
+    btn.disabled = true;
+    // Uniciteit checken via een gerichte get() op de kandidaat-code zelf (bestaat dat document
+    // al, en zo ja voor een ander lid?) ipv een list() over alle codes.
+    toegangscodesRef.doc(nieuw).get().then(snap => {
+      if (snap.exists && snap.data().memberId !== session.id){
+        btn.disabled = false;
+        errEl.textContent = "Deze code is al in gebruik door iemand anders. Kies een andere.";
+        errEl.style.display = "block";
+        return;
+      }
+      const batch = firebase.firestore().batch();
+      if (huidigeCode) batch.delete(toegangscodesRef.doc(huidigeCode));
+      batch.set(toegangscodesRef.doc(nieuw), { memberId: session.id });
+      batch.set(ledencodesRef.doc(String(session.id)), { code: nieuw });
+      batch.commit().then(() => {
+        const m = db.members.find(x => x.id === session.id);
+        if (m) m.heeftCode = true;
+        logActiviteit(session, "Eigen toegangscode gewijzigd");
+        DB.save(db);
+        closeModal();
+        render();
+      }).catch(err => {
+        console.error("Opslaan nieuwe toegangscode mislukt:", err);
+        btn.disabled = false;
+        errEl.textContent = "Opslaan mislukt. Controleer je internetverbinding en probeer opnieuw.";
+        errEl.style.display = "block";
+      });
+    }).catch(err => {
+      console.error("Controleren toegangscode mislukt:", err);
+      btn.disabled = false;
+      errEl.textContent = "Controleren mislukt. Probeer opnieuw.";
       errEl.style.display = "block";
-      return;
-    }
-    let entry = db.accessCodes.find(c => c.memberId === session.id);
-    if (entry) entry.code = nieuw;
-    else db.accessCodes.push({ code: nieuw, memberId: session.id });
-    logActiviteit(session, "Eigen toegangscode gewijzigd");
-    DB.save(db);
-    closeModal();
-    render();
+    });
   };
   document.getElementById("doWijzigCode").addEventListener("click", doWijzig);
   document.getElementById("nieuweCodeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") doWijzig(); });
@@ -7474,14 +7532,16 @@ function swapVolgorde(sortedList, i, j){
 }
 
 // Genereert een nieuwe toegangscode die nog niet bestaat (kans op botsing is miniem, maar zo
-// uitgesloten). Gedeeld tussen het automatisch aanmaken bij een nieuw lid en het handmatige
-// "+ Code genereren" in Toegangscodesbeheer.
-function genereerUniekeToegangscode(){
-  let code;
-  do {
-    code = Math.random().toString(36).slice(2, 6).toUpperCase() + Math.floor(1000 + Math.random() * 9000);
-  } while (db.accessCodes.some(c => c.code === code));
-  return code;
+// uitgesloten). Geeft een Promise<string> terug: uniciteit wordt nu via een gerichte get() op
+// de kandidaat-code in toegangscodesRef gecontroleerd (nooit een list() over alle codes), dus dit
+// kan niet meer synchroon. Gedeeld tussen het automatisch aanmaken bij een nieuw lid en het
+// handmatige "+ Code genereren" in Toegangscodesbeheer.
+function genereerUniekeToegangscodeAsync(){
+  const probeer = () => {
+    const code = Math.random().toString(36).slice(2, 6).toUpperCase() + Math.floor(1000 + Math.random() * 9000);
+    return toegangscodesRef.doc(code).get().then(snap => snap.exists ? probeer() : code);
+  };
+  return probeer();
 }
 
 // Nieuwe, lege toewijzing voor een gegeven eenheid, met zinvolle standaardwaarden per eenheid
@@ -7706,10 +7766,20 @@ function openMemberForm(member, viewerSession){
       const newId = db.nextMemberId++;
       // Nieuw lid krijgt "lid sinds" automatisch de datum van vandaag (zie persoonlijk profiel);
       // bestaande leden van vóór dit veld bestond, vult leiding/admin hieronder handmatig in.
-      db.members.push({ id: newId, naam, discordId, status, admin, volgorde, toewijzingen: schoneToewijzingen, lidSinds: nuAlsDatum(), laatstActief: null, profielFoto: null, bio: "", verjaardag: "" });
+      db.members.push({ id: newId, naam, discordId, status, admin, volgorde, toewijzingen: schoneToewijzingen, lidSinds: nuAlsDatum(), laatstActief: null, profielFoto: null, bio: "", verjaardag: "", heeftCode: false });
       // Elk lid krijgt meteen zijn eigen toegangscode aangemaakt &mdash; een lid heeft nooit
-      // meerdere codes tegelijk (zie ook de filter in beheerCodes).
-      db.accessCodes.push({ code: genereerUniekeToegangscode(), memberId: newId });
+      // meerdere codes tegelijk (zie ook beheerCodes). Dit gebeurt nu async (zie toegangscodesRef
+      // hierboven): het lid verschijnt meteen, de code volgt zodra de aanmaak klaar is.
+      genereerUniekeToegangscodeAsync().then(code => {
+        const batch = firebase.firestore().batch();
+        batch.set(toegangscodesRef.doc(code), { memberId: newId });
+        batch.set(ledencodesRef.doc(String(newId)), { code });
+        return batch.commit();
+      }).then(() => {
+        const m = db.members.find(x => x.id === newId);
+        if (m) m.heeftCode = true;
+        DB.save(db);
+      }).catch(err => console.error("Aanmaken toegangscode voor nieuw lid mislukt:", err));
       logActiviteit(viewerSession, `Lid toegevoegd: "${naam}"`);
     } else {
       const liveMember = vindLeefMember(memberId);
@@ -7740,11 +7810,20 @@ function openMemberForm(member, viewerSession){
       const liveMember = vindLeefMember(memberId);
       const naamVoorLog = liveMember ? liveMember.naam : member.naam;
       db.members = db.members.filter(x => x.id !== memberId);
-      db.accessCodes = db.accessCodes.filter(c => c.memberId !== memberId);
       logActiviteit(viewerSession, `Lid verwijderd: "${naamVoorLog}"`);
       DB.save(db);
       closeModal();
       render();
+      // Eventuele toegangscode apart opruimen in de nieuwe collecties (niet meer onderdeel van
+      // db.save hierboven) — via een gerichte get() op het lid-ID, nooit een list() over alles.
+      ledencodesRef.doc(String(memberId)).get().then(snap => {
+        if (!snap.exists) return;
+        const code = snap.data().code;
+        const batch = firebase.firestore().batch();
+        batch.delete(toegangscodesRef.doc(code));
+        batch.delete(ledencodesRef.doc(String(memberId)));
+        return batch.commit();
+      }).catch(err => console.error("Opruimen toegangscode van verwijderd lid mislukt:", err));
     });
   }
 }
@@ -8050,61 +8129,76 @@ function beheerOpslag(session){
   return wrap;
 }
 
+// Toont bewust NOOIT alle toegangscodes in één lijst/tabel — dat zou net het gat vereisen
+// (een list()/query() over alle codes) dat we net gesloten hebben via de nieuwe, aparte
+// toegangscodesRef/ledencodesRef-collecties (zie bovenaan dit bestand). In plaats daarvan kiest
+// de kijker een lid uit de al-geladen (niet-geheime) ledenlijst, en wordt enkel de code van dát
+// ene lid gericht opgevraagd via get() op een gekende sleutel.
 function beheerCodes(session){
   const viewerIsAdmin = isAdmin(session);
-  // Een lid kan maar één toegangscode tegelijk hebben (die krijgt het automatisch bij aanmaak);
-  // dit knopje dient dus enkel nog om een lid zonder code (bv. na intrekking) er opnieuw een te geven.
-  const ledenZonderCode = zichtbareLeden().filter(m => !db.accessCodes.some(c => c.memberId === m.id));
+  const leden = zichtbareLeden().slice().sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0));
   const wrap = el(`<div>
-    ${viewerIsAdmin
-      ? (ledenZonderCode.length
-          ? `<button class="btn btn-gold btn-sm" id="addCodeBtn" style="margin-bottom:16px">+ Code genereren</button>`
-          : `<div class="hint" style="margin-bottom:16px">Elk lid heeft al een toegangscode &mdash; een lid kan maar één code tegelijk hebben. Trek eerst een code in als een lid een nieuwe nodig heeft.</div>`)
-      : `<div class="hint" style="margin-bottom:16px">Enkel admin kan toegangscodes aanmaken of intrekken.</div>`}
-    <div class="card" style="padding:0;overflow-x:auto"><table class="simple">
-      <thead><tr><th>Code</th><th>Lid</th><th></th></tr></thead>
-      <tbody id="cBody"></tbody>
-    </table></div>
+    <div class="hint" style="margin-bottom:16px">Om een toegangscode te beschermen toont dit scherm nooit alle codes tegelijk &mdash; kies hieronder een lid om enkel diens code te bekijken of te beheren.</div>
+    ${leden.length ? `<div class="field"><label>Lid</label><select id="fCodeMember">${leden.map(m => `<option value="${m.id}">${escapeHtml(m.naam)}${m.heeftCode ? " — heeft al een code" : ""}</option>`).join("")}</select></div>` : `<div class="muted">Geen leden gevonden.</div>`}
+    <div id="codeBeheerResult" style="margin-top:14px"></div>
   </div>`);
-  const body = wrap.querySelector("#cBody");
-  // Zelfde volgorde als Ledenbeheer (op het "volgorde"-veld van het gekoppelde lid), in plaats van
-  // de willekeurige aanmaakvolgorde van de toegangscodes zelf.
-  const sortedCodes = db.accessCodes.filter(c => {
-    const m = db.members.find(x => x.id === c.memberId);
-    return !m || !m.verborgen;
-  }).sort((a, b) => {
-    const ma = db.members.find(m => m.id === a.memberId);
-    const mb = db.members.find(m => m.id === b.memberId);
-    return (ma?.volgorde ?? 0) - (mb?.volgorde ?? 0);
-  });
-  sortedCodes.forEach(c => {
-    const tr = el(`<tr><td><code>${escapeHtml(c.code)}</code></td><td>${memberLabel(c.memberId)}</td>
-      <td style="text-align:right">${viewerIsAdmin ? `<button class="btn btn-danger btn-sm rev-c" data-code="${escapeHtml(c.code)}">Intrekken</button>` : ""}</td></tr>`);
-    if (viewerIsAdmin) tr.querySelector(".rev-c").addEventListener("click", () => {
-      db.accessCodes = db.accessCodes.filter(x => x.code !== c.code);
-      DB.save(db); render();
+  if (!leden.length) return wrap;
+  const resultEl = wrap.querySelector("#codeBeheerResult");
+  const toonVoorLid = (memberId) => {
+    resultEl.innerHTML = `<div class="muted" style="padding:14px 0">Laden&hellip;</div>`;
+    ledencodesRef.doc(String(memberId)).get().then(snap => {
+      const code = snap.exists ? snap.data().code : null;
+      const m = db.members.find(x => x.id === memberId);
+      const naamLid = m ? m.naam : "dit lid";
+      resultEl.innerHTML = "";
+      if (code){
+        resultEl.appendChild(el(`
+          <div class="card" style="padding:14px">
+            <div style="margin-bottom:10px">Huidige code van <strong>${escapeHtml(naamLid)}</strong>:
+              <code id="codeWaarde" style="filter:blur(4px);cursor:pointer;transition:filter .15s" title="Klik om te tonen">${escapeHtml(code)}</code>
+            </div>
+            ${viewerIsAdmin ? `<button class="btn btn-danger btn-sm" id="revokeBtn">Intrekken</button>` : `<div class="hint">Enkel admin kan codes intrekken.</div>`}
+          </div>`));
+        resultEl.querySelector("#codeWaarde").addEventListener("click", (e) => { e.target.style.filter = "none"; });
+        if (viewerIsAdmin) resultEl.querySelector("#revokeBtn").addEventListener("click", () => {
+          const batch = firebase.firestore().batch();
+          batch.delete(toegangscodesRef.doc(code));
+          batch.delete(ledencodesRef.doc(String(memberId)));
+          batch.commit().then(() => {
+            if (m) m.heeftCode = false;
+            logActiviteit(session, `Toegangscode ingetrokken voor "${naamLid}"`);
+            DB.save(db);
+            toonVoorLid(memberId);
+          }).catch(err => console.error("Intrekken toegangscode mislukt:", err));
+        });
+      } else {
+        resultEl.innerHTML = `
+          <div class="card" style="padding:14px">
+            <div class="muted" style="margin-bottom:10px">${escapeHtml(naamLid)} heeft nog geen toegangscode.</div>
+            ${viewerIsAdmin ? `<button class="btn btn-gold btn-sm" id="genBtn">Code genereren</button>` : `<div class="hint">Enkel admin kan codes genereren.</div>`}
+          </div>`;
+        if (viewerIsAdmin) resultEl.querySelector("#genBtn").addEventListener("click", () => {
+          resultEl.querySelector("#genBtn").disabled = true;
+          genereerUniekeToegangscodeAsync().then(nieuweCode => {
+            const batch = firebase.firestore().batch();
+            batch.set(toegangscodesRef.doc(nieuweCode), { memberId });
+            batch.set(ledencodesRef.doc(String(memberId)), { code: nieuweCode });
+            return batch.commit();
+          }).then(() => {
+            if (m) m.heeftCode = true;
+            logActiviteit(session, `Toegangscode gegenereerd voor "${naamLid}"`);
+            DB.save(db);
+            toonVoorLid(memberId);
+          }).catch(err => console.error("Genereren toegangscode mislukt:", err));
+        });
+      }
+    }).catch(err => {
+      console.error("Ophalen toegangscode mislukt:", err);
+      resultEl.innerHTML = `<div class="muted" style="padding:14px 0">Ophalen mislukt. Probeer opnieuw.</div>`;
     });
-    body.appendChild(tr);
-  });
-  if (!viewerIsAdmin) return wrap;
-  const addBtn = wrap.querySelector("#addCodeBtn");
-  if (addBtn) addBtn.addEventListener("click", () => {
-    // Enkel leden zonder bestaande code aanbieden: zo kan een lid nooit een tweede code krijgen.
-    const memberOptions = ledenZonderCode.map(m => `<option value="${m.id}">${naamMetCallsign(m)}${m.discordId ? " (Discord: " + escapeHtml(m.discordId) + ")" : ""}</option>`).join("");
-    openModal(`
-      <div class="modal-head"><h2>Toegangscode genereren</h2><button class="modal-close" id="mClose">&times;</button></div>
-      <div class="field"><label>Lid</label><select id="fMember">${memberOptions}</select></div>
-      <button class="btn btn-gold" id="genCode">Genereren</button>
-    `);
-    document.getElementById("mClose").addEventListener("click", closeModal);
-    document.getElementById("genCode").addEventListener("click", () => {
-      const memberId = +document.getElementById("fMember").value;
-      db.accessCodes.push({ code: genereerUniekeToegangscode(), memberId });
-      DB.save(db);
-      closeModal();
-      render();
-    });
-  });
+  };
+  wrap.querySelector("#fCodeMember").addEventListener("change", (e) => toonVoorLid(+e.target.value));
+  toonVoorLid(leden[0].id);
   return wrap;
 }
 
