@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r2";
+const APP_BUILD = "2026-12-08-r3";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -61,6 +61,14 @@ let fotosCollectionRef = null;
 // keer" binnenhalen, zoals voorheen wel kon via het ene gedeelde hoofddocument.
 let toegangscodesRef = null;
 let ledencodesRef = null;
+// Dossiers staan NIET meer in het hoofddocument: elk dossier is zijn eigen document in
+// "recherche_dossiers_test/{dossierId}", elk met een eigen versienummer (zelfde optimistic-lock
+// patroon als DB.save hieronder, maar nu per dossier i.p.v. voor het hele document). Dossiers zijn
+// bij uitstek het onderdeel waar meerdere mensen (Recherche én AE) tegelijk in werken, dus dit is
+// waar een conflict tussen twee gelijktijdige bewerkers het meest waarschijnlijk is EN waar het
+// het minste zou mogen uitmaken voor andere, niet-gerelateerde dossiers (die nooit tegelijk
+// "op slot" hoeven te staan enkel omdat iemand ergens anders iets opslaat).
+let dossiersRef = null;
 try {
   if (typeof firebase === "undefined") throw new Error("Firebase-script niet geladen (CDN onbereikbaar?).");
   firebase.initializeApp(firebaseConfig);
@@ -72,6 +80,7 @@ try {
   fotosCollectionRef = firebase.firestore().collection("recherche_fotos_test");
   toegangscodesRef = firebase.firestore().collection("recherche_toegangscodes_test");
   ledencodesRef = firebase.firestore().collection("recherche_ledencodes_test");
+  dossiersRef = firebase.firestore().collection("recherche_dossiers_test");
 } catch (err){
   console.error("Firebase-initialisatie mislukt:", err);
   document.addEventListener("DOMContentLoaded", () => {
@@ -561,22 +570,64 @@ function migrateDb(data){
 let db = null;
 let dbReady = false;
 let dbFout = false;
-// Versienummer van het document zoals het stond bij de laatste keer dat we het hier binnenkregen
-// (via onSnapshot, of via onze eigen laatste geslaagde save). DB.save() gebruikt dit om via een
+// Versienummer van het hoofddocument (alles BEHALVE dossiers, zie dossiersRef hierboven) zoals het
+// stond bij de laatste keer dat we het hier binnenkregen. DB.save() gebruikt dit om via een
 // transactie te detecteren of iemand anders ondertussen al heeft opgeslagen sinds wij voor het
 // laatst de data zagen — zie DB.save hieronder voor waarom dit nodig is (race condition).
 let dbVersieBijLaatsteSync = 0;
+// Per dossier-ID: het versienummer zoals we dat laatst van de server zagen, en de laatst-gekende
+// inhoud (om te detecteren welk dossier precies gewijzigd is bij de volgende DB.save() — zie
+// hieronder). Wordt bijgehouden door de dossiers-collectie-listener in startDbSync().
+let dossiersVersies = {};
+let dossiersBijLaatsteSync = {};
+
+// Slaat één gewijzigd dossier apart op (eigen document, eigen versienummer) via dezelfde
+// optimistic-lock-transactie als DB.save hieronder, maar dan per dossier i.p.v. voor het hele
+// document: een conflict op dossier X blokkeert nooit het opslaan van iets in dossier Y.
+function saveDossierDoc(id, schoonDossier){
+  const verwachteVersie = dossiersVersies[id] || 0;
+  let nieuweVersie = verwachteVersie;
+  return firebase.firestore().runTransaction(transactie => {
+    return transactie.get(dossiersRef.doc(id)).then(snap => {
+      const liveVersie = (snap.exists && snap.data()._v) || 0;
+      if (liveVersie !== verwachteVersie){
+        const fout = new Error("DOSSIER_CONFLICT");
+        fout.isConflict = true;
+        throw fout;
+      }
+      nieuweVersie = liveVersie + 1;
+      const metVersie = { ...schoonDossier, _v: nieuweVersie };
+      transactie.set(dossiersRef.doc(id), metVersie);
+    });
+  }).then(() => {
+    dossiersVersies[id] = nieuweVersie;
+    dossiersBijLaatsteSync[id] = schoonDossier;
+  }).catch(err => {
+    if (err && err.isConflict){
+      const naam = (schoonDossier && schoonDossier.naam) || id;
+      alert(`Dossier "${naam}" werd ondertussen door iemand anders gewijzigd. Jouw wijziging op dit ene dossier kon niet worden opgeslagen — de nieuwste versie wordt automatisch opgehaald, voer je wijziging hierna opnieuw door. (Andere dossiers zijn hier niet door geraakt.)`);
+    } else {
+      console.error("Opslaan dossier mislukt:", err);
+      alert("Dit dossier kon niet worden opgeslagen. Controleer je internetverbinding en probeer opnieuw.");
+    }
+  });
+}
 
 const DB = {
-  // Slaat de volledige database op, maar NIET blind: via een Firestore-transactie wordt eerst
-  // gecontroleerd of het versienummer op de server nog hetzelfde is als toen wij de data voor het
-  // laatst zagen. Is dat zo, dan slaan we op (en verhogen het versienummer). Is dat NIET zo — iemand
-  // anders heeft ondertussen al opgeslagen — dan overschrijven we NIET blind diens wijziging, maar
-  // laten we het opslaan mislukken met een duidelijke melding; de live-sync (onSnapshot) haalt
-  // vanzelf de nieuwste data binnen, waarna de gebruiker zijn wijziging opnieuw kan doorvoeren.
-  // Dit is geen automatische samenvoeging van twee gelijktijdige wijzigingen (dat zou een veel
-  // grotere herstructurering vergen, zie het éne gedeelde document hieronder), maar het voorkomt
-  // wél dat iemands wijziging stilzwijgend verloren gaat zonder dat iemand het ooit merkt.
+  // Slaat de database op, maar NIET blind: via een Firestore-transactie wordt eerst gecontroleerd
+  // of het versienummer op de server nog hetzelfde is als toen wij de data voor het laatst zagen.
+  // Is dat zo, dan slaan we op (en verhogen het versienummer). Is dat NIET zo — iemand anders heeft
+  // ondertussen al opgeslagen — dan overschrijven we NIET blind diens wijziging, maar laten we het
+  // opslaan mislukken met een duidelijke melding; de live-sync (onSnapshot) haalt vanzelf de
+  // nieuwste data binnen, waarna de gebruiker zijn wijziging opnieuw kan doorvoeren.
+  // Dit is geen automatische samenvoeging van twee gelijktijdige wijzigingen, maar het voorkomt wél
+  // dat iemands wijziging stilzwijgend verloren gaat zonder dat iemand het ooit merkt.
+  //
+  // Dossiers zitten NIET meer in dit document (zie dossiersRef hierboven): elk dossier dat sinds de
+  // laatste sync veranderd is, wordt hier gedetecteerd (eenvoudige inhoud-vergelijking met de
+  // laatst-gekende staat) en apart, met zijn eigen versie-check, weggeschreven via saveDossierDoc —
+  // dit gebeurt hier automatisch, ongeacht welke functie db.dossiers heeft gewijzigd en daarna
+  // gewoon (zoals overal in deze code) DB.save(db) aanriep.
   save(database){
     if (!firestoreDocRef){
       alert("Geen databaseverbinding. Herlaad de pagina en probeer opnieuw.");
@@ -590,10 +641,32 @@ const DB = {
       alert("Deze pagina draait een verouderde versie van het portaal. Herlaad de pagina eerst (zie balk bovenaan) voor je opnieuw opslaat.");
       return;
     }
+
+    // 1) Dossiers: elk dossier waarvan de inhoud afwijkt van wat we laatst van de server zagen,
+    // apart opslaan. De overgrote meerderheid van saves raakt precies nul of één dossier.
+    const huidigeDossiers = database.dossiers || [];
+    const huidigeIds = new Set();
+    huidigeDossiers.forEach(d => {
+      huidigeIds.add(d.id);
+      const schoonD = JSON.parse(JSON.stringify(d));
+      const vorige = dossiersBijLaatsteSync[d.id];
+      if (vorige && JSON.stringify(vorige) === JSON.stringify(schoonD)) return; // ongewijzigd
+      saveDossierDoc(d.id, schoonD);
+    });
+    Object.keys(dossiersBijLaatsteSync).forEach(id => {
+      if (huidigeIds.has(id)) return;
+      // Dossier is lokaal verwijderd (zie bv. "Dossier volledig verwijderen") -> ook in Firestore
+      // opruimen.
+      dossiersRef.doc(id).delete().then(() => { delete dossiersBijLaatsteSync[id]; delete dossiersVersies[id]; })
+        .catch(err => console.error("Verwijderen dossier mislukt:", err));
+    });
+
+    // 2) De rest van het document (alles BEHALVE dossiers) zoals voorheen, via transactie+versienummer.
+    const { dossiers, ...restDatabase } = database;
     const verwachteVersie = dbVersieBijLaatsteSync;
     // JSON round-trip: identiek gedrag als vroeger localStorage (geen undefined-velden,
     // geen functies), en Firestore aanvaardt geen "undefined" als veldwaarde.
-    const schoon = JSON.parse(JSON.stringify(database));
+    const schoon = JSON.parse(JSON.stringify(restDatabase));
     let nieuweVersie = verwachteVersie;
     firebase.firestore().runTransaction(transactie => {
       return transactie.get(firestoreDocRef).then(snap => {
@@ -645,17 +718,22 @@ function startDbSyncMetAuth(){
 
 function startDbSync(){
   if (!firestoreDocRef) return; // Firebase kon niet initialiseren; foutmelding staat al op het scherm.
-  firestoreDocRef.onSnapshot((snap) => {
-    dbFout = false;
-    if (!snap.exists){
-      // Eerste keer ooit: nog geen data in Firestore, dus de basisgegevens aanmaken.
-      firestoreDocRef.set(seedData());
-      return; // onSnapshot vuurt meteen opnieuw, met de net opgeslagen data
-    }
+  // Twee onafhankelijke live-bronnen (hoofddocument + dossiers-collectie) worden hier samengevoegd
+  // tot één db-object, precies zoals de rest van de code dat altijd al verwachtte (db.dossiers is
+  // gewoon een array, ongeacht waar ze vandaan komt). verwerk() doet pas iets zodra BEIDE minstens
+  // één keer zijn binnengekomen, zodat we nooit een db renderen met een foutief lege dossierlijst.
+  let laatsteHoofdData = null;
+  let laatsteDossiersData = null;
+  let hoofdKlaar = false, dossiersKlaar = false;
+
+  const verwerk = () => {
+    if (!hoofdKlaar || !dossiersKlaar) return;
+    const data = laatsteHoofdData;
+    data.dossiers = laatsteDossiersData;
     // Versienummer bijhouden vóór migrateDb (die zou in theorie velden kunnen aanvullen, maar
     // raakt "_v" niet aan) — dit is de versie waartegen de volgende DB.save() straks vergelijkt.
-    dbVersieBijLaatsteSync = snap.data()._v || 0;
-    db = migrateDb(snap.data());
+    dbVersieBijLaatsteSync = data._v || 0;
+    db = migrateDb(data);
     // Net aangemaakt verborgen adminaccount (zie migrateDb/verborgenAdminV1) heeft nog geen echte
     // toegangscode: die wordt hier async aangemaakt via toegangscodesRef/ledencodesRef (zelfde
     // mechanisme als voor elk ander lid), en pas dan één keer getoond in een alert.
@@ -677,8 +755,54 @@ function startDbSync(){
     }
     dbReady = true;
     render();
+  };
+
+  firestoreDocRef.onSnapshot((snap) => {
+    dbFout = false;
+    if (!snap.exists){
+      // Eerste keer ooit: nog geen data in Firestore. Basisgegevens aanmaken, met de dossiers apart
+      // in hun eigen collectie (zie dossiersRef hierboven) in plaats van in het hoofddocument.
+      const fresh = seedData();
+      const freshDossiers = fresh.dossiers || [];
+      delete fresh.dossiers;
+      firestoreDocRef.set(fresh);
+      const batch = firebase.firestore().batch();
+      freshDossiers.forEach(d => batch.set(dossiersRef.doc(d.id), { ...d, _v: 1 }));
+      batch.commit().catch(err => console.error("Aanmaken basisdossiers mislukt:", err));
+      return; // onSnapshot vuurt meteen opnieuw, met de net opgeslagen data
+    }
+    laatsteHoofdData = snap.data();
+    hoofdKlaar = true;
+    verwerk();
   }, (err) => {
     console.error("Firestore-verbinding verloren:", err);
+    dbFout = true;
+    render();
+  });
+
+  dossiersRef.onSnapshot((snap) => {
+    const lijst = [];
+    const nieuweVersies = {};
+    const nieuweBaseline = {};
+    snap.forEach(docSnap => {
+      const ruw = docSnap.data();
+      const zonderVersie = { ...ruw };
+      delete zonderVersie._v;
+      nieuweVersies[docSnap.id] = ruw._v || 0;
+      // Onafhankelijke kopie als vergelijkingsbasis in DB.save hierboven — NIET hetzelfde object
+      // als wat hieronder in "lijst" komt (dat wordt db.dossiers en wordt rechtstreeks door de UI
+      // gemuteerd; zouden dat hetzelfde object zijn, dan zou de diff-vergelijking altijd "gelijk"
+      // tonen, want beide zouden dan automatisch meeveranderen).
+      nieuweBaseline[docSnap.id] = JSON.parse(JSON.stringify(zonderVersie));
+      lijst.push(zonderVersie);
+    });
+    dossiersVersies = nieuweVersies;
+    dossiersBijLaatsteSync = nieuweBaseline;
+    laatsteDossiersData = lijst;
+    dossiersKlaar = true;
+    verwerk();
+  }, (err) => {
+    console.error("Dossiers-synchronisatie verloren:", err);
     dbFout = true;
     render();
   });
