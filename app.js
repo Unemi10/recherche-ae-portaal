@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r4";
+const APP_BUILD = "2026-12-08-r5";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -7857,14 +7857,17 @@ function openNotasForm(member){
 // lijst van {member, toewijzing}-paren i.p.v. een platte ledenlijst; "sorted" wordt doorgegeven
 // i.p.v. opnieuw gesorteerd binnenin, zodat de omhoog/omlaag-pijltjes binnen de juiste groep
 // blijven werken.
-function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
+function ledenbeheerTabelHtml(session, rijen, eenheidKey){
   const sorted = rijen.slice().sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0));
   const magNotas = magNotasBeheren(session);
+  // Zie magVolgordeBeheren: niet langer enkel de admin, ook eigen eenheidsleiding mag haar eigen
+  // lijst herordenen.
+  const magHerorden = magVolgordeBeheren(session, eenheidKey);
   // Vaste kolombreedtes (table-layout:fixed), zelfde reden als in ledenTabelHtml hierboven. Laatste
   // kolom is iets breder geworden sinds de "Nota's"-knop (Leiding-only) er ook in past.
   const wrap = el(`<div class="card" style="padding:0;overflow-x:auto"><table class="simple" style="table-layout:fixed">
-    <colgroup>${viewerIsAdmin ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col><col style="width:${magNotas ? "210" : "140"}px"></colgroup>
-    <thead><tr>${viewerIsAdmin ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
+    <colgroup>${magHerorden ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col><col style="width:${magNotas ? "210" : "140"}px"></colgroup>
+    <thead><tr>${magHerorden ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
     <tbody></tbody>
   </table></div>`);
   const body = wrap.querySelector("tbody");
@@ -7872,7 +7875,7 @@ function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
     const level = memberManageLevel(session, m);
     const notasAantal = (m.notas || []).length;
     const tr = el(`<tr>
-      ${viewerIsAdmin ? `<td style="white-space:nowrap;padding-right:6px">
+      ${magHerorden ? `<td style="white-space:nowrap;padding-right:6px">
         <button class="btn btn-ghost btn-sm move-up" data-id="${m.id}" style="padding:7px 9px;margin-right:4px${i === 0 ? ";opacity:.3;cursor:default" : ""}" ${i === 0 ? "disabled" : ""} title="Omhoog">&uarr;</button>
         <button class="btn btn-ghost btn-sm move-down" data-id="${m.id}" style="padding:7px 9px${i === sorted.length - 1 ? ";opacity:.3;cursor:default" : ""}" ${i === sorted.length - 1 ? "disabled" : ""} title="Omlaag">&darr;</button>
       </td>` : ""}
@@ -7891,7 +7894,7 @@ function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
     </tr>`);
     if (level !== "none") tr.querySelector(".edit-m").addEventListener("click", () => openMemberForm(m, session));
     if (magNotas) tr.querySelector(".notas-m").addEventListener("click", () => openNotasForm(m));
-    if (viewerIsAdmin){
+    if (magHerorden){
       const upBtn = tr.querySelector(".move-up");
       const downBtn = tr.querySelector(".move-down");
       if (i > 0) upBtn.addEventListener("click", () => swapVolgorde(sorted.map(r => r.member), i, i - 1));
@@ -7902,6 +7905,117 @@ function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
   return wrap;
 }
 
+// Zoekscherm om een BESTAAND lid (ook één dat voor deze viewer op dit moment nergens in
+// Ledenbeheer verschijnt, bv. na het verwijderen van zijn enige toewijzing in deze eenheid) een
+// NIEUWE toewijzing te geven binnen de eigen eenheid van deze viewer &mdash; zie "+ Bestaand lid
+// toewijzen" in beheerLeden. Bewust een eigen, kleine 2-staps flow i.p.v. rechtstreeks
+// openMemberForm: dat formulier toont ook naam/Discord-ID/status, velden die een eenheidsleiding
+// niet zomaar van een lid buiten haar eigen eenheid mag kunnen aanpassen (zie memberManageLevel).
+// Stap 1 hieronder toont daarom enkel een naam, stap 2 enkel de nieuwe toewijzing zelf; pas NADAT
+// die toewijzing is opgeslagen (en het lid dus effectief in de eigen eenheid zit) is het volledige
+// bewerkformulier via de gewone tabel bereikbaar.
+function openKiesBestaandLidForm(session){
+  const viewerIsAdmin = isAdmin(session);
+  const viewerEigenEenheid = eenhedenMetLeidingVan(session)[0] || eenhedenVan(session)[0] || "recherche";
+  // Enkel de admin kan vrij kiezen in welke eenheid toegewezen wordt (die beheert toch al beide);
+  // een gewone eenheidsleiding voegt altijd toe binnen haar eigen eenheid.
+  let gekozenEenheid = viewerEigenEenheid;
+
+  function kandidatenVoor(eenheidKey){
+    // Leden die in deze eenheid al een toewijzing hebben, staan al gewoon in de tabel hierboven —
+    // die hoeven hier niet nog eens getoond (voorkomt ook per ongeluk een 2de toewijzing aanmaken).
+    return zichtbareLeden()
+      .filter(m => !toewijzingenVoorEenheid(m, eenheidKey).length)
+      .sort((a, b) => a.naam.localeCompare(b.naam));
+  }
+
+  function stapToewijzing(m){
+    const specOpties = gekozenEenheid === "ae" ? AE_SPECIALISATIES.tactisch : RECHERCHE_SPECIALISATIES;
+    openModal(`
+      <div class="modal-head"><h2>Toewijzing toevoegen &mdash; ${escapeHtml(m.naam)}</h2><button class="modal-close" id="mClose">&times;</button></div>
+      <div class="hint" style="margin-bottom:12px">Nieuwe toewijzing binnen ${gekozenEenheid === "ae" ? "AE" : "Recherche"} voor ${escapeHtml(m.naam)}.</div>
+      ${gekozenEenheid === "ae" ? `<div class="field"><label>Afdeling</label>
+        <select id="fAfdeling">
+          <option value="tactisch">${AE_AFDELING_LABEL.tactisch}</option>
+          <option value="interventie">${AE_AFDELING_LABEL.interventie}</option>
+        </select></div>` : ""}
+      <div class="field"><label>Rol</label>
+        <select id="fRol">${(gekozenEenheid === "ae"
+          ? [{ v: "lid", l: "Operator" }, { v: "hoofdrechercheur", l: "Teamleider" }]
+          : [{ v: "opleiding", l: "Rechercheur in opleiding" }, { v: "lid", l: "Rechercheur" }, { v: "hoofdrechercheur", l: "Hoofdrechercheur" }]
+        ).concat(viewerIsAdmin ? [{ v: "leiding", l: "Leiding" }] : []).map(o => `<option value="${o.v}">${o.l}</option>`).join("")}</select>
+      </div>
+      <div class="field"><label>Callsign / roepnaam (optioneel)</label><input id="fCallsign" class="mono" placeholder="${callsignPlaceholder(gekozenEenheid, "tactisch", "lid")}"></div>
+      <div class="field"><label>Specialisatie(s)</label>
+        <div id="specWrap">${specOpties.map(s => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="fSpec" value="${s}"> ${s}</label>`).join("")}</div>
+      </div>
+      <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveToewijzingBtn">Toewijzing toevoegen</button></div>
+    `);
+    document.getElementById("mClose").addEventListener("click", closeModal);
+    const afdelingSel = document.getElementById("fAfdeling");
+    if (afdelingSel){
+      afdelingSel.addEventListener("change", () => {
+        document.getElementById("specWrap").innerHTML = (AE_SPECIALISATIES[afdelingSel.value] || []).map(s => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="fSpec" value="${s}"> ${s}</label>`).join("");
+      });
+    }
+    document.getElementById("saveToewijzingBtn").addEventListener("click", () => {
+      const liveMember = db.members.find(x => x.id === m.id);
+      if (!liveMember){ alert("Dit lid bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
+      const afdeling = gekozenEenheid === "ae" ? (afdelingSel ? afdelingSel.value : "tactisch") : null;
+      const nieuw = {
+        eenheid: gekozenEenheid,
+        afdeling,
+        rol: document.getElementById("fRol").value,
+        callsign: document.getElementById("fCallsign").value.trim(),
+        specialisaties: Array.from(document.querySelectorAll(".fSpec:checked")).map(c => c.value),
+        kandidaatSpecialisaties: [],
+        kandidaatBasis: false,
+        kandidaatCustom: []
+      };
+      if (!Array.isArray(liveMember.toewijzingen)) liveMember.toewijzingen = [];
+      liveMember.toewijzingen.push(nieuw);
+      logActiviteit(getSession(), `Toewijzing ${gekozenEenheid === "ae" ? "AE" : "Recherche"} toegevoegd voor ${liveMember.naam}`);
+      DB.save(db);
+      closeModal();
+      render();
+    });
+  }
+
+  function tekenStap1(){
+    openModal(`
+      <div class="modal-head"><h2>Bestaand lid toewijzen</h2><button class="modal-close" id="mClose">&times;</button></div>
+      <div class="hint" style="margin-bottom:12px">Zoek een lid op naam om er een nieuwe toewijzing aan toe te voegen &mdash; bijvoorbeeld om een eerder verwijderde toewijzing terug toe te voegen.</div>
+      ${viewerIsAdmin ? `<div class="field"><label>Eenheid</label>
+        <select id="fEenheidKeuze">
+          <option value="recherche" ${gekozenEenheid !== "ae" ? "selected" : ""}>Recherche</option>
+          <option value="ae" ${gekozenEenheid === "ae" ? "selected" : ""}>AE</option>
+        </select></div>` : `<div class="hint" style="margin-bottom:12px">Eenheid: ${gekozenEenheid === "ae" ? "AE" : "Recherche"}</div>`}
+      <div class="field"><label>Naam</label><input id="fZoekLid" placeholder="Typ om te zoeken&hellip;"></div>
+      <div id="kiesLidLijst" style="max-height:320px;overflow-y:auto"></div>
+    `, true);
+    document.getElementById("mClose").addEventListener("click", closeModal);
+    const eenheidSel = document.getElementById("fEenheidKeuze");
+    if (eenheidSel) eenheidSel.addEventListener("change", () => { gekozenEenheid = eenheidSel.value; tekenStap1(); });
+    const lijstEl = document.getElementById("kiesLidLijst");
+    const kandidaten = kandidatenVoor(gekozenEenheid);
+    const tekenLijst = () => {
+      const q = document.getElementById("fZoekLid").value.trim().toLowerCase();
+      const gefilterd = q ? kandidaten.filter(m => m.naam.toLowerCase().includes(q)) : kandidaten;
+      lijstEl.innerHTML = gefilterd.length
+        ? gefilterd.map(m => `<div class="row kiesLidRow" data-id="${m.id}" style="cursor:pointer;padding:8px 0"><div style="font-weight:600">${escapeHtml(m.naam)}</div></div>`).join("")
+        : `<div class="muted" style="font-size:13px;padding:8px 0">Geen leden gevonden (iedereen heeft hier al een toewijzing, of er zijn geen andere leden).</div>`;
+      lijstEl.querySelectorAll(".kiesLidRow").forEach(row => {
+        row.addEventListener("click", () => {
+          const m = db.members.find(x => x.id === Number(row.dataset.id));
+          if (m) stapToewijzing(m);
+        });
+      });
+    };
+    document.getElementById("fZoekLid").addEventListener("input", tekenLijst);
+    tekenLijst();
+  }
+  tekenStap1();
+}
 function beheerLeden(session){
   const viewerIsAdmin = isAdmin(session);
   const viewerMagToevoegen = heeftRol(session, ["leiding"]);
@@ -7912,7 +8026,10 @@ function beheerLeden(session){
   const toonGroepsKop = zichtbareEenheden.length > 1;
   const alleZichtbaar = zichtbareLeden();
   const wrap = el(`<div>
-    ${viewerMagToevoegen ? `<button class="btn btn-gold btn-sm" id="addMemberBtn" style="margin-bottom:16px">+ Lid toevoegen</button>` : ""}
+    <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
+      ${viewerMagToevoegen ? `<button class="btn btn-gold btn-sm" id="addMemberBtn">+ Lid toevoegen</button>` : ""}
+      ${viewerMagToevoegen ? `<button class="btn btn-ghost btn-sm" id="bestaandLidBtn">+ Bestaand lid toewijzen</button>` : ""}
+    </div>
     <div id="ledenbeheerGroepen"></div>
   </div>`);
   const groepenWrap = wrap.querySelector("#ledenbeheerGroepen");
@@ -7930,24 +8047,43 @@ function beheerLeden(session){
           aeKopGetoond = true;
         }
         groepenWrap.appendChild(el(`<div class="muted" style="font-size:11px;font-weight:600;margin:${groepenWrap.children.length ? "14px" : "0"} 0 6px">${AE_AFDELING_LABEL[afdelingKey]}</div>`));
-        groepenWrap.appendChild(ledenbeheerTabelHtml(session, rijen, viewerIsAdmin));
+        groepenWrap.appendChild(ledenbeheerTabelHtml(session, rijen, eenheidKey));
       });
     } else {
       const rijen = ledenRijenVoor(alleZichtbaar, "recherche");
       if (!rijen.length) return;
       if (toonGroepsKop) groepenWrap.appendChild(el(`<div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:${groepenWrap.children.length ? "20px" : "0"} 0 8px">${titel}</div>`));
-      groepenWrap.appendChild(ledenbeheerTabelHtml(session, rijen, viewerIsAdmin));
+      groepenWrap.appendChild(ledenbeheerTabelHtml(session, rijen, eenheidKey));
     }
   };
   // AE-integratie: net als bij Dossiers mag dit niet door elkaar staan &mdash; eerst alle
   // Recherche-leden onder een duidelijke kop, daaronder de AE-leden (zelf nog opgesplitst).
   zichtbareEenheden.forEach(eenheidKey => voegGroepToe(eenheidKey, eenheidKey === "ae" ? "AE" : "Recherche"));
-  if (viewerMagToevoegen) wrap.querySelector("#addMemberBtn").addEventListener("click", () => openMemberForm(null, session));
+  if (viewerMagToevoegen){
+    wrap.querySelector("#addMemberBtn").addEventListener("click", () => openMemberForm(null, session));
+    // Oplossing voor een lid dat (per ongeluk) geen toewijzing meer heeft binnen de eigen
+    // eenhe(i)d(en) van deze viewer &mdash; bv. na het verwijderen van zijn enige AE-toewijzing &mdash;
+    // en daardoor niet meer in bovenstaande tabel(len) voorkomt: zoek het lid op over ALLE leden
+    // (ongeacht eenheid) en open meteen zijn bewerkformulier. Dat formulier start vanzelf met een
+    // lege nieuwe toewijzing in de eigen eenheid van deze viewer zodra het lid er voor hem/haar
+    // nog geen had (zie openMemberForm/toewijzingenVoorViewer), dus "terug toewijzen" is dan gewoon
+    // die nieuwe toewijzing invullen en opslaan.
+    wrap.querySelector("#bestaandLidBtn").addEventListener("click", () => openKiesBestaandLidForm(session));
+  }
   return wrap;
 }
 
-// Wisselt de volgorde-waarde van twee leden (in de huidig gesorteerde lijst) om, zodat de admin
-// leden met pijltjes kan verslepen in de Ledenbeheer-tabel; de volgorde geldt ook in de publieke Ledenlijst.
+// Mag deze sessie de volgorde van leden binnen deze eenheid aanpassen (omhoog/omlaag in
+// Ledenbeheer)? Vroeger enkel de admin &mdash; dat sloot ook gewone eenheidsleiding uit van haar
+// eigen lijst (bv. AE-leiding die de AE-volgorde niet kon aanpassen). Nu: admin altijd, en
+// daarnaast wie zelf "leiding" is binnen precies deze eenheid (los van een eventuele afdeling).
+function magVolgordeBeheren(session, eenheidKey){
+  if (isAdmin(session)) return true;
+  return toewijzingenVoorEenheid(session, eenheidKey).some(t => t.rol === "leiding");
+}
+// Wisselt de volgorde-waarde van twee leden (in de huidig gesorteerde lijst) om, zodat admin/
+// eenheidsleiding (zie magVolgordeBeheren) leden met pijltjes kan verslepen in de Ledenbeheer-tabel;
+// de volgorde geldt ook in de publieke Ledenlijst.
 function swapVolgorde(sortedList, i, j){
   const a = sortedList[i], b = sortedList[j];
   const tmp = a.volgorde;
