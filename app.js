@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r17";
+const APP_BUILD = "2026-12-08-r18";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -381,10 +381,18 @@ function migrateDb(data){
   // "recherche" (LRD), "tactisch" of "interventie" (AE) — zie opleidingRubriekenVoorGroep. Bestaande
   // opleidingen van vóór deze uitbreiding hadden nog geen groep-veld en waren altijd Recherche-only.
   data.aangemaakteOpleidingen.forEach(r => { if (!r.groep) r.groep = "recherche"; });
-  // Sleutels van (vaste) opleidingsrubrieken die Leiding heeft uitgearchiveerd — zie
-  // rubriekIsGearchiveerd/toggleRubriekArchief. Enkel van toepassing op de specialisatie-rubrieken
-  // (OBN/CSI/GO); de basisopleiding kan niet gearchiveerd worden (gekoppeld aan de rol-opbouw).
-  if (!Array.isArray(data.gearchiveerdeRubrieken)) data.gearchiveerdeRubrieken = [];
+  // Sleutels van (vaste) opleidingsrubrieken die Leiding verwijderd heeft — zie
+  // verwijderOpleidingRubriek/opleidingRubriekenVoorGroep. Enkel van toepassing op de
+  // specialisatie-rubrieken (OBN/CSI/GO); de basisopleiding kan niet verwijderd worden (gekoppeld aan
+  // de rol-opbouw), maar wel hernoemd (zie vasteRubriekTitels hieronder). Vervangt het vroegere,
+  // omkeerbare "archiveren" (gearchiveerdeRubrieken) — een eerder gearchiveerde rubriek wordt hier
+  // eenmalig als verwijderd overgenomen, aangezien er geen "actief/gearchiveerd"-onderscheid meer is.
+  if (!Array.isArray(data.verwijderdeVasteRubrieken)){
+    data.verwijderdeVasteRubrieken = Array.isArray(data.gearchiveerdeRubrieken) ? data.gearchiveerdeRubrieken.slice() : [];
+  }
+  // Titel-overrides voor vaste rubrieken (enkel "basis" heeft een "Titel bewerken"-knop, zie
+  // hernoemOpleiding) — RECHERCHE_OPLEIDING_RUBRIEKEN zelf blijft ongewijzigd in de broncode.
+  if (!data.vasteRubriekTitels || typeof data.vasteRubriekTitels !== "object") data.vasteRubriekTitels = {};
   // Recherche-specialisaties: { key, naam }[], volledig data-gedreven en beheerd via
   // openSpecialisatiesBeheerForm (Leiding/admin-only). Bij de allereerste keer dat dit veld nog niet
   // bestaat, zaaien we het met de 3 specialisaties die vroeger hardcoded waren (OBN/CSI/GO, key=naam
@@ -1861,21 +1869,29 @@ const RECHERCHE_OPLEIDING_RUBRIEKEN = [
   { key: "csi", titel: "Opleiding CSI", type: "specialisatie", specialisatie: "CSI" },
   { key: "go", titel: "Opleiding GO", type: "specialisatie", specialisatie: "GO" }
 ];
-// Alle LRD-opleidingsrubrieken: de 4 vaste hierboven, aangevuld met de door Leiding zelf
-// aangemaakte opleidingen (zie data.aangemaakteOpleidingen/openNieuweOpleidingForm). Overal waar
-// vroeger rechtstreeks over RECHERCHE_OPLEIDING_RUBRIEKEN geloopt werd (tegellijst, meldingenbel,
-// openstaande examens, opleidingshistoriek, ...) gebeurt dat nu via deze functie, zodat een
-// zelf aangemaakte opleiding daar vanzelf in meeloopt.
-function alleLrdRubrieken(){
-  return RECHERCHE_OPLEIDING_RUBRIEKEN.concat((db.aangemaakteOpleidingen || []).filter(r => (r.groep || "recherche") === "recherche"));
+// Vaste rubriek met eventuele titel-override toegepast (zie data.vasteRubriekTitels/hernoemOpleiding)
+// — RECHERCHE_OPLEIDING_RUBRIEKEN zelf blijft ongewijzigd in de broncode.
+function vasteRubriekMetTitelOverride(rubriek){
+  const override = (db.vasteRubriekTitels || {})[rubriek.key];
+  return override ? { ...rubriek, titel: override } : rubriek;
 }
-// Generieke tegenhanger van alleLrdRubrieken() voor de 3 opleiding-"groepen": "recherche" (LRD, met
-// de 4 vaste rubrieken erbij) en "tactisch"/"interventie" (AE, enkel zelf aangemaakte opleidingen —
-// AE heeft geen vaste basis-/specialisatierubrieken). Gebruikt door elke functie hieronder die
-// vroeger rechtstreeks alleLrdRubrieken() aanriep en nu ook voor AE moet werken.
+// Generieke opzoeking van de opleidingsrubrieken voor één van de 3 opleiding-"groepen": "recherche"
+// (LRD, met de vaste rubrieken erbij, min de verwijderde — zie verwijderOpleidingRubriek) en
+// "tactisch"/"interventie" (AE, enkel zelf aangemaakte opleidingen — AE heeft geen vaste
+// basis-/specialisatierubrieken). Gebruikt door elke functie die de rubrieken van een groep nodig
+// heeft (tegellijst, meldingenbel, openstaande examens, opleidingshistoriek, ...), zodat een zelf
+// aangemaakte opleiding, een verwijderde vaste rubriek of een hernoemde titel daar vanzelf in meeloopt.
 function opleidingRubriekenVoorGroep(groep){
   const custom = (db.aangemaakteOpleidingen || []).filter(r => (r.groep || "recherche") === groep);
-  return groep === "recherche" ? RECHERCHE_OPLEIDING_RUBRIEKEN.concat(custom) : custom;
+  if (groep !== "recherche") return custom;
+  const vaste = RECHERCHE_OPLEIDING_RUBRIEKEN
+    .filter(r => !(db.verwijderdeVasteRubrieken || []).includes(r.key))
+    .map(vasteRubriekMetTitelOverride);
+  return vaste.concat(custom);
+}
+// Alle LRD-opleidingsrubrieken — kortere naam voor opleidingRubriekenVoorGroep("recherche").
+function alleLrdRubrieken(){
+  return opleidingRubriekenVoorGroep("recherche");
 }
 // Welke "groep" hoort bij een rubriek-object: enkel zelf aangemaakte ("custom") opleidingen dragen
 // een eigen groep-veld, de 4 vaste rubrieken horen per definitie bij "recherche".
@@ -1903,31 +1919,19 @@ function magOpleidingenBeherenGroep(session, groep){
   if (groep === "recherche") return toewijzingenVoorEenheid(session, "recherche").some(t => t.rol === "leiding");
   return toewijzingenVoorEenheid(session, "ae").some(t => t.rol === "leiding");
 }
-// Is deze rubriek uitgearchiveerd door Leiding? Enkel van toepassing op de specialisatie-rubrieken
-// (OBN/CSI/GO) — zie toggleRubriekArchief. Een gearchiveerde rubriek krijgt geen nieuwe kandidaten
-// meer, maar blijft onveranderd zichtbaar/werkend voor wie er al kandidaat voor is of ze al behaald
-// heeft (zie renderKandidatenBeheer en de tegellijst in renderRechercheOpleidingenBlok).
-function rubriekIsGearchiveerd(rubriek){
-  return rubriek.type === "specialisatie" && (db.gearchiveerdeRubrieken || []).includes(rubriek.key);
-}
-// Archiveren/activeren van een specialisatie-rubriek (Leiding-only, zie magOpleidingenBeheren).
-function toggleRubriekArchief(rubriek){
-  const nuGearchiveerd = rubriekIsGearchiveerd(rubriek);
-  const tekst = nuGearchiveerd
-    ? `Opleiding "${escapeHtml(rubriek.titel)}" terug activeren? Ze verschijnt dan weer als keuze voor nieuwe kandidaten.`
-    : `Opleiding "${escapeHtml(rubriek.titel)}" archiveren? Ze verdwijnt dan uit de keuzelijst voor nieuwe kandidaten en uit de opleidingstegels voor leden zonder band ermee. Leden die ze al behaald hebben of al kandidaat zijn, behouden gewoon toegang. Dit kan later ongedaan gemaakt worden.`;
-  confirmModal(tekst, () => {
-    if (!Array.isArray(db.gearchiveerdeRubrieken)) db.gearchiveerdeRubrieken = [];
-    if (nuGearchiveerd){
-      db.gearchiveerdeRubrieken = db.gearchiveerdeRubrieken.filter(k => k !== rubriek.key);
-      logActiviteit(getSession(), `Opleiding "${rubriek.titel}" geactiveerd`);
-    } else {
-      db.gearchiveerdeRubrieken.push(rubriek.key);
-      logActiviteit(getSession(), `Opleiding "${rubriek.titel}" gearchiveerd`);
-    }
+// Vaste specialisatie-rubriek (OBN/CSI/GO) verwijderen (Leiding-only, zie magOpleidingenBeheren) —
+// zelfde gedrag als verwijderCustomOpleiding: de rubriek verdwijnt uit elke lijst
+// (opleidingRubriekenVoorGroep filtert op db.verwijderdeVasteRubrieken), kandidaten/resultaten die
+// eraan hingen blijven onschadelijk achter in de opleidingshistoriek van de betrokken leden. In
+// tegenstelling tot het vroegere "archiveren" is dit niet meer terug te draaien.
+function verwijderVasteRubriek(rubriek){
+  confirmModal(`Opleiding "${escapeHtml(rubriek.titel)}" verwijderen? Dit verwijdert enkel de opleiding zelf (kandidaten/resultaten die eraan hingen blijven in de opleidingshistoriek van de betrokken leden staan). Dit kan niet ongedaan gemaakt worden.`, () => {
+    if (!Array.isArray(db.verwijderdeVasteRubrieken)) db.verwijderdeVasteRubrieken = [];
+    db.verwijderdeVasteRubrieken.push(rubriek.key);
+    logActiviteit(getSession(), `Opleiding "${rubriek.titel}" verwijderd`);
     DB.save(db);
-    render();
-  }, nuGearchiveerd ? "Activeren" : "Archiveren");
+    go("opleidingen");
+  }, "Verwijderen");
 }
 // Heeft deze rubriek een theoretisch examen (en dus ook een kandidaat-/examenfase)? Voor de 2 vaste
 // types altijd waar; voor een zelf aangemaakte opleiding hangt dat af van de bij aanmaak aangevinkte
@@ -2060,9 +2064,13 @@ function verwijderCustomOpleiding(rubriek){
     go("opleidingen");
   }, "Verwijderen");
 }
-// Zelf aangemaakte opleiding hernoemen (Leiding-only) — wijzigt enkel de titel; secties, toekenning
-// en alle historiek/kandidaatgegevens die naar de (onveranderde) key verwijzen, blijven onaangeroerd.
-function hernoemCustomOpleiding(rubriek){
+// Opleiding hernoemen (Leiding-only) — wijzigt enkel de titel; secties, toekenning en alle
+// historiek/kandidaatgegevens die naar de (onveranderde) key verwijzen, blijven onaangeroerd. Werkt
+// zowel voor een zelf aangemaakte ("custom") opleiding als voor de vaste "basis"-rubriek — bij de
+// laatste wordt de titel niet op de rubriek zelf gewijzigd (die staat vast in
+// RECHERCHE_OPLEIDING_RUBRIEKEN) maar als override bijgehouden in data.vasteRubriekTitels, zie
+// vasteRubriekMetTitelOverride.
+function hernoemOpleiding(rubriek){
   openModal(`
     <div class="modal-head"><h2>Opleiding hernoemen</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="field"><label>Titel</label><input id="fHernoemTitel" value="${escapeHtml(rubriek.titel)}"></div>
@@ -2075,14 +2083,21 @@ function hernoemCustomOpleiding(rubriek){
       alert("Vul een titel in.");
       return;
     }
-    const r = (db.aangemaakteOpleidingen || []).find(x => x.key === rubriek.key);
-    if (!r){
-      closeModal();
-      return;
+    if (rubriek.type === "custom"){
+      const r = (db.aangemaakteOpleidingen || []).find(x => x.key === rubriek.key);
+      if (!r){
+        closeModal();
+        return;
+      }
+      const vorigeTitel = r.titel;
+      r.titel = nieuweTitel;
+      logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
+    } else {
+      const vorigeTitel = rubriek.titel;
+      if (!db.vasteRubriekTitels || typeof db.vasteRubriekTitels !== "object") db.vasteRubriekTitels = {};
+      db.vasteRubriekTitels[rubriek.key] = nieuweTitel;
+      logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
     }
-    const vorigeTitel = r.titel;
-    r.titel = nieuweTitel;
-    logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
     DB.save(db);
     go("opleidingen", { opleidingRubriek: rubriek.key });
   });
@@ -3883,16 +3898,12 @@ function renderKandidatenBeheer(rubriek){
   const isBasis = rubriek.type === "basis";
   const isSpecialisatie = rubriek.type === "specialisatie";
   const groep = groepVanRubriek(rubriek);
-  // Een gearchiveerde specialisatie-rubriek mag geen NIEUWE kandidaten meer krijgen — wie er al
-  // kandidaat voor is, blijft wel in de lijst staan zodat Leiding die status nog kan intrekken.
-  const gearchiveerd = isSpecialisatie && rubriekIsGearchiveerd(rubriek);
   const leden = zichtbareLedenVanEenheid(eenheidVanGroep(groep)).filter(m => {
     const t = toewijzingVoorGroep(m, groep);
     if (!t) return false;
     if (isBasis) return t.rol === "opleiding";
     if (isSpecialisatie){
       if ((t.specialisaties || []).includes(rubriek.specialisatie)) return false;
-      if (gearchiveerd) return (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
       return true;
     }
     // custom: wie de opleiding nog niet (effectief) voltooid heeft.
@@ -4717,11 +4728,10 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
         <div class="section-title" style="margin-bottom:16px">${escapeHtml(titel)}</div>
         <div class="row" style="margin-bottom:16px">
           <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken">&larr; Terug naar opleidingen</button>
-          ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="hernoemCustomBtn">Titel bewerken</button>` : ""}
-          ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="verwijderCustomBtn" style="color:#e05f5f">Opleiding verwijderen</button>` : ""}
-          ${kanBeheren && actieveRubriek.type === "specialisatie" ? `<button class="btn btn-ghost btn-sm" id="archiefToggleBtn">${rubriekIsGearchiveerd(actieveRubriek) ? "Activeren" : "Archiveren"}</button>` : ""}
+          ${kanBeheren && (actieveRubriek.type === "custom" || actieveRubriek.type === "basis") ? `<button class="btn btn-ghost btn-sm" id="hernoemOpleidingBtn">Titel bewerken</button>` : ""}
+          ${kanBeheren && (actieveRubriek.type === "custom" || actieveRubriek.type === "specialisatie") ? `<button class="btn btn-ghost btn-sm" id="verwijderOpleidingBtn" style="color:#e05f5f">Opleiding verwijderen</button>` : ""}
         </div>
-        <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)}${rubriekIsGearchiveerd(actieveRubriek) ? ` <span class="chip chip-muted" style="vertical-align:middle">Gearchiveerd</span>` : ""}</div>
+        <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)}</div>
         <div id="kandidatenBeheerSlot"></div>
         <div id="toekenningBoardSlot"></div>
         ${subtabs.length ? `<div style="display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:24px" id="opleidingSubtabs"></div>` : ""}
@@ -4729,12 +4739,13 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
       </div>
     `);
     detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
-    const hernoemBtn = detail.querySelector("#hernoemCustomBtn");
-    if (hernoemBtn) hernoemBtn.addEventListener("click", () => hernoemCustomOpleiding(actieveRubriek));
-    const verwijderBtn = detail.querySelector("#verwijderCustomBtn");
-    if (verwijderBtn) verwijderBtn.addEventListener("click", () => verwijderCustomOpleiding(actieveRubriek));
-    const archiefBtn = detail.querySelector("#archiefToggleBtn");
-    if (archiefBtn) archiefBtn.addEventListener("click", () => toggleRubriekArchief(actieveRubriek));
+    const hernoemBtn = detail.querySelector("#hernoemOpleidingBtn");
+    if (hernoemBtn) hernoemBtn.addEventListener("click", () => hernoemOpleiding(actieveRubriek));
+    const verwijderBtn = detail.querySelector("#verwijderOpleidingBtn");
+    if (verwijderBtn) verwijderBtn.addEventListener("click", () => {
+      if (actieveRubriek.type === "specialisatie") verwijderVasteRubriek(actieveRubriek);
+      else verwijderCustomOpleiding(actieveRubriek);
+    });
     if (kanBeheren){
       detail.querySelector("#kandidatenBeheerSlot").appendChild(renderKandidatenBeheer(actieveRubriek));
       if (toonToekenningBoard) detail.querySelector("#toekenningBoardSlot").appendChild(renderKlaarVoorToekenningBasis(actieveRubriek));
@@ -4919,25 +4930,19 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
   const rubriekTileHtml = (r) => {
     const magKlikken = magRechercheRubriekZien(session, r);
     const teControleren = openstaandePerRubriek[r.key] || 0;
-    const gearchiveerd = rubriekIsGearchiveerd(r);
     return `
       <div class="card opleiding-rubriek-tile${magKlikken ? " card-klik" : ""}" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}${teControleren ? ";border-color:var(--gold)" : ""}">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
           <div class="section-title" style="margin:0">${escapeHtml(r.titel)}</div>
           ${magKlikken ? "" : `<span class="chip chip-muted">Vergrendeld</span>`}
-          ${gearchiveerd ? `<span class="chip chip-muted">Gearchiveerd</span>` : ""}
           ${teControleren ? `<span class="chip chip-gold">${teControleren} te controleren</span>` : ""}
         </div>
         <div class="muted" style="font-size:12px">${magKlikken ? "Klik om te openen" : rechercheRubriekVereisteLabel(r)}</div>
       </div>`;
   };
-  // Een gearchiveerde specialisatie-rubriek verdwijnt volledig uit de tegellijst voor wie er geen
-  // enkele band mee heeft (niet behaald, niet kandidaat) — voor Leiding (die alles moet kunnen
-  // beheren/heractiveren) en voor wie er wél nog een lopende kandidatuur of resultaat voor heeft,
-  // blijft de tegel gewoon staan (met het "Gearchiveerd"-label hierboven).
-  const zichtbareRubrieken = opleidingRubriekenVoorGroep(groep).filter(r =>
-    !rubriekIsGearchiveerd(r) || kanBeherenTegellijst || rechercheRubriekIsBehaald(session, r) || rechercheRubriekIsKandidaat(session, r)
-  );
+  // Een verwijderde vaste rubriek zit al niet meer in opleidingRubriekenVoorGroep(groep) (zie
+  // verwijderVasteRubriek), dus hier is geen aparte zichtbaarheidsfilter meer nodig.
+  const zichtbareRubrieken = opleidingRubriekenVoorGroep(groep);
   const wrap = el(`
     <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
       <div class="row" style="margin-bottom:16px">
