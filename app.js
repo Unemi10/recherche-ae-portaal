@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r13";
+const APP_BUILD = "2026-12-08-r14";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -8160,7 +8160,7 @@ function ledenbeheerTabelHtml(session, rijen, eenheidKey){
   // kolom is iets breder geworden sinds de "Nota's"-knop (Leiding-only) er ook in past.
   const wrap = el(`<div class="card" style="padding:0;overflow-x:auto"><table class="simple" style="table-layout:fixed">
     <colgroup>${magHerorden ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col style="width:220px"><col style="width:${magNotas ? "210" : "140"}px"></colgroup>
-    <thead><tr>${magHerorden ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
+    <thead><tr>${magHerorden ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th style="position:sticky;right:0;background:#10182b"></th></tr></thead>
     <tbody></tbody>
   </table></div>`);
   const body = wrap.querySelector("tbody");
@@ -8178,7 +8178,7 @@ function ledenbeheerTabelHtml(session, rijen, eenheidKey){
       <td class="muted mono" style="word-break:break-all;font-size:11.5px">${m.discordId || "&mdash;"}</td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
       <td><div style="display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;padding-bottom:2px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="white-space:nowrap;flex:none;padding:3px 9px">${escapeHtml(specialisatieNaam(s))}</span>`).join("") || "&mdash;"}</div></td>
-      <td style="text-align:right">
+      <td style="text-align:right;position:sticky;right:0;background:var(--panel);box-shadow:-6px 0 8px -6px rgba(0,0,0,.4)">
         <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
           ${level !== "none" ? `<button class="btn btn-ghost btn-sm edit-m" data-id="${m.id}">${level === "status" ? "Status wijzigen" : "Bewerken"}</button>` : (!magNotas ? `<span class="muted" style="font-size:11px">Geen toegang</span>` : "")}
           ${magNotas ? `<button class="btn btn-ghost btn-sm notas-m" data-id="${m.id}">Nota's${notasAantal ? ` (${notasAantal})` : ""}</button>` : ""}
