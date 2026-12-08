@@ -1977,14 +1977,45 @@ function renderNav(){
   }
 }
 
+// Oogje om een wachtwoord-/toegangscodeveld tijdelijk leesbaar te maken i.p.v. de standaard bolletjes.
+const OOG_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const OOG_DICHT_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-7-11-7a21.8 21.8 0 0 1 5.17-6.17M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a21.8 21.8 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
+// Bouwt een wachtwoordveld (bolletjes i.p.v. leesbare tekst) met een oogje ernaast om het tijdelijk
+// zichtbaar te maken. Na het inpluggen van deze HTML in de modal moet maakWachtwoordToggleWerkend(id)
+// aangeroepen worden om het oogje te laten werken (zelfde patroon als andere modal-velden).
+function wachtwoordVeldHtml(id, labelText, extraAttrs){
+  return `<div class="field">
+    <label>${labelText}</label>
+    <div class="wachtwoord-wrap">
+      <input id="${id}" type="password" ${extraAttrs || ""}>
+      <button type="button" class="wachtwoord-toggle" data-for="${id}" title="Wachtwoord tonen" aria-label="Wachtwoord tonen">${OOG_SVG}</button>
+    </div>
+  </div>`;
+}
+
+function maakWachtwoordToggleWerkend(id){
+  const btn = document.querySelector(`.wachtwoord-toggle[data-for="${id}"]`);
+  const input = document.getElementById(id);
+  if (!btn || !input) return;
+  btn.addEventListener("click", () => {
+    const tonen = input.type === "password";
+    input.type = tonen ? "text" : "password";
+    btn.innerHTML = tonen ? OOG_DICHT_SVG : OOG_SVG;
+    btn.title = tonen ? "Wachtwoord verbergen" : "Wachtwoord tonen";
+    btn.setAttribute("aria-label", btn.title);
+  });
+}
+
 function openLoginModal(){
   openModal(`
     <div class="modal-head"><h2>Aanmelden</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div class="field"><label>Toegangscode</label><input id="codeInput" autofocus></div>
+    ${wachtwoordVeldHtml("codeInput", "Toegangscode", "autofocus")}
     <div id="loginError" style="color:var(--red);font-size:12px;margin-bottom:10px;display:none">Ongeldige toegangscode.</div>
     <button class="btn btn-gold" id="doLogin" style="width:100%;justify-content:center">Aanmelden</button>
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
+  maakWachtwoordToggleWerkend("codeInput");
   const doLogin = () => {
     const code = document.getElementById("codeInput").value;
     if (login(code)){
@@ -2005,11 +2036,12 @@ function openWijzigCodeModal(session){
   openModal(`
     <div class="modal-head"><h2>Mijn toegangscode wijzigen</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="muted" style="font-size:13px;line-height:1.6;margin-bottom:14px">Huidige code: <strong>${huidigeCode}</strong>. Kies hieronder een nieuwe code (minstens 4 tekens, enkel letters en cijfers).</div>
-    <div class="field"><label>Nieuwe toegangscode</label><input id="nieuweCodeInput" autofocus maxlength="20"></div>
+    ${wachtwoordVeldHtml("nieuweCodeInput", "Nieuwe toegangscode", 'autofocus maxlength="20"')}
     <div id="codeWijzigenError" style="color:var(--red);font-size:12px;margin-bottom:10px;display:none"></div>
     <button class="btn btn-gold" id="doWijzigCode" style="width:100%;justify-content:center">Opslaan</button>
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
+  maakWachtwoordToggleWerkend("nieuweCodeInput");
   const doWijzig = () => {
     const errEl = document.getElementById("codeWijzigenError");
     errEl.style.display = "none";
