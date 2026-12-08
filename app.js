@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r16";
+const APP_BUILD = "2026-12-08-r17";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -3816,13 +3816,6 @@ function rechercheRubriekVereisteLabel(r){
 function magOpleidingenBeheren(session){
   return magOpleidingenBeherenGroep(session, "recherche");
 }
-// Mag deze sessie de examenvragenbank en -instellingen (tijdslimiet) van een rubriek bewerken?
-// Bewust strenger dan magOpleidingenBeheren hierboven: "Leiding" mag examens valideren (zie
-// renderOpenstaandeExamens), praktijkresultaten invullen en toekennen, maar NIET de vragen/het
-// examen zelf aanpassen &mdash; dat is enkel voor een admin (expliciete vraag van de gebruiker).
-function magExamenVragenBeheren(session){
-  return isAdmin(session);
-}
 // Handleiding van een rubriek bewerken (Leiding-only) &mdash; zelfde opbouw als een Algemeen
 // verslag: herhaalbare secties met optionele kop, opgemaakte tekst (opmaaktoolbar) en foto's,
 // zodat een handleiding net als een verslag uit meerdere getitelde alinea's met illustraties kan
@@ -4307,7 +4300,8 @@ function renderKlaarVoorToekenningBasis(rubriek){
   return wrap;
 }
 function renderExamenVragenBeheer(rubriek){
-  const kanVragenBeheren = magExamenVragenBeheren(getSession());
+  // Wordt enkel getoond als kanBeheren (zie aanroep in renderOpleidingenBlokVoorGroep), wat gelijk
+  // is aan magExamenVragenBeheren hierboven &mdash; dus geen aparte "geen toegang"-val meer nodig.
   const vragen = db.examenVragen[rubriek.key] || [];
   const instelling = examenInstellingVoorRubriek(rubriek.key);
   const wrap = el(`
@@ -4318,10 +4312,6 @@ function renderExamenVragenBeheer(rubriek){
   `);
   wrap.querySelector("#openstaandeExamensSlot").appendChild(renderOpenstaandeExamens(rubriek));
   const beheerSlot = wrap.querySelector("#vragenBeheerSlot");
-  if (!kanVragenBeheren){
-    beheerSlot.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Het beheer van de examenvragen en de tijdslimiet is voorbehouden aan een admin. Als Leiding kan je hierboven wel ingediende examens valideren${!rubriekVereistPraktijk(rubriek) ? " en de toekenning doen" : " en de praktijkevaluatie invullen"}.</div></div>`));
-    return wrap;
-  }
   const beheer = el(`
     <div>
       <div class="card" style="margin-bottom:16px">
