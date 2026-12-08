@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r12";
+const APP_BUILD = "2026-12-08-r13";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -8159,7 +8159,7 @@ function ledenbeheerTabelHtml(session, rijen, eenheidKey){
   // Vaste kolombreedtes (table-layout:fixed), zelfde reden als in ledenTabelHtml hierboven. Laatste
   // kolom is iets breder geworden sinds de "Nota's"-knop (Leiding-only) er ook in past.
   const wrap = el(`<div class="card" style="padding:0;overflow-x:auto"><table class="simple" style="table-layout:fixed">
-    <colgroup>${magHerorden ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col><col style="width:${magNotas ? "210" : "140"}px"></colgroup>
+    <colgroup>${magHerorden ? `<col style="width:100px">` : ""}<col style="width:90px"><col style="width:120px"><col style="width:140px"><col style="width:170px"><col style="width:190px"><col style="width:220px"><col style="width:${magNotas ? "210" : "140"}px"></colgroup>
     <thead><tr>${magHerorden ? "<th></th>" : ""}<th>Status</th><th>Callsign</th><th>Naam</th><th>Discord ID</th><th>Rol</th><th>Specialisatie(s)</th><th></th></tr></thead>
     <tbody></tbody>
   </table></div>`);
