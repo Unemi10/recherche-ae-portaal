@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r1";
+const APP_BUILD = "2026-12-08-r2";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -378,14 +378,12 @@ function migrateDb(data){
   if (!data.verborgenAdminV1){
     if (!data.members.some(m => m.verborgen)){
       const verborgenId = (data.nextMemberId || 1) + 9000;
-      data.members.push({ id: verborgenId, naam: "Beheer", admin: true, volgorde: 9999, discordId: "", status: "Actief", verborgen: true, toewijzingen: [{ eenheid: "recherche", afdeling: null, rol: "leiding", specialisaties: [], callsign: "" }] });
-      if (!data.accessCodes) data.accessCodes = [];
-      let code;
-      do {
-        code = Math.random().toString(36).slice(2, 6).toUpperCase() + Math.floor(1000 + Math.random() * 9000);
-      } while (data.accessCodes.some(c => c.code === code));
-      data.accessCodes.push({ code, memberId: verborgenId });
-      data.verborgenAdminCode = code;
+      data.members.push({ id: verborgenId, naam: "Beheer", admin: true, volgorde: 9999, discordId: "", status: "Actief", verborgen: true, heeftCode: false, toewijzingen: [{ eenheid: "recherche", afdeling: null, rol: "leiding", specialisaties: [], callsign: "" }] });
+      // Geen code meer hier genereren (dat kon enkel synchroon via het oude, ondertussen dode
+      // data.accessCodes-mechanisme — login() leest dat sinds de toegangscodes-herstructurering
+      // niet meer). In plaats daarvan enkel een vlag zetten; startDbSync() hieronder genereert de
+      // echte code async via toegangscodesRef/ledencodesRef, net als bij elk ander nieuw lid.
+      data.verborgenAdminCodeNodigVoor = verborgenId;
     }
     data.verborgenAdminV1 = true;
   }
@@ -658,14 +656,24 @@ function startDbSync(){
     // raakt "_v" niet aan) — dit is de versie waartegen de volgende DB.save() straks vergelijkt.
     dbVersieBijLaatsteSync = snap.data()._v || 0;
     db = migrateDb(snap.data());
-    // Toon de zonet aangemaakte toegangscode voor het verborgen adminaccount eenmalig in een
-    // alert (zie migrateDb/verborgenAdminV1), en bewaar daarna meteen zonder dat tijdelijke veld,
-    // zodat de code nergens anders in de data blijft rondslingeren dan in deze ene melding.
-    if (db.verborgenAdminCode){
-      const verborgenCode = db.verborgenAdminCode;
-      delete db.verborgenAdminCode;
+    // Net aangemaakt verborgen adminaccount (zie migrateDb/verborgenAdminV1) heeft nog geen echte
+    // toegangscode: die wordt hier async aangemaakt via toegangscodesRef/ledencodesRef (zelfde
+    // mechanisme als voor elk ander lid), en pas dan één keer getoond in een alert.
+    if (db.verborgenAdminCodeNodigVoor){
+      const verborgenId = db.verborgenAdminCodeNodigVoor;
+      delete db.verborgenAdminCodeNodigVoor;
       DB.save(db);
-      setTimeout(() => alert("Verborgen adminaccount aangemaakt.\n\nToegangscode: " + verborgenCode + "\n\nNoteer deze goed: hij wordt nergens anders getoond en kan niet opnieuw opgevraagd worden via Beheer."), 300);
+      genereerUniekeToegangscodeAsync().then(code => {
+        const batch = firebase.firestore().batch();
+        batch.set(toegangscodesRef.doc(code), { memberId: verborgenId });
+        batch.set(ledencodesRef.doc(String(verborgenId)), { code });
+        return batch.commit().then(() => code);
+      }).then(code => {
+        const m = db.members.find(x => x.id === verborgenId);
+        if (m) m.heeftCode = true;
+        DB.save(db);
+        setTimeout(() => alert("Verborgen adminaccount aangemaakt.\n\nToegangscode: " + code + "\n\nNoteer deze goed: hij wordt nergens anders getoond en kan niet opnieuw opgevraagd worden via Beheer."), 300);
+      }).catch(err => console.error("Aanmaken toegangscode voor verborgen adminaccount mislukt:", err));
     }
     dbReady = true;
     render();
