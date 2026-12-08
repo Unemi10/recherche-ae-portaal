@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r25";
+const APP_BUILD = "2026-12-08-r26";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -2822,7 +2822,12 @@ function renderMeldingenBel(session){
   `);
   wrap.querySelector(".meldingenBel-btn").addEventListener("click", (e) => {
     e.stopPropagation();
-    meldingenOpen = !meldingenOpen;
+    const nieuw = !meldingenOpen;
+    // Een ander dropdown-menu in de navigatie dicht als dit er eentje opent, anders kunnen ze
+    // elkaar overlappen (zie renderOnlineBel/renderWieBenIkMenu, die dit ook zo doen).
+    onlineBelOpen = false;
+    wieBenIkMenuOpen = false;
+    meldingenOpen = nieuw;
     renderNav();
   });
   if (meldingenOpen){
@@ -2877,7 +2882,10 @@ function renderOnlineBel(session){
   `);
   wrap.querySelector(".meldingenBel-btn").addEventListener("click", (e) => {
     e.stopPropagation();
-    onlineBelOpen = !onlineBelOpen;
+    const nieuw = !onlineBelOpen;
+    meldingenOpen = false;
+    wieBenIkMenuOpen = false;
+    onlineBelOpen = nieuw;
     renderNav();
   });
   if (onlineBelOpen){
@@ -2886,11 +2894,10 @@ function renderOnlineBel(session){
     if (!items.length){
       dropdown.appendChild(el(`<div class="meldingenLeeg">Niemand momenteel online.</div>`));
     } else {
-      items.forEach(([id, lid]) => {
-        const eigen = id === String(session.id);
+      items.forEach(([, lid]) => {
         dropdown.appendChild(el(`
           <div class="meldingenItem" style="cursor:default">
-            <span><span class="online-lid-dot"></span>${escapeHtml(lid.naam)}${eigen ? " (jij)" : ""}</span>
+            <span><span class="online-lid-dot"></span>${escapeHtml(lid.naam)}</span>
           </div>
         `));
       });
@@ -2920,7 +2927,10 @@ function renderWieBenIkMenu(session){
   wrap.appendChild(btn);
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
-    wieBenIkMenuOpen = !wieBenIkMenuOpen;
+    const nieuw = !wieBenIkMenuOpen;
+    meldingenOpen = false;
+    onlineBelOpen = false;
+    wieBenIkMenuOpen = nieuw;
     renderNav();
   });
   if (wieBenIkMenuOpen){
