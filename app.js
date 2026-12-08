@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r24";
+const APP_BUILD = "2026-12-08-r25";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -2859,7 +2859,7 @@ function renderMeldingenBel(session){
 }
 // Kleine groene bol als online-indicator naast een naam in de dropdown hieronder (zie .online-lid-dot
 // in style.css); los opgetrokken functie zodat de markup op 1 plek staat i.p.v. 2x uitgeschreven.
-const ONLINE_BEL_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`;
+const ONLINE_BEL_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true"><path d="M17 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 5 18.5V20"/><circle cx="9.5" cy="7.5" r="3.5"/><path d="M16 8a2.5 2.5 0 0 1 2.5 2.5c0 1-.7 1.7-1.5 2.3"/><path d="M19 20v-1.5a3 3 0 0 0-1.6-2.66"/></svg>`;
 // "Wie is online"-belletje in de navigatie, naast het meldingenbelletje (zelfde dropdown-patroon,
 // zie renderMeldingenBel hierboven): toont het aantal leden dat de laatste ONLINE_STALE_MS nog een
 // heartbeat stuurde (zie startOnlinePresence/abonneerOpOnlineLeden), met hun namen in de dropdown.
