@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r19";
+const APP_BUILD = "2026-12-08-r21";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -389,12 +389,15 @@ function migrateDb(data){
   // eenmalig als verwijderd overgenomen, aangezien er geen "actief/gearchiveerd"-onderscheid meer is.
   if (!Array.isArray(data.verwijderdeVasteRubrieken)){
     data.verwijderdeVasteRubrieken = Array.isArray(data.gearchiveerdeRubrieken) ? data.gearchiveerdeRubrieken.slice() : [];
-    // Eenmalig, op uitdrukkelijke vraag van Leiding: OBN/CSI/GO gaven een lege pagina bij het openen
-    // (nog te onderzoeken bug), dus kon de nieuwe "Opleiding verwijderen"-knop daar niet voor gebruikt
-    // worden. Hier alsnog meteen verwijderd bij deze allereerste migratie naar dit veld; Leiding maakt
-    // ze zelf, indien gewenst, opnieuw aan als zelf aangemaakte opleiding.
-    ["obn", "csi", "go"].forEach(k => { if (!data.verwijderdeVasteRubrieken.includes(k)) data.verwijderdeVasteRubrieken.push(k); });
   }
+  // Op uitdrukkelijke vraag van Leiding: OBN/CSI/GO gaven een lege pagina bij het openen (crasht door
+  // oneindige recursie, zie rubriekIsGearchiveerd-opruiming hieronder), dus kon de "Opleiding
+  // verwijderen"-knop daar niet voor gebruikt worden. Bewust BUITEN de if hierboven (dus bij elke
+  // (her)lading opnieuw gecontroleerd, niet enkel de allereerste keer) — anders blijft dit zonder
+  // effect zodra verwijderdeVasteRubrieken al bestond vóór deze regel werd toegevoegd. Idempotent:
+  // eenmaal verwijderd, voegt dit niets meer toe. Leiding maakt ze zelf, indien gewenst, opnieuw aan
+  // als zelf aangemaakte opleiding.
+  ["obn", "csi", "go"].forEach(k => { if (!data.verwijderdeVasteRubrieken.includes(k)) data.verwijderdeVasteRubrieken.push(k); });
   // Titel-overrides voor vaste rubrieken (enkel "basis" heeft een "Titel bewerken"-knop, zie
   // hernoemOpleiding) — RECHERCHE_OPLEIDING_RUBRIEKEN zelf blijft ongewijzigd in de broncode.
   if (!data.vasteRubriekTitels || typeof data.vasteRubriekTitels !== "object") data.vasteRubriekTitels = {};
@@ -1974,9 +1977,8 @@ function specialisatiesVoorGroep(groep){
 // "interventie", Leiding-only voor die groep, zie magOpleidingenBeherenGroep): titel + welke van de
 // 4 vaste onderdelen (examen/handleiding/resultaten/praktijk) van toepassing zijn, en optioneel een
 // automatische toekenning (specialisatie of rol) zodra de opleiding wordt toegekend (zie
-// kentRechercheRubriekToe). Eenmaal aangemaakt zijn secties/toekenning niet meer te wijzigen (enkel
-// te verwijderen, zie verwijderCustomOpleiding) — dat houdt de logica overzichtelijk en vermijdt
-// inconsistente tussentoestanden bij leden die al kandidaat zijn.
+// kentRechercheRubriekToe). Secties en toekenning zijn nadien gewoon te wijzigen, zie
+// bewerkCustomOpleiding.
 function openNieuweOpleidingForm(groep){
   const specBeheerLabel = "Specialisaties beheren";
   openModal(`
@@ -2002,7 +2004,7 @@ function openNieuweOpleidingForm(groep){
       <select id="fToekenningWaarde"></select>
       <div class="hint" id="geenSpecHint" style="display:none">Nog geen specialisaties aangemaakt. Maak er eerst één aan via Ledenbeheer &rarr; "${specBeheerLabel}".</div>
     </div>
-    <div class="hint" style="margin-bottom:12px">Secties en toekenning zijn na het aanmaken niet meer te wijzigen; de opleiding kan wel later verwijderd worden.</div>
+    <div class="hint" style="margin-bottom:12px">Alles hierboven is nadien nog aan te passen via "Opleiding bewerken".</div>
     <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveNieuweOpleiding">Aanmaken</button></div>
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
@@ -2069,12 +2071,110 @@ function verwijderCustomOpleiding(rubriek){
     go("opleidingen");
   }, "Verwijderen");
 }
-// Opleiding hernoemen (Leiding-only) — wijzigt enkel de titel; secties, toekenning en alle
-// historiek/kandidaatgegevens die naar de (onveranderde) key verwijzen, blijven onaangeroerd. Werkt
-// zowel voor een zelf aangemaakte ("custom") opleiding als voor de vaste "basis"-rubriek — bij de
-// laatste wordt de titel niet op de rubriek zelf gewijzigd (die staat vast in
-// RECHERCHE_OPLEIDING_RUBRIEKEN) maar als override bijgehouden in data.vasteRubriekTitels, zie
-// vasteRubriekMetTitelOverride.
+// Zelf aangemaakte opleiding bewerken (Leiding-only) — titel, onderdelen (secties) én toekenning
+// zijn gewoon te wijzigen, met 2 duidelijke kanttekeningen (zie ook de hint in de modal): een sectie
+// uitvinken verbergt enkel het tabblad, reeds ingevulde examenvragen/handleiding/resultaten/
+// praktijkgegevens van leden blijven gewoon bestaan en komen terug tevoorschijn zodra de sectie
+// later opnieuw aangevinkt wordt (zelfde "onschadelijk laten staan"-aanpak als bij verwijderen); en
+// een gewijzigde toekenning geldt enkel vanaf nu — wie de opleiding al eerder kreeg toegekend,
+// behoudt gewoon wat toen effectief is toegekend (die registratie wordt nadien niet herschreven).
+function bewerkCustomOpleiding(rubriek){
+  const specBeheerLabel = "Specialisaties beheren";
+  const groep = groepVanRubriek(rubriek);
+  openModal(`
+    <div class="modal-head"><h2>Opleiding bewerken</h2><button class="modal-close" id="mClose">&times;</button></div>
+    <div class="field"><label>Titel</label><input id="fTitel" value="${escapeHtml(rubriek.titel)}"></div>
+    <div class="field">
+      <label>Onderdelen</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fExamen" ${rubriek.secties.examen ? "checked" : ""}> Theoretisch examen (meerkeuzevragen)</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fHandleiding" ${rubriek.secties.handleiding ? "checked" : ""}> Opleiding / Handleiding (naslagwerk)</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fResultaten" ${rubriek.secties.resultaten ? "checked" : ""}> Resultaten</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fPraktijk" ${rubriek.secties.praktijk ? "checked" : ""}> Praktijkgedeelte (aparte praktijkevaluatie vóór toekenning)</label>
+    </div>
+    <div class="field">
+      <label>Kent dit bij voltooiing automatisch iets toe? (optioneel)</label>
+      <select id="fToekenningType">
+        <option value="">Geen &mdash; enkel registratie</option>
+        <option value="specialisatie">Specialisatie</option>
+        <option value="rol">Rol</option>
+      </select>
+    </div>
+    <div class="field" id="toekenningWaardeWrap" style="display:none">
+      <label id="toekenningWaardeLabel">Waarde</label>
+      <select id="fToekenningWaarde"></select>
+      <div class="hint" id="geenSpecHint" style="display:none">Nog geen specialisaties aangemaakt. Maak er eerst één aan via Ledenbeheer &rarr; "${specBeheerLabel}".</div>
+    </div>
+    <div class="hint" style="margin-bottom:12px">Een sectie uitvinken verbergt enkel het tabblad; reeds ingevulde gegevens blijven bewaard en komen terug zodra ze opnieuw aangevinkt wordt. Een gewijzigde toekenning geldt enkel voor wie de opleiding vanaf nu nog behaalt.</div>
+    <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveOpleidingBewerken">Opslaan</button></div>
+  `);
+  document.getElementById("mClose").addEventListener("click", () => go("opleidingen", { opleidingRubriek: rubriek.key }));
+  const typeSelect = document.getElementById("fToekenningType");
+  const waardeWrap = document.getElementById("toekenningWaardeWrap");
+  const waardeSelect = document.getElementById("fToekenningWaarde");
+  const waardeLabel = document.getElementById("toekenningWaardeLabel");
+  const geenSpecHint = document.getElementById("geenSpecHint");
+  function vulToekenningWaarde(){
+    geenSpecHint.style.display = "none";
+    if (typeSelect.value === "specialisatie"){
+      waardeWrap.style.display = "";
+      waardeLabel.textContent = "Specialisatie";
+      const opties = specialisatiesVoorGroep(groep);
+      waardeSelect.innerHTML = opties.map(s => `<option value="${s.key}">${escapeHtml(s.naam)}</option>`).join("");
+      waardeSelect.style.display = opties.length ? "" : "none";
+      geenSpecHint.style.display = opties.length ? "none" : "";
+      if (rubriek.toekenning && rubriek.toekenning.type === "specialisatie") waardeSelect.value = rubriek.toekenning.waarde;
+    } else if (typeSelect.value === "rol"){
+      waardeWrap.style.display = "";
+      waardeLabel.textContent = "Rol";
+      waardeSelect.style.display = "";
+      waardeSelect.innerHTML = Object.entries(CUSTOM_TOEKENNING_ROLLEN[groep]).map(([val, label]) => `<option value="${val}">${label}</option>`).join("");
+      if (rubriek.toekenning && rubriek.toekenning.type === "rol") waardeSelect.value = rubriek.toekenning.waarde;
+    } else {
+      waardeWrap.style.display = "none";
+      waardeSelect.innerHTML = "";
+    }
+  }
+  typeSelect.value = rubriek.toekenning ? rubriek.toekenning.type : "";
+  vulToekenningWaarde();
+  typeSelect.addEventListener("change", vulToekenningWaarde);
+  document.getElementById("saveOpleidingBewerken").addEventListener("click", () => {
+    const titel = document.getElementById("fTitel").value.trim();
+    if (!titel){
+      alert("Vul een titel in.");
+      return;
+    }
+    const secties = {
+      examen: document.getElementById("fExamen").checked,
+      handleiding: document.getElementById("fHandleiding").checked,
+      resultaten: document.getElementById("fResultaten").checked,
+      praktijk: document.getElementById("fPraktijk").checked
+    };
+    const toekenningType = typeSelect.value;
+    if (toekenningType === "specialisatie" && !specialisatiesVoorGroep(groep).length){
+      alert(`Maak eerst een specialisatie aan via Ledenbeheer → "${specBeheerLabel}".`);
+      return;
+    }
+    const toekenningWaarde = waardeSelect.value;
+    const toekenning = toekenningType ? { type: toekenningType, waarde: toekenningWaarde } : null;
+    const r = (db.aangemaakteOpleidingen || []).find(x => x.key === rubriek.key);
+    if (!r){
+      closeModal();
+      return;
+    }
+    const vorigeTitel = r.titel;
+    r.titel = titel;
+    r.secties = secties;
+    r.toekenning = toekenning;
+    logActiviteit(getSession(), `Opleiding "${vorigeTitel}" bewerkt`);
+    DB.save(db);
+    go("opleidingen", { opleidingRubriek: rubriek.key });
+  });
+}
+// Vaste "basis"-rubriek hernoemen (Leiding-only) — wijzigt enkel de titel, als override in
+// data.vasteRubriekTitels (zie vasteRubriekMetTitelOverride), aangezien RECHERCHE_OPLEIDING_RUBRIEKEN
+// zelf vast in de broncode staat. Een zelf aangemaakte ("custom") opleiding heeft intussen haar eigen,
+// uitgebreidere "Opleiding bewerken" (zie bewerkCustomOpleiding) die ook titel, secties en toekenning
+// samen laat wijzigen.
 function hernoemOpleiding(rubriek){
   openModal(`
     <div class="modal-head"><h2>Opleiding hernoemen</h2><button class="modal-close" id="mClose">&times;</button></div>
@@ -2088,21 +2188,10 @@ function hernoemOpleiding(rubriek){
       alert("Vul een titel in.");
       return;
     }
-    if (rubriek.type === "custom"){
-      const r = (db.aangemaakteOpleidingen || []).find(x => x.key === rubriek.key);
-      if (!r){
-        closeModal();
-        return;
-      }
-      const vorigeTitel = r.titel;
-      r.titel = nieuweTitel;
-      logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
-    } else {
-      const vorigeTitel = rubriek.titel;
-      if (!db.vasteRubriekTitels || typeof db.vasteRubriekTitels !== "object") db.vasteRubriekTitels = {};
-      db.vasteRubriekTitels[rubriek.key] = nieuweTitel;
-      logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
-    }
+    const vorigeTitel = rubriek.titel;
+    if (!db.vasteRubriekTitels || typeof db.vasteRubriekTitels !== "object") db.vasteRubriekTitels = {};
+    db.vasteRubriekTitels[rubriek.key] = nieuweTitel;
+    logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
     DB.save(db);
     go("opleidingen", { opleidingRubriek: rubriek.key });
   });
@@ -4733,7 +4822,8 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
         <div class="section-title" style="margin-bottom:16px">${escapeHtml(titel)}</div>
         <div class="row" style="margin-bottom:16px">
           <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken">&larr; Terug naar opleidingen</button>
-          ${kanBeheren && (actieveRubriek.type === "custom" || actieveRubriek.type === "basis") ? `<button class="btn btn-ghost btn-sm" id="hernoemOpleidingBtn">Titel bewerken</button>` : ""}
+          ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="hernoemOpleidingBtn">Opleiding bewerken</button>` : ""}
+          ${kanBeheren && actieveRubriek.type === "basis" ? `<button class="btn btn-ghost btn-sm" id="hernoemOpleidingBtn">Titel bewerken</button>` : ""}
           ${kanBeheren && (actieveRubriek.type === "custom" || actieveRubriek.type === "specialisatie") ? `<button class="btn btn-ghost btn-sm" id="verwijderOpleidingBtn" style="color:#e05f5f">Opleiding verwijderen</button>` : ""}
         </div>
         <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)}</div>
@@ -4745,7 +4835,10 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
     `);
     detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
     const hernoemBtn = detail.querySelector("#hernoemOpleidingBtn");
-    if (hernoemBtn) hernoemBtn.addEventListener("click", () => hernoemOpleiding(actieveRubriek));
+    if (hernoemBtn) hernoemBtn.addEventListener("click", () => {
+      if (actieveRubriek.type === "custom") bewerkCustomOpleiding(actieveRubriek);
+      else hernoemOpleiding(actieveRubriek);
+    });
     const verwijderBtn = detail.querySelector("#verwijderOpleidingBtn");
     if (verwijderBtn) verwijderBtn.addEventListener("click", () => {
       if (actieveRubriek.type === "specialisatie") verwijderVasteRubriek(actieveRubriek);
