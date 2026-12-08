@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r26";
+const APP_BUILD = "2026-12-08-r27";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -4915,6 +4915,80 @@ function renderOpleidingsHistoriek(session, groep, titel){
 // Slotje vóór een (nog) niet-toegankelijk subtabblad (zie subtabs.forEach hieronder) — zelfde
 // SVG-lijnstijl als de rest van de app (vgl. MELDINGENBEL_SVG) i.p.v. het vorige emoji-slotje.
 const OPLEIDING_SLOT_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12" style="vertical-align:-1px;margin-right:4px" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
+// Fase van een lid binnen een opleidingsrubriek, los van de ingelogde sessie — zelfde logica als
+// rechercheOpleidingFase (zie aldaar), maar rechtstreeks op het meegegeven lid i.p.v. via
+// session.id terug op te zoeken, zodat dit ook voor andere leden dan de ingelogde gebruiker werkt.
+// Gebruikt door renderOpleidingsVoortgang hieronder om voor élk lid de fase te bepalen, niet enkel
+// de eigene.
+function ledenFaseVoorRubriek(lid, rubriek){
+  if (rechercheRubriekIsBehaald(lid, rubriek)) return "behaald";
+  if (!rechercheRubriekIsKandidaat(lid, rubriek)) return "geen-toegang";
+  const rec = opleidingRecord(lid, rubriek.key);
+  const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
+  if (!laatste) return "kandidaat";
+  if (!laatste.gecontroleerdOp) return "wacht-op-verwerking";
+  if (!laatste.geslaagd){
+    if (laatste.herkansingVanaf && dateSortKey(nuAlsDatum()) < dateSortKey(laatste.herkansingVanaf)) return "niet-geslaagd-wacht-herkansing";
+    return "kandidaat";
+  }
+  return "theorie-geslaagd";
+}
+// Statussen die het voortgangsoverzicht hieronder toont, in deze volgorde. "niet-geslaagd-wacht-
+// herkansing" telt gewoon mee bij "kandidaat" (voor Leiding is er op dat moment toch niets te doen:
+// de herkansingsdatum moet gewoon verstrijken); "behaald"/"geen-toegang" tonen we bewust niet, dat
+// zijn geen actiepunten meer.
+const OPLEIDING_VOORTGANG_STATUSSEN = [
+  { key: "kandidaat", label: "kandidaat" },
+  { key: "wacht-op-verwerking", label: "wacht op verwerking" },
+  { key: "theorie-geslaagd", label: "theorie geslaagd (wacht praktijk)" }
+];
+// Open/dicht-status per (rubriek, status)-combinatie in het voortgangsoverzicht — bewust lokale
+// UI-state (zelfde idee als meldingenOpen e.a.), hoeft niet in view.* te zitten.
+let opleidingVoortgangOpen = {};
+// Overzichtsblok bovenaan de opleidingstegellijst, enkel voor Leiding van deze groep (dezelfde
+// voorwaarde als de tegellijst-knoppen hieronder): per opleiding een rij met het aantal kandidaten
+// in elke fase van het traject, aanklikbaar om de namen erachter te tonen. Zo is in één oogopslag
+// zichtbaar waar nog actie van Leiding verwacht wordt (vooral "wacht op verwerking" en "theorie
+// geslaagd, wacht praktijk"), zonder dat Leiding elke opleiding apart moet openen om dat te zien.
+function renderOpleidingsVoortgang(session, groep){
+  const rubrieken = opleidingRubriekenVoorGroep(groep);
+  const leden = zichtbareLedenVanEenheid(eenheidVanGroep(groep));
+  const rijen = rubrieken.map(r => {
+    const perStatus = { kandidaat: [], "wacht-op-verwerking": [], "theorie-geslaagd": [] };
+    leden.forEach(lid => {
+      const fase = ledenFaseVoorRubriek(lid, r);
+      const bucket = fase === "niet-geslaagd-wacht-herkansing" ? "kandidaat" : fase;
+      if (perStatus[bucket]) perStatus[bucket].push(lid);
+    });
+    const totaal = OPLEIDING_VOORTGANG_STATUSSEN.reduce((som, st) => som + perStatus[st.key].length, 0);
+    return { rubriek: r, perStatus, totaal };
+  });
+  const rijHtml = ({ rubriek, perStatus, totaal }) => {
+    if (!totaal){
+      return `<div class="voortgang-rij"><div class="voortgang-rij-titel">${escapeHtml(rubriek.titel)}</div><div class="muted" style="font-size:12px">Geen kandidaten momenteel</div></div>`;
+    }
+    const delenHtml = OPLEIDING_VOORTGANG_STATUSSEN.filter(st => perStatus[st.key].length).map(st => {
+      const k = `${rubriek.key}|${st.key}`;
+      const open = !!opleidingVoortgangOpen[k];
+      const namen = perStatus[st.key].map(l => escapeHtml(l.naam)).join(", ");
+      return `<span class="voortgang-status${open ? " open" : ""}" data-k="${escapeHtml(k)}">${perStatus[st.key].length} ${st.label}</span>${open ? `<div class="voortgang-namen">${namen}</div>` : ""}`;
+    }).join(" &middot; ");
+    return `<div class="voortgang-rij"><div class="voortgang-rij-titel">${escapeHtml(rubriek.titel)}</div><div style="font-size:13px">${delenHtml}</div></div>`;
+  };
+  const wrap = el(`
+    <div class="card" style="margin-bottom:20px">
+      <div class="section-title" style="margin-bottom:10px">Opleidingsvoortgang</div>
+      <div id="voortgangRijen">${rijen.map(rijHtml).join("")}</div>
+    </div>
+  `);
+  wrap.querySelectorAll(".voortgang-status").forEach(span => {
+    span.addEventListener("click", () => {
+      opleidingVoortgangOpen[span.dataset.k] = !opleidingVoortgangOpen[span.dataset.k];
+      render();
+    });
+  });
+  return wrap;
+}
 function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
   // Opleidingshistoriek: losstaand van een specifieke rubriek, dus een eigen view-vlag i.p.v.
   // opleidingRubriek &mdash; enkel bereikbaar voor Leiding van deze groep (magOpleidingenBeherenGroep);
@@ -5221,8 +5295,12 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
   // Een verwijderde vaste rubriek zit al niet meer in opleidingRubriekenVoorGroep(groep) (zie
   // verwijderVasteRubriek), dus hier is geen aparte zichtbaarheidsfilter meer nodig.
   const zichtbareRubrieken = opleidingRubriekenVoorGroep(groep);
+  const buitenWrap = el(`<div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}"></div>`);
+  // Voortgangsoverzicht enkel voor Leiding, en enkel op de tegellijst zelf (niet relevant op de
+  // historiekpagina, die hierboven al met een eigen return afgehandeld is).
+  if (kanBeherenTegellijst) buitenWrap.appendChild(renderOpleidingsVoortgang(session, groep));
   const wrap = el(`
-    <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
+    <div>
       <div class="row" style="margin-bottom:16px">
         <div class="section-title" style="margin:0">${escapeHtml(titel)}</div>
         <div style="display:flex;gap:8px">
@@ -5240,7 +5318,8 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
   wrap.querySelectorAll(".opleiding-rubriek-tile[data-klikbaar='1']").forEach(tile => {
     tile.addEventListener("click", () => go("opleidingen", { opleidingRubriek: tile.dataset.key }));
   });
-  return wrap;
+  buitenWrap.appendChild(wrap);
+  return buitenWrap;
 }
 // Dunne LRD-specifieke wrapper rond renderOpleidingenBlokVoorGroep, voor de ene bestaande call site
 // die altijd over de Recherche gaat (zie renderOpleidingen).
