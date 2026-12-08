@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r29";
+const APP_BUILD = "2026-12-08-r31";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -4937,10 +4937,12 @@ function ledenFaseVoorRubriek(lid, rubriek){
 // herkansing" telt gewoon mee bij "kandidaat" (voor Leiding is er op dat moment toch niets te doen:
 // de herkansingsdatum moet gewoon verstrijken); "behaald"/"geen-toegang" tonen we bewust niet, dat
 // zijn geen actiepunten meer.
+// chip: zelfde kleurcode als elders in de app (goud = er is actie van Leiding nodig, zie de
+// "te controleren"-chip op de tegels; muted = nog gewoon bezig, niets te doen; blauw = tussenin).
 const OPLEIDING_VOORTGANG_STATUSSEN = [
-  { key: "kandidaat", label: "kandidaat" },
-  { key: "wacht-op-verwerking", label: "wacht op verwerking" },
-  { key: "theorie-geslaagd", label: "theorie geslaagd (wacht praktijk)" }
+  { key: "kandidaat", label: "kandidaat", chip: "chip-muted" },
+  { key: "wacht-op-verwerking", label: "wacht op verwerking", chip: "chip-gold" },
+  { key: "theorie-geslaagd", label: "theorie geslaagd (wacht praktijk)", chip: "chip-open" }
 ];
 // Open/dicht-status per (rubriek, status)-combinatie in het voortgangsoverzicht — bewust lokale
 // UI-state (zelfde idee als meldingenOpen e.a.), hoeft niet in view.* te zitten.
@@ -4950,8 +4952,11 @@ let opleidingVoortgangOpen = {};
 // in elke fase van het traject, aanklikbaar om de namen erachter te tonen. Zo is in één oogopslag
 // zichtbaar waar nog actie van Leiding verwacht wordt (vooral "wacht op verwerking" en "theorie
 // geslaagd, wacht praktijk"), zonder dat Leiding elke opleiding apart moet openen om dat te zien.
-function renderOpleidingsVoortgang(session, groep){
+function renderOpleidingsVoortgang(session, groep, titel){
   const rubrieken = opleidingRubriekenVoorGroep(groep);
+  // Zonder opleidingen in deze groep (bv. AE &mdash; Interventie dat nog niets heeft) is er niets
+  // om voortgang over te tonen &mdash; dan liever helemaal geen kaartje dan eentje zonder inhoud.
+  if (!rubrieken.length) return null;
   const leden = zichtbareLedenVanEenheid(eenheidVanGroep(groep));
   const rijen = rubrieken.map(r => {
     const perStatus = { kandidaat: [], "wacht-op-verwerking": [], "theorie-geslaagd": [] };
@@ -4971,13 +4976,13 @@ function renderOpleidingsVoortgang(session, groep){
       const k = `${rubriek.key}|${st.key}`;
       const open = !!opleidingVoortgangOpen[k];
       const namen = perStatus[st.key].map(l => escapeHtml(l.naam)).join(", ");
-      return `<span class="voortgang-status${open ? " open" : ""}" data-k="${escapeHtml(k)}">${perStatus[st.key].length} ${st.label}</span>${open ? `<div class="voortgang-namen">${namen}</div>` : ""}`;
-    }).join(" &middot; ");
-    return `<div class="voortgang-rij"><div class="voortgang-rij-titel">${escapeHtml(rubriek.titel)}</div><div style="font-size:13px">${delenHtml}</div></div>`;
+      return `<span class="chip ${st.chip} voortgang-status${open ? " open" : ""}" data-k="${escapeHtml(k)}">${perStatus[st.key].length} ${st.label}</span>${open ? `<div class="voortgang-namen">${namen}</div>` : ""}`;
+    }).join("");
+    return `<div class="voortgang-rij"><div class="voortgang-rij-titel">${escapeHtml(rubriek.titel)}</div><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start">${delenHtml}</div></div>`;
   };
   const wrap = el(`
     <div class="card" style="margin-bottom:20px">
-      <div class="section-title" style="margin-bottom:10px">Opleidingsvoortgang</div>
+      <div class="section-title" style="margin-bottom:10px">Opleidingsvoortgang &mdash; ${escapeHtml(titel)}</div>
       <div id="voortgangRijen">${rijen.map(rijHtml).join("")}</div>
     </div>
   `);
@@ -5298,7 +5303,10 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
   const buitenWrap = el(`<div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}"></div>`);
   // Voortgangsoverzicht enkel voor Leiding, en enkel op de tegellijst zelf (niet relevant op de
   // historiekpagina, die hierboven al met een eigen return afgehandeld is).
-  if (kanBeherenTegellijst) buitenWrap.appendChild(renderOpleidingsVoortgang(session, groep));
+  if (kanBeherenTegellijst){
+    const voortgangBlok = renderOpleidingsVoortgang(session, groep, titel);
+    if (voortgangBlok) buitenWrap.appendChild(voortgangBlok);
+  }
   const wrap = el(`
     <div>
       <div class="row" style="margin-bottom:16px">
