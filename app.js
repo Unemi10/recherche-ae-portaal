@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r21";
+const APP_BUILD = "2026-12-08-r22";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -2107,7 +2107,7 @@ function bewerkCustomOpleiding(rubriek){
     <div class="hint" style="margin-bottom:12px">Een sectie uitvinken verbergt enkel het tabblad; reeds ingevulde gegevens blijven bewaard en komen terug zodra ze opnieuw aangevinkt wordt. Een gewijzigde toekenning geldt enkel voor wie de opleiding vanaf nu nog behaalt.</div>
     <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveOpleidingBewerken">Opslaan</button></div>
   `);
-  document.getElementById("mClose").addEventListener("click", () => go("opleidingen", { opleidingRubriek: rubriek.key }));
+  document.getElementById("mClose").addEventListener("click", closeModal);
   const typeSelect = document.getElementById("fToekenningType");
   const waardeWrap = document.getElementById("toekenningWaardeWrap");
   const waardeSelect = document.getElementById("fToekenningWaarde");
@@ -2166,6 +2166,7 @@ function bewerkCustomOpleiding(rubriek){
     r.secties = secties;
     r.toekenning = toekenning;
     logActiviteit(getSession(), `Opleiding "${vorigeTitel}" bewerkt`);
+    closeModal();
     DB.save(db);
     go("opleidingen", { opleidingRubriek: rubriek.key });
   });
@@ -2181,7 +2182,7 @@ function hernoemOpleiding(rubriek){
     <div class="field"><label>Titel</label><input id="fHernoemTitel" value="${escapeHtml(rubriek.titel)}"></div>
     <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveHernoemTitel">Opslaan</button></div>
   `);
-  document.getElementById("mClose").addEventListener("click", () => go("opleidingen", { opleidingRubriek: rubriek.key }));
+  document.getElementById("mClose").addEventListener("click", closeModal);
   document.getElementById("saveHernoemTitel").addEventListener("click", () => {
     const nieuweTitel = document.getElementById("fHernoemTitel").value.trim();
     if (!nieuweTitel){
@@ -2192,6 +2193,7 @@ function hernoemOpleiding(rubriek){
     if (!db.vasteRubriekTitels || typeof db.vasteRubriekTitels !== "object") db.vasteRubriekTitels = {};
     db.vasteRubriekTitels[rubriek.key] = nieuweTitel;
     logActiviteit(getSession(), `Opleiding "${vorigeTitel}" hernoemd naar "${nieuweTitel}"`);
+    closeModal();
     DB.save(db);
     go("opleidingen", { opleidingRubriek: rubriek.key });
   });
