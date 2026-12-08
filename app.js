@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r8";
+const APP_BUILD = "2026-12-08-r9";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -8527,13 +8527,14 @@ function openMemberForm(member, viewerSession){
     const discordId = document.getElementById("fDiscordId").value.trim();
     if (!naam) return;
     if (!werkToewijzingen.length){ alert("Een lid moet minstens één toewijzing hebben (Recherche en/of AE)."); return; }
-    // De cap van 3 specialisaties is een Recherche-conventie (OBN/CSI/GO); bij de AE kan een lid
-    // meerdere van de 7 (Tactisch) of 4 (Interventie) specialisaties combineren.
+    // Vroeger werden Recherche-specialisaties hier afgekapt op maximum 3 (een conventie uit de tijd
+    // dat er enkel OBN/CSI/GO bestonden); nu specialisaties vrij aan te maken zijn via Beheer, zou
+    // die cap een 4e (nieuwe) specialisatie stilletjes afknippen bij het opslaan — vandaar weg.
     const schoneToewijzingen = werkToewijzingen.map(t => ({
       eenheid: t.eenheid,
       afdeling: t.eenheid === "ae" ? (t.afdeling || "tactisch") : null,
       rol: t.rol,
-      specialisaties: t.eenheid === "recherche" ? t.specialisaties.slice(0, 3) : t.specialisaties,
+      specialisaties: t.specialisaties,
       callsign: (t.callsign || "").trim()
     }));
     // Enkel een admin-viewer mag adminrechten toekennen of afnemen; anders blijft de bestaande
