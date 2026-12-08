@@ -529,19 +529,55 @@ function migrateDb(data){
 let db = null;
 let dbReady = false;
 let dbFout = false;
+// Versienummer van het document zoals het stond bij de laatste keer dat we het hier binnenkregen
+// (via onSnapshot, of via onze eigen laatste geslaagde save). DB.save() gebruikt dit om via een
+// transactie te detecteren of iemand anders ondertussen al heeft opgeslagen sinds wij voor het
+// laatst de data zagen — zie DB.save hieronder voor waarom dit nodig is (race condition).
+let dbVersieBijLaatsteSync = 0;
 
 const DB = {
+  // Slaat de volledige database op, maar NIET blind: via een Firestore-transactie wordt eerst
+  // gecontroleerd of het versienummer op de server nog hetzelfde is als toen wij de data voor het
+  // laatst zagen. Is dat zo, dan slaan we op (en verhogen het versienummer). Is dat NIET zo — iemand
+  // anders heeft ondertussen al opgeslagen — dan overschrijven we NIET blind diens wijziging, maar
+  // laten we het opslaan mislukken met een duidelijke melding; de live-sync (onSnapshot) haalt
+  // vanzelf de nieuwste data binnen, waarna de gebruiker zijn wijziging opnieuw kan doorvoeren.
+  // Dit is geen automatische samenvoeging van twee gelijktijdige wijzigingen (dat zou een veel
+  // grotere herstructurering vergen, zie het éne gedeelde document hieronder), maar het voorkomt
+  // wél dat iemands wijziging stilzwijgend verloren gaat zonder dat iemand het ooit merkt.
   save(database){
     if (!firestoreDocRef){
       alert("Geen databaseverbinding. Herlaad de pagina en probeer opnieuw.");
       return;
     }
+    const verwachteVersie = dbVersieBijLaatsteSync;
     // JSON round-trip: identiek gedrag als vroeger localStorage (geen undefined-velden,
     // geen functies), en Firestore aanvaardt geen "undefined" als veldwaarde.
     const schoon = JSON.parse(JSON.stringify(database));
-    firestoreDocRef.set(schoon).catch(err => {
-      console.error("Opslaan naar Firestore mislukt:", err);
-      alert("Je wijziging kon niet worden opgeslagen. Controleer je internetverbinding en probeer opnieuw.");
+    let nieuweVersie = verwachteVersie;
+    firebase.firestore().runTransaction(transactie => {
+      return transactie.get(firestoreDocRef).then(snap => {
+        const liveVersie = (snap.exists && snap.data()._v) || 0;
+        if (liveVersie !== verwachteVersie){
+          const fout = new Error("DB_CONFLICT");
+          fout.isConflict = true;
+          throw fout;
+        }
+        nieuweVersie = liveVersie + 1;
+        schoon._v = nieuweVersie;
+        transactie.set(firestoreDocRef, schoon);
+      });
+    }).then(() => {
+      // Meteen lokaal bijwerken (niet wachten op de eigen onSnapshot-echo hiervan): zo gebruikt
+      // een volgende, snel opeenvolgende save() meteen de juiste, actuele verwachte versie.
+      dbVersieBijLaatsteSync = nieuweVersie;
+    }).catch(err => {
+      if (err && err.isConflict){
+        alert("Deze gegevens werden ondertussen door iemand anders gewijzigd. Je laatste wijziging kon daardoor niet worden opgeslagen — de nieuwste versie wordt automatisch opgehaald, voer je wijziging hierna opnieuw door.");
+      } else {
+        console.error("Opslaan naar Firestore mislukt:", err);
+        alert("Je wijziging kon niet worden opgeslagen. Controleer je internetverbinding en probeer opnieuw.");
+      }
     });
   }
 };
@@ -576,6 +612,9 @@ function startDbSync(){
       firestoreDocRef.set(seedData());
       return; // onSnapshot vuurt meteen opnieuw, met de net opgeslagen data
     }
+    // Versienummer bijhouden vóór migrateDb (die zou in theorie velden kunnen aanvullen, maar
+    // raakt "_v" niet aan) — dit is de versie waartegen de volgende DB.save() straks vergelijkt.
+    dbVersieBijLaatsteSync = snap.data()._v || 0;
     db = migrateDb(snap.data());
     // Toon de zonet aangemaakte toegangscode voor het verborgen adminaccount eenmalig in een
     // alert (zie migrateDb/verborgenAdminV1), en bewaar daarna meteen zonder dat tijdelijke veld,
