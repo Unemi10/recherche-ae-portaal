@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r23";
+const APP_BUILD = "2026-12-08-r24";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -69,7 +69,7 @@ let ledencodesRef = null;
 // het minste zou mogen uitmaken voor andere, niet-gerelateerde dossiers (die nooit tegelijk
 // "op slot" hoeven te staan enkel omdat iemand ergens anders iets opslaat).
 let dossiersRef = null;
-// "Nu online"-balk (zie startOnlinePresence/renderOnlineBalk hieronder): elk ingelogd lid schrijft
+// "Wie is online"-belletje in de navigatie (zie startOnlinePresence/renderOnlineBel hieronder): elk ingelogd lid schrijft
 // hier, zolang zijn tab open/zichtbaar is, elke minuut een klein "ik ben hier"-document met enkel
 // naam + tijdstip. BEWUST een eigen, aparte collectie i.p.v. een veld in het hoofddocument: dat zou
 // via DB.save() een volwaardige, versie-gecontroleerde transactie per heartbeat betekenen (en dus
@@ -1077,11 +1077,13 @@ function logout(){
   sessionStorage.removeItem("rpd_session_member");
   sluitMeldingenDropdown();
   meldingenOpen = false;
+  sluitOnlineBelDropdown();
+  onlineBelOpen = false;
   view = { tab: "overons" };
   render();
 }
 
-/* ---------------- "Nu online"-balk ---------------- */
+/* ---------------- "Wie is online"-belletje ---------------- */
 // Zie onlineRef hierboven voor waarom dit een eigen collectie is i.p.v. een veld in het hoofddocument.
 // Een lid telt als online zolang zijn laatste heartbeat niet ouder is dan dit interval.
 const ONLINE_STALE_MS = 3 * 60 * 1000;
@@ -1115,11 +1117,16 @@ function abonneerOpOnlineLeden(){
       const data = doc.data();
       nieuw[doc.id] = {
         naam: data.naam,
-        laatstActief: (data.laatstActief && data.laatstActief.toMillis) ? data.laatstActief.toMillis() : 0
+        // Vlak na het (her)schrijven van een heartbeat komt serverTimestamp() hier lokaal nog even
+        // als "null" door, vóór de server bevestigt (zie stuurOnlineHeartbeat). Dat NIET als "0"
+        // (oeroud, dus eruit gefilterd) behandelen — anders viel je zelf elke minuut even uit de
+        // balk tot de bevestiging binnen was, wat de balk liet verspringen. Een onbevestigde
+        // timestamp is per definitie net geschreven, dus gewoon als "nu" behandelen.
+        laatstActief: (data.laatstActief && data.laatstActief.toMillis) ? data.laatstActief.toMillis() : Date.now()
       };
     });
     dbOnlineLeden = nieuw;
-    renderOnlineBalk();
+    renderNav();
   }, err => console.error("Online-leden-synchronisatie verloren:", err));
 }
 function startOnlinePresence(session){
@@ -1132,7 +1139,10 @@ function startOnlinePresence(session){
       if (s) stuurOnlineHeartbeat(s);
     }, ONLINE_HEARTBEAT_MS);
   }
-  if (!onlineStaleTimer) onlineStaleTimer = setInterval(renderOnlineBalk, 30000);
+  // Periodiek de navigatie laten her-renderen zodat iemand die stopte met heartbeats sturen (tab
+  // dicht, verbinding weg) ook zonder nieuwe Firestore-snapshot na ONLINE_STALE_MS uit de "wie is
+  // online"-lijst verdwijnt.
+  if (!onlineStaleTimer) onlineStaleTimer = setInterval(renderNav, 30000);
   document.addEventListener("visibilitychange", onlineVisibilityHandler);
 }
 function stopOnlinePresence(){
@@ -1146,7 +1156,6 @@ function stopOnlinePresence(){
   if (onlinePresenceActiefVoor && onlineRef) onlineRef.doc(onlinePresenceActiefVoor).delete().catch(() => {});
   onlinePresenceActiefVoor = null;
   dbOnlineLeden = {};
-  renderOnlineBalk();
 }
 // Start/stopt de heartbeat + listener hierboven in functie van de huidige sessie — aangeroepen bij
 // elke render() (zie hieronder), dus dit moet goedkoop zijn als er niets veranderd is.
@@ -1156,22 +1165,13 @@ function zorgVoorOnlinePresence(session){
   if (onlinePresenceActiefVoor !== null) stopOnlinePresence();
   if (id !== null) startOnlinePresence(session);
 }
-function renderOnlineBalk(){
-  const balk = document.getElementById("online-balk");
-  if (!balk) return;
-  const session = getSession();
-  if (!session){ balk.innerHTML = ""; balk.classList.add("leeg"); return; }
+// Lijst van momenteel online leden ([id, {naam, laatstActief}][], op naam gesorteerd) — gebruikt
+// door renderOnlineBel hieronder (zie renderNav).
+function actieveOnlineLeden(){
   const nu = Date.now();
-  const actief = Object.entries(dbOnlineLeden)
+  return Object.entries(dbOnlineLeden)
     .filter(([, v]) => (nu - v.laatstActief) < ONLINE_STALE_MS)
-    .sort(([idA, a], [idB, b]) => (a.naam || "").localeCompare(b.naam || ""));
-  if (!actief.length){ balk.innerHTML = ""; balk.classList.add("leeg"); return; }
-  balk.classList.remove("leeg");
-  const chips = actief.map(([id, v]) => {
-    const isJij = id === String(session.id);
-    return `<span class="online-lid-chip"><span class="online-lid-dot"></span>${escapeHtml(v.naam || "Lid")}${isJij ? " (jij)" : ""}</span>`;
-  }).join("");
-  balk.innerHTML = `<span class="online-balk-label">Nu online &middot; ${actief.length}</span>${chips}`;
+    .sort(([, a], [, b]) => (a.naam || "").localeCompare(b.naam || ""));
 }
 
 /* ---------------- view state ---------------- */
@@ -1973,6 +1973,16 @@ function sluitWieBenIkMenu(){
   if (wieBenIkMenuSluiter){
     document.removeEventListener("click", wieBenIkMenuSluiter);
     wieBenIkMenuSluiter = null;
+  }
+}
+// Zelfde idee als meldingenOpen/meldingenSluiter hierboven, maar dan voor het "wie is online"-
+// belletje in de navigatie (zie renderOnlineBel).
+let onlineBelOpen = false;
+let onlineBelSluiter = null;
+function sluitOnlineBelDropdown(){
+  if (onlineBelSluiter){
+    document.removeEventListener("click", onlineBelSluiter);
+    onlineBelSluiter = null;
   }
 }
 const RECHERCHE_OPLEIDING_RUBRIEKEN = [
@@ -2847,6 +2857,59 @@ function renderMeldingenBel(session){
   }
   return wrap;
 }
+// Kleine groene bol als online-indicator naast een naam in de dropdown hieronder (zie .online-lid-dot
+// in style.css); los opgetrokken functie zodat de markup op 1 plek staat i.p.v. 2x uitgeschreven.
+const ONLINE_BEL_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`;
+// "Wie is online"-belletje in de navigatie, naast het meldingenbelletje (zelfde dropdown-patroon,
+// zie renderMeldingenBel hierboven): toont het aantal leden dat de laatste ONLINE_STALE_MS nog een
+// heartbeat stuurde (zie startOnlinePresence/abonneerOpOnlineLeden), met hun namen in de dropdown.
+function renderOnlineBel(session){
+  sluitOnlineBelDropdown();
+  const items = actieveOnlineLeden();
+  const aantal = items.length;
+  const wrap = el(`
+    <div class="meldingenBel-wrap">
+      <button class="meldingenBel-btn online-bel-btn ${aantal ? "heeft-meldingen" : ""}" title="Wie is online" aria-label="Wie is online">
+        ${ONLINE_BEL_SVG}
+        ${aantal ? `<span class="meldingenBel-badge online-bel-badge">${aantal > 99 ? "99+" : aantal}</span>` : ""}
+      </button>
+    </div>
+  `);
+  wrap.querySelector(".meldingenBel-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    onlineBelOpen = !onlineBelOpen;
+    renderNav();
+  });
+  if (onlineBelOpen){
+    const dropdown = el(`<div class="meldingenDropdown"></div>`);
+    dropdown.appendChild(el(`<div class="meldingenDropdown-titel">Nu online</div>`));
+    if (!items.length){
+      dropdown.appendChild(el(`<div class="meldingenLeeg">Niemand momenteel online.</div>`));
+    } else {
+      items.forEach(([id, lid]) => {
+        const eigen = id === String(session.id);
+        dropdown.appendChild(el(`
+          <div class="meldingenItem" style="cursor:default">
+            <span><span class="online-lid-dot"></span>${escapeHtml(lid.naam)}${eigen ? " (jij)" : ""}</span>
+          </div>
+        `));
+      });
+    }
+    wrap.appendChild(dropdown);
+    // Zelfde reden als bij meldingenSluiter: pas na deze render-cyclus koppelen, anders vangt deze
+    // listener de klik op het belletje zelf die de dropdown net geopend heeft nog mee op.
+    setTimeout(() => {
+      onlineBelSluiter = (e) => {
+        if (!wrap.contains(e.target)){
+          onlineBelOpen = false;
+          renderNav();
+        }
+      };
+      document.addEventListener("click", onlineBelSluiter);
+    }, 0);
+  }
+  return wrap;
+}
 // Eigen naam rechtsboven in de navigatie: een klik opent een klein menu met "Profiel aanpassen"
 // (het persoonlijk profiel, zie openLedenProfielBewerken) en "Wachtwoord wijzigen" (de eigen
 // toegangscode, zie openWijzigCodeModal) &mdash; zelfde dropdown-patroon als het meldingenbelletje.
@@ -2925,6 +2988,7 @@ function renderNav(){
   if (session){
     const who = el(`<div class="navlinks-who" style="display:flex;align-items:center;gap:16px"></div>`);
     who.appendChild(renderMeldingenBel(session));
+    who.appendChild(renderOnlineBel(session));
     who.appendChild(renderWieBenIkMenu(session));
     who.appendChild(el(`<button class="btn btn-ghost btn-sm" id="logoutBtn">Afmelden</button>`));
     nav.appendChild(who);
@@ -9369,7 +9433,6 @@ function render(){
 
   renderNav();
   renderApp();
-  renderOnlineBalk();
 }
 
 render();
