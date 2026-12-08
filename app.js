@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r14";
+const APP_BUILD = "2026-12-08-r15";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -332,9 +332,11 @@ function migrateDb(data){
       // (zie RECHERCHE_OPLEIDING_RUBRIEKEN/magRechercheRubriekZien), nog geen echte specialisatie.
       if (t.eenheid === "recherche" && !Array.isArray(t.kandidaatSpecialisaties)) t.kandidaatSpecialisaties = [];
       // Zelfde opzet, maar voor een door Leiding zelf aangemaakte opleiding (zie
-      // data.aangemaakteOpleidingen/alleLrdRubrieken) &mdash; kandidaatstatus per lid, los van de
-      // vaste basis-/specialisatierubrieken hierboven.
-      if (t.eenheid === "recherche" && !Array.isArray(t.kandidaatCustom)) t.kandidaatCustom = [];
+      // data.aangemaakteOpleidingen/opleidingRubriekenVoorGroep) &mdash; kandidaatstatus per lid, los
+      // van de vaste basis-/specialisatierubrieken hierboven. Sinds de AE-opleidingenuitbreiding ook
+      // van toepassing op AE-toewijzingen (voorheen enkel Recherche, toen enkel LRD eigen opleidingen
+      // kon aanmaken).
+      if (!Array.isArray(t.kandidaatCustom)) t.kandidaatCustom = [];
       // Zelfde opzet, maar voor de basisopleiding zelf: voorheen gaf de rol "Rechercheur in
       // opleiding" automatisch toegang tot de basisopleidingspagina, zonder dat Leiding dit apart
       // moest aanvinken (in tegenstelling tot OBN/CSI/GO, die altijd al een kandidatenbeheer hadden).
@@ -375,6 +377,10 @@ function migrateDb(data){
   // secties: { examen, handleiding, resultaten, praktijk }, toekenning: null | { type: "rol"|
   // "specialisatie", waarde } }.
   if (!Array.isArray(data.aangemaakteOpleidingen)) data.aangemaakteOpleidingen = [];
+  // Elke zelf aangemaakte opleiding hoort sinds de AE-opleidingenuitbreiding bij een "groep":
+  // "recherche" (LRD), "tactisch" of "interventie" (AE) — zie opleidingRubriekenVoorGroep. Bestaande
+  // opleidingen van vóór deze uitbreiding hadden nog geen groep-veld en waren altijd Recherche-only.
+  data.aangemaakteOpleidingen.forEach(r => { if (!r.groep) r.groep = "recherche"; });
   // Sleutels van (vaste) opleidingsrubrieken die Leiding heeft uitgearchiveerd — zie
   // rubriekIsGearchiveerd/toggleRubriekArchief. Enkel van toepassing op de specialisatie-rubrieken
   // (OBN/CSI/GO); de basisopleiding kan niet gearchiveerd worden (gekoppeld aan de rol-opbouw).
@@ -1861,7 +1867,41 @@ const RECHERCHE_OPLEIDING_RUBRIEKEN = [
 // openstaande examens, opleidingshistoriek, ...) gebeurt dat nu via deze functie, zodat een
 // zelf aangemaakte opleiding daar vanzelf in meeloopt.
 function alleLrdRubrieken(){
-  return RECHERCHE_OPLEIDING_RUBRIEKEN.concat(db.aangemaakteOpleidingen || []);
+  return RECHERCHE_OPLEIDING_RUBRIEKEN.concat((db.aangemaakteOpleidingen || []).filter(r => (r.groep || "recherche") === "recherche"));
+}
+// Generieke tegenhanger van alleLrdRubrieken() voor de 3 opleiding-"groepen": "recherche" (LRD, met
+// de 4 vaste rubrieken erbij) en "tactisch"/"interventie" (AE, enkel zelf aangemaakte opleidingen —
+// AE heeft geen vaste basis-/specialisatierubrieken). Gebruikt door elke functie hieronder die
+// vroeger rechtstreeks alleLrdRubrieken() aanriep en nu ook voor AE moet werken.
+function opleidingRubriekenVoorGroep(groep){
+  const custom = (db.aangemaakteOpleidingen || []).filter(r => (r.groep || "recherche") === groep);
+  return groep === "recherche" ? RECHERCHE_OPLEIDING_RUBRIEKEN.concat(custom) : custom;
+}
+// Welke "groep" hoort bij een rubriek-object: enkel zelf aangemaakte ("custom") opleidingen dragen
+// een eigen groep-veld, de 4 vaste rubrieken horen per definitie bij "recherche".
+function groepVanRubriek(rubriek){
+  return rubriek.groep || "recherche";
+}
+// Welke eenheid (voor zichtbareLedenVanEenheid e.d.) hoort bij een opleiding-groep.
+function eenheidVanGroep(groep){
+  return groep === "recherche" ? "recherche" : "ae";
+}
+// Vindt, voor een lid/sessie, de toewijzing die bij een opleiding-groep hoort: voor "recherche" de
+// (enige) Recherche-toewijzing; voor "tactisch"/"interventie" de AE-toewijzing van precies die
+// afdeling (een lid kan immers in beide AE-afdelingen tegelijk zitten, zie toewijzingenVoorEenheid).
+function toewijzingVoorGroep(persoon, groep){
+  if (groep === "recherche") return toewijzingVoorEenheid(persoon, "recherche");
+  return toewijzingenVoorEenheid(persoon, "ae").find(t => (t.afdeling || "tactisch") === groep) || null;
+}
+// Mag deze sessie opleidingen van deze groep beheren (kandidaten aanduiden, examens/praktijk
+// beheren, toekennen, zelf opleidingen aanmaken/verwijderen/hernoemen)? Admin altijd; voor
+// "recherche" enkel Recherche-leiding; voor de AE-groepen AE-leiding over beide afdelingen heen
+// (net als bij beheerbareSpecialisatieGroepen: wie leiding is in één AE-afdeling, beheert de
+// opleidingen van de hele AE, niet enkel de eigen afdeling).
+function magOpleidingenBeherenGroep(session, groep){
+  if (isAdmin(session)) return true;
+  if (groep === "recherche") return toewijzingenVoorEenheid(session, "recherche").some(t => t.rol === "leiding");
+  return toewijzingenVoorEenheid(session, "ae").some(t => t.rol === "leiding");
 }
 // Is deze rubriek uitgearchiveerd door Leiding? Enkel van toepassing op de specialisatie-rubrieken
 // (OBN/CSI/GO) — zie toggleRubriekArchief. Een gearchiveerde rubriek krijgt geen nieuwe kandidaten
@@ -1913,16 +1953,23 @@ function rubriekHeeftResultaten(rubriek){
   if (rubriek.type === "custom") return !!(rubriek.secties && rubriek.secties.resultaten);
   return true;
 }
-// Rollen die via een zelf aangemaakte opleiding toegekend mogen worden — bewust beperkt tot
-// "Rechercheur" en "Hoofdrechercheur" (niet "Leiding", dat blijft iets voor Ledenbeheer zelf).
-const CUSTOM_TOEKENNING_ROLLEN = { lid: "Rechercheur", hoofdrechercheur: "Hoofdrechercheur" };
-// Nieuwe, zelf aangemaakte opleiding toevoegen (Leiding-only, zie magOpleidingenBeheren): titel +
-// welke van de 4 vaste onderdelen (examen/handleiding/resultaten/praktijk) van toepassing zijn, en
-// optioneel een automatische toekenning (specialisatie of rol) zodra de opleiding wordt toegekend
-// (zie kentRechercheRubriekToe). Eenmaal aangemaakt zijn secties/toekenning niet meer te wijzigen
-// (enkel te verwijderen, zie verwijderCustomOpleiding) — dat houdt de logica overzichtelijk en
-// vermijdt inconsistente tussentoestanden bij leden die al kandidaat zijn.
-function openNieuweOpleidingForm(){
+// Rollen die via een zelf aangemaakte opleiding toegekend mogen worden, per groep — bewust beperkt
+// tot de 2 "gewone" rollen (niet "Leiding", dat blijft iets voor Ledenbeheer zelf).
+const CUSTOM_TOEKENNING_ROLLEN = { recherche: { lid: "Rechercheur", hoofdrechercheur: "Hoofdrechercheur" }, tactisch: { lid: "Operator", hoofdrechercheur: "Teamleider" }, interventie: { lid: "Operator", hoofdrechercheur: "Teamleider" } };
+// Specialisaties om aan een toekenning te koppelen, per groep (Recherche-specialisaties resp. de
+// AE-specialisaties van de juiste afdeling) — zie alleSpecialisaties/aeSpecialisatieOpties hierboven.
+function specialisatiesVoorGroep(groep){
+  return groep === "recherche" ? alleSpecialisaties() : aeSpecialisatieOpties(groep);
+}
+// Nieuwe, zelf aangemaakte opleiding toevoegen binnen een groep ("recherche"/"tactisch"/
+// "interventie", Leiding-only voor die groep, zie magOpleidingenBeherenGroep): titel + welke van de
+// 4 vaste onderdelen (examen/handleiding/resultaten/praktijk) van toepassing zijn, en optioneel een
+// automatische toekenning (specialisatie of rol) zodra de opleiding wordt toegekend (zie
+// kentRechercheRubriekToe). Eenmaal aangemaakt zijn secties/toekenning niet meer te wijzigen (enkel
+// te verwijderen, zie verwijderCustomOpleiding) — dat houdt de logica overzichtelijk en vermijdt
+// inconsistente tussentoestanden bij leden die al kandidaat zijn.
+function openNieuweOpleidingForm(groep){
+  const specBeheerLabel = "Specialisaties beheren";
   openModal(`
     <div class="modal-head"><h2>Nieuwe opleiding</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="field"><label>Titel</label><input id="fTitel" placeholder="Bv. Opleiding ondervraging minderjarigen"></div>
@@ -1944,7 +1991,7 @@ function openNieuweOpleidingForm(){
     <div class="field" id="toekenningWaardeWrap" style="display:none">
       <label id="toekenningWaardeLabel">Waarde</label>
       <select id="fToekenningWaarde"></select>
-      <div class="hint" id="geenSpecHint" style="display:none">Nog geen specialisaties aangemaakt. Maak er eerst één aan via Ledenbeheer &rarr; "Specialisaties beheren".</div>
+      <div class="hint" id="geenSpecHint" style="display:none">Nog geen specialisaties aangemaakt. Maak er eerst één aan via Ledenbeheer &rarr; "${specBeheerLabel}".</div>
     </div>
     <div class="hint" style="margin-bottom:12px">Secties en toekenning zijn na het aanmaken niet meer te wijzigen; de opleiding kan wel later verwijderd worden.</div>
     <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveNieuweOpleiding">Aanmaken</button></div>
@@ -1960,7 +2007,7 @@ function openNieuweOpleidingForm(){
     if (typeSelect.value === "specialisatie"){
       waardeWrap.style.display = "";
       waardeLabel.textContent = "Specialisatie";
-      const opties = alleSpecialisaties();
+      const opties = specialisatiesVoorGroep(groep);
       waardeSelect.innerHTML = opties.map(s => `<option value="${s.key}">${escapeHtml(s.naam)}</option>`).join("");
       waardeSelect.style.display = opties.length ? "" : "none";
       geenSpecHint.style.display = opties.length ? "none" : "";
@@ -1968,7 +2015,7 @@ function openNieuweOpleidingForm(){
       waardeWrap.style.display = "";
       waardeLabel.textContent = "Rol";
       waardeSelect.style.display = "";
-      waardeSelect.innerHTML = Object.entries(CUSTOM_TOEKENNING_ROLLEN).map(([val, label]) => `<option value="${val}">${label}</option>`).join("");
+      waardeSelect.innerHTML = Object.entries(CUSTOM_TOEKENNING_ROLLEN[groep]).map(([val, label]) => `<option value="${val}">${label}</option>`).join("");
     } else {
       waardeWrap.style.display = "none";
       waardeSelect.innerHTML = "";
@@ -1987,15 +2034,15 @@ function openNieuweOpleidingForm(){
       praktijk: document.getElementById("fPraktijk").checked
     };
     const toekenningType = typeSelect.value;
-    if (toekenningType === "specialisatie" && !alleSpecialisaties().length){
-      alert("Maak eerst een specialisatie aan via Ledenbeheer → \"Specialisaties beheren\".");
+    if (toekenningType === "specialisatie" && !specialisatiesVoorGroep(groep).length){
+      alert(`Maak eerst een specialisatie aan via Ledenbeheer → "${specBeheerLabel}".`);
       return;
     }
     const toekenningWaarde = waardeSelect.value;
     const toekenning = toekenningType ? { type: toekenningType, waarde: toekenningWaarde } : null;
     if (!db.aangemaakteOpleidingen) db.aangemaakteOpleidingen = [];
     const key = "cust" + Date.now() + Math.floor(Math.random() * 1000);
-    db.aangemaakteOpleidingen.push({ key, titel, type: "custom", secties, toekenning });
+    db.aangemaakteOpleidingen.push({ key, titel, type: "custom", groep, secties, toekenning });
     logActiviteit(getSession(), `Opleiding "${titel}" aangemaakt`);
     closeModal();
     DB.save(db);
@@ -2047,11 +2094,13 @@ function hernoemCustomOpleiding(rubriek){
 // lid er kandidaat voor is, of de specialisatie al effectief behaald heeft (naslagwerk).
 function magRechercheRubriekZien(session, rubriek){
   if (isAdmin(session)) return true;
-  const t = toewijzingVoorEenheid(session, "recherche");
+  const groep = groepVanRubriek(rubriek);
+  // Leiding van deze groep (magOpleidingenBeherenGroep) moet elke rubriek kunnen openen om te
+  // beheren (examens valideren, praktijk invullen, toekennen, ...), ook een opleiding/specialisatie
+  // die ze zelf niet hebben/nastreven — en bij AE los van in welke eigen afdeling ze zelf zitten.
+  if (magOpleidingenBeherenGroep(session, groep)) return true;
+  const t = toewijzingVoorGroep(session, groep);
   if (!t) return false;
-  // Leiding (magOpleidingenBeheren) moet elke rubriek kunnen openen om te beheren (examens valideren,
-  // praktijk invullen, toekennen, ...), ook een specialisatie die ze zelf niet hebben/nastreven.
-  if (t.rol === "leiding") return true;
   if (rubriek.type === "basis") return !(t.rol === "opleiding" && !t.kandidaatBasis);
   if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie) || (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
   if (rubriek.type === "custom") return rechercheRubriekIsBehaald(session, rubriek) || (t.kandidaatCustom || []).includes(rubriek.key);
@@ -2059,7 +2108,7 @@ function magRechercheRubriekZien(session, rubriek){
 }
 // Is deze sessie op dit moment kandidaat voor de rubriek (bezig, nog niet behaald)?
 function rechercheRubriekIsKandidaat(session, rubriek){
-  const t = toewijzingVoorEenheid(session, "recherche");
+  const t = toewijzingVoorGroep(session, groepVanRubriek(rubriek));
   if (!t) return false;
   // Net als bij een specialisatie (hieronder) volstaat de rol "Rechercheur in opleiding" op zich
   // niet meer &mdash; Leiding moet de kandidaat ook hier eerst aanvinken in het kandidatenbeheer
@@ -2072,7 +2121,7 @@ function rechercheRubriekIsKandidaat(session, rubriek){
 // Heeft deze sessie de rubriek al effectief behaald (rol minstens Rechercheur, resp. de
 // specialisatie effectief toegekend)?
 function rechercheRubriekIsBehaald(session, rubriek){
-  const t = toewijzingVoorEenheid(session, "recherche");
+  const t = toewijzingVoorGroep(session, groepVanRubriek(rubriek));
   if (!t) return false;
   if (rubriek.type === "basis") return (RECHERCHE_ROL_RANG[t.rol] ?? 0) >= RECHERCHE_ROL_RANG.lid;
   if (rubriek.type === "specialisatie") return (t.specialisaties || []).includes(rubriek.specialisatie);
@@ -2101,7 +2150,7 @@ function ensureOpleidingRecord(m, rubriekKey){
 // herkansing" (Leiding heeft een herkansingsdatum ingesteld die nog niet bereikt is) en
 // "theorie-geslaagd" (theorie behaald, wacht op praktijkevaluatie &mdash; zie fase 4).
 function rechercheOpleidingFase(session, rubriek){
-  if (isAdmin(session) && !toewijzingVoorEenheid(session, "recherche")) return "behaald";
+  if (isAdmin(session) && !toewijzingVoorGroep(session, groepVanRubriek(rubriek))) return "behaald";
   if (rechercheRubriekIsBehaald(session, rubriek)) return "behaald";
   if (!rechercheRubriekIsKandidaat(session, rubriek)) return "geen-toegang";
   const liveM = db.members.find(x => x.id === session.id);
@@ -2134,64 +2183,74 @@ function rechercheResultatenToegankelijk(session, rubriek){
 function openstaandeMeldingen(session){
   if (!session) return [];
   const items = [];
-  if (magOpleidingenBeheren(session)){
+  // Opleiding-"groepen" die deze sessie mag beheren (Recherche/LRD en/of de 2 AE-afdelingen, zie
+  // magOpleidingenBeherenGroep) — punten 1 en 2 hieronder lopen over elk daarvan.
+  const beheerGroepen = ["recherche", "tactisch", "interventie"].filter(g => magOpleidingenBeherenGroep(session, g));
+  if (beheerGroepen.length){
     // 1) Examens te controleren, per rubriek gegroepeerd (zie openstaandeExamenControles).
     const perRubriek = {};
     openstaandeExamenControles(session).forEach(o => {
       perRubriek[o.rubriek.key] = (perRubriek[o.rubriek.key] || 0) + 1;
     });
-    alleLrdRubrieken().forEach(r => {
-      const n = perRubriek[r.key] || 0;
-      if (n) items.push({
-        titel: `${r.titel}: examen${n > 1 ? "s" : ""} te controleren`,
-        aantal: n,
-        ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "examen" })
-      });
-    });
-    // 2) Praktijkevaluatie (specialisaties) / rechtstreekse toekenning (basisopleiding): kandidaten
-    // die de theorie al gehaald hebben en nog wachten op een actie van Leiding (zie
-    // praktijkActieNodigVoorRubriek) &mdash; een kandidaat waarvan de praktijkevaluatie al "lopende" is,
-    // wordt al opgevolgd en hoeft niet voortdurend in de meldingenbel te blijven staan. De subtab-
-    // telbadge zelf (zie renderRechercheOpleidingenBlok) blijft wel het volledige aantal tonen.
-    alleLrdRubrieken().forEach(r => {
-      const n = praktijkActieNodigVoorRubriek(r).length;
-      if (n){
-        const vereistPraktijkHier = rubriekVereistPraktijk(r);
-        items.push({
-          titel: vereistPraktijkHier ? `${r.titel}: praktijkevaluatie` : `${r.titel}: klaar voor toekenning`,
+    beheerGroepen.forEach(groep => {
+      opleidingRubriekenVoorGroep(groep).forEach(r => {
+        const n = perRubriek[r.key] || 0;
+        if (n) items.push({
+          titel: `${r.titel}: examen${n > 1 ? "s" : ""} te controleren`,
           aantal: n,
-          // Zonder praktijkgedeelte staat het "Klaar voor toekenning"-blok los van een specifiek
-          // subtabblad (zie renderRechercheOpleidingenBlok) en volstaat het enkel de rubriek te
-          // openen, zonder subtab te forceren (die hoeft dan niet eens te bestaan).
-          ga: () => go("opleidingen", vereistPraktijkHier ? { opleidingRubriek: r.key, opleidingSubtab: "praktijk" } : { opleidingRubriek: r.key })
+          ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "examen" })
         });
-      }
+      });
+      // 2) Praktijkevaluatie (specialisaties) / rechtstreekse toekenning (basisopleiding): kandidaten
+      // die de theorie al gehaald hebben en nog wachten op een actie van Leiding (zie
+      // praktijkActieNodigVoorRubriek) &mdash; een kandidaat waarvan de praktijkevaluatie al "lopende" is,
+      // wordt al opgevolgd en hoeft niet voortdurend in de meldingenbel te blijven staan. De subtab-
+      // telbadge zelf (zie renderOpleidingenBlokVoorGroep) blijft wel het volledige aantal tonen.
+      opleidingRubriekenVoorGroep(groep).forEach(r => {
+        const n = praktijkActieNodigVoorRubriek(r).length;
+        if (n){
+          const vereistPraktijkHier = rubriekVereistPraktijk(r);
+          items.push({
+            titel: vereistPraktijkHier ? `${r.titel}: praktijkevaluatie` : `${r.titel}: klaar voor toekenning`,
+            aantal: n,
+            // Zonder praktijkgedeelte staat het "Klaar voor toekenning"-blok los van een specifiek
+            // subtabblad (zie renderOpleidingenBlokVoorGroep) en volstaat het enkel de rubriek te
+            // openen, zonder subtab te forceren (die hoeft dan niet eens te bestaan).
+            ga: () => go("opleidingen", vereistPraktijkHier ? { opleidingRubriek: r.key, opleidingSubtab: "praktijk" } : { opleidingRubriek: r.key })
+          });
+        }
+      });
     });
   }
   // 3) Eigen resultaat beschikbaar maar nog niet bekeken — zelfde voorwaarde als de banner op de
   // Resultaten-tab (zie kandidaatGezien), geldt voor iedereen die ooit kandidaat was, los van rol.
+  // Loopt over elke groep waar deze sessie zelf een toewijzing in heeft (Recherche, en/of één of
+  // beide AE-afdelingen bij een combi-lid).
   const liveM = db.members.find(x => x.id === session.id);
   if (liveM){
-    alleLrdRubrieken().forEach(r => {
-      const rec = opleidingRecord(liveM, r.key);
-      const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
-      if (laatste && laatste.gecontroleerdOp && !laatste.kandidaatGezien && rechercheResultatenToegankelijk(session, r)){
-        items.push({
-          titel: `${r.titel}: resultaat beschikbaar`,
-          aantal: 1,
-          ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "resultaten" })
-        });
-      }
-      // Zelfde idee voor de uitslag van de praktijkevaluatie (geslaagd/niet geslaagd) &mdash; enkel voor
-      // deze twee eindstatussen, want "lopende" heeft nog geen uitslag om te melden (zie ook
-      // praktijkActieNodigVoorRubriek, dat om dezelfde reden "lopende" niet als actie beschouwt).
-      if (rec.praktijk && (rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd") && !rec.praktijk.kandidaatGezien){
-        items.push({
-          titel: `${r.titel}: uitslag praktijkevaluatie beschikbaar`,
-          aantal: 1,
-          ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: rechercheOpleidingFase(session, r) === "behaald" ? "resultaten" : "praktijk" })
-        });
-      }
+    const eigenGroepen = ["recherche", "tactisch", "interventie"].filter(g => !!toewijzingVoorGroep(liveM, g));
+    eigenGroepen.forEach(groep => {
+      opleidingRubriekenVoorGroep(groep).forEach(r => {
+        const rec = opleidingRecord(liveM, r.key);
+        const laatste = rec.pogingen.length ? rec.pogingen[rec.pogingen.length - 1] : null;
+        if (laatste && laatste.gecontroleerdOp && !laatste.kandidaatGezien && rechercheResultatenToegankelijk(session, r)){
+          items.push({
+            titel: `${r.titel}: resultaat beschikbaar`,
+            aantal: 1,
+            ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: "resultaten" })
+          });
+        }
+        // Zelfde idee voor de uitslag van de praktijkevaluatie (geslaagd/niet geslaagd) &mdash; enkel voor
+        // deze twee eindstatussen, want "lopende" heeft nog geen uitslag om te melden (zie ook
+        // praktijkActieNodigVoorRubriek, dat om dezelfde reden "lopende" niet als actie beschouwt).
+        if (rec.praktijk && (rec.praktijk.status === "geslaagd" || rec.praktijk.status === "niet-geslaagd") && !rec.praktijk.kandidaatGezien){
+          items.push({
+            titel: `${r.titel}: uitslag praktijkevaluatie beschikbaar`,
+            aantal: 1,
+            ga: () => go("opleidingen", { opleidingRubriek: r.key, opleidingSubtab: rechercheOpleidingFase(session, r) === "behaald" ? "resultaten" : "praktijk" })
+          });
+        }
+      });
     });
   }
   // 4) Eigen toegewezen, nog niet voltooide acties binnen open dossiers (zie renderActiesCard) —
@@ -2226,11 +2285,14 @@ function openstaandeMeldingen(session){
 // over alle rubrieken en Recherche-leden heen &mdash; gebruikt voor de telbadge in de hoofdnavigatie
 // en kan later ook per rubriek gefilterd worden (zie renderOpenstaandeExamens).
 function openstaandeExamenControles(session){
-  if (!magOpleidingenBeheren(session)) return [];
+  const groepen = ["recherche", "tactisch", "interventie"].filter(g => magOpleidingenBeherenGroep(session, g));
+  if (!groepen.length) return [];
   const result = [];
-  zichtbareLedenVanEenheid("recherche").forEach(m => {
-    alleLrdRubrieken().forEach(r => {
-      opleidingRecord(m, r.key).pogingen.forEach(p => { if (!p.gecontroleerdOp) result.push({ member: m, rubriek: r, poging: p }); });
+  groepen.forEach(groep => {
+    zichtbareLedenVanEenheid(eenheidVanGroep(groep)).filter(m => toewijzingVoorGroep(m, groep)).forEach(m => {
+      opleidingRubriekenVoorGroep(groep).forEach(r => {
+        opleidingRecord(m, r.key).pogingen.forEach(p => { if (!p.gecontroleerdOp) result.push({ member: m, rubriek: r, poging: p }); });
+      });
     });
   });
   return result;
@@ -2314,6 +2376,18 @@ function magBijstandsmeldingenBeslissen(session){
 // Recherche als AE combineert).
 function zichtbareEenhedenVoor(session){
   return isAdmin(session) ? ["recherche", "ae"] : eenhedenVan(session);
+}
+// Opleiding-"groepen" die deze sessie te zien krijgt op de opleidingenpagina: "recherche" (LRD) en/of
+// "tactisch"/"interventie" (AE, per afdeling apart) — enkel de groep(en) waar het lid zelf een
+// toewijzing in heeft (eventueel beide AE-afdelingen tegelijk, zie toewijzingenVoorEenheid); de admin
+// ziet alle 3, los van een eigen toewijzing.
+function zichtbareOpleidingGroepenVoor(session){
+  if (isAdmin(session)) return ["recherche", "tactisch", "interventie"];
+  // Ook zichtbaar voor wie de groep mag BEHEREN maar er zelf geen toewijzing in heeft (een AE-leiding
+  // zit zelf maar in één afdeling, maar beheert via magOpleidingenBeherenGroep toch beide, net als bij
+  // specialisaties-beheer) — anders zou die de opleidingen van de andere AE-afdeling nooit te zien
+  // krijgen om te beheren.
+  return ["recherche", "tactisch", "interventie"].filter(g => !!toewijzingVoorGroep(session, g) || magOpleidingenBeherenGroep(session, g));
 }
 // Heeft deze sessie, in minstens één van haar toewijzingen, een van de gegeven rollen? Voor
 // rechten die niet per eenheid verschillen (Beheer-tab zien, agenda/taken beheren).
@@ -3663,21 +3737,6 @@ function openMededelingForm(item){
     });
   }
 }
-
-// Eén opleidingenblok voor één eenheid (LRD of AE) &mdash; zie renderOpleidingen hieronder, die dit
-// blok ofwel enkel voor de eigen eenheid, ofwel (voor de admin) voor beide eenheden na elkaar toont.
-// Inhoud is voorlopig nog "work in progress" per eenheid, net als voorheen voor de volledige pagina.
-function opleidingenBlokVoorEenheid(titel, metDivider){
-  return el(`
-    <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
-      <div class="section-title" style="margin-bottom:16px">${titel}</div>
-      <div class="card" style="border-color:var(--gold);background:linear-gradient(180deg,#171109,var(--panel));display:flex;align-items:center;gap:12px">
-        <span class="chip chip-gold">Work in progress</span>
-        <span class="muted" style="font-size:12px">Dit onderdeel is nog in ontwikkeling &mdash; inhoud en werking kunnen nog wijzigen.</span>
-      </div>
-    </div>
-  `);
-}
 // "Meldingen"-tab: bijstandsaanvragen die de recherche heeft doorgestuurd naar AE. Boven de
 // openstaande aanvragen (met Accepteren/Afwijzen voor AE-leiding), eronder een ingeklapt overzicht
 // van al behandelde aanvragen als geheugensteun.
@@ -3751,13 +3810,11 @@ function rechercheRubriekVereisteLabel(r){
   if (r.type === "specialisatie" || r.type === "basis" || r.type === "custom") return `Vereist kandidaatstatus (toegekend door Leiding)`;
   return "";
 }
-// Mag deze sessie kandidaatstatussen toekennen/intrekken en examens/praktijk/toekenningen
-// beheren? Bewust beperkt tot rol "Leiding" binnen de Recherche zelf (dus niet Hoofdrechercheur,
-// en ook niet "Leiding" van een andere eenheid) &mdash; de admin mag, zoals overal, altijd alles.
+// Mag deze sessie kandidaatstatussen toekennen/intrekken en examens/praktijk/toekenningen van de
+// Recherche (LRD) beheren? Kortere naam voor magOpleidingenBeherenGroep(session, "recherche"),
+// gebruikt op alle plekken die altijd over de Recherche gaan.
 function magOpleidingenBeheren(session){
-  if (isAdmin(session)) return true;
-  const t = toewijzingVoorEenheid(session, "recherche");
-  return !!(t && t.rol === "leiding");
+  return magOpleidingenBeherenGroep(session, "recherche");
 }
 // Mag deze sessie de examenvragenbank en -instellingen (tijdslimiet) van een rubriek bewerken?
 // Bewust strenger dan magOpleidingenBeheren hierboven: "Leiding" mag examens valideren (zie
@@ -3832,11 +3889,12 @@ function openHandleidingEditForm(rubriek, session){
 function renderKandidatenBeheer(rubriek){
   const isBasis = rubriek.type === "basis";
   const isSpecialisatie = rubriek.type === "specialisatie";
+  const groep = groepVanRubriek(rubriek);
   // Een gearchiveerde specialisatie-rubriek mag geen NIEUWE kandidaten meer krijgen — wie er al
   // kandidaat voor is, blijft wel in de lijst staan zodat Leiding die status nog kan intrekken.
   const gearchiveerd = isSpecialisatie && rubriekIsGearchiveerd(rubriek);
-  const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
-    const t = toewijzingVoorEenheid(m, "recherche");
+  const leden = zichtbareLedenVanEenheid(eenheidVanGroep(groep)).filter(m => {
+    const t = toewijzingVoorGroep(m, groep);
     if (!t) return false;
     if (isBasis) return t.rol === "opleiding";
     if (isSpecialisatie){
@@ -3850,13 +3908,13 @@ function renderKandidatenBeheer(rubriek){
   const geenLedenTekst = isBasis
     ? "Geen leden beschikbaar (niemand heeft momenteel de rol “Rechercheur in opleiding”)."
     : isSpecialisatie
-    ? (gearchiveerd ? "Deze opleiding is gearchiveerd — geen nieuwe kandidaten mogelijk." : "Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden).")
-    : "Geen leden beschikbaar (iedereen heeft deze opleiding al voltooid, of er zijn geen Recherche-leden).";
+    ? (gearchiveerd ? "Deze opleiding is gearchiveerd — geen nieuwe kandidaten mogelijk." : "Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen leden in deze groep).")
+    : "Geen leden beschikbaar (iedereen heeft deze opleiding al voltooid, of er zijn geen leden in deze groep).";
   const wrap = el(`
     <div class="card" style="margin-bottom:20px">
       <div class="section-title" style="margin-bottom:10px">Kandidaten beheren</div>
       ${leden.length ? leden.map(m => {
-        const t = toewijzingVoorEenheid(m, "recherche");
+        const t = toewijzingVoorGroep(m, groep);
         const isKandidaat = isBasis ? !!t.kandidaatBasis : isSpecialisatie ? (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie) : (t.kandidaatCustom || []).includes(rubriek.key);
         return `<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
           <input type="checkbox" class="kandidaatCheck" data-member-id="${m.id}" ${isKandidaat ? "checked" : ""}> ${escapeHtml(m.naam)}
@@ -3868,7 +3926,7 @@ function renderKandidatenBeheer(rubriek){
     cb.addEventListener("change", () => {
       const memberId = Number(cb.dataset.memberId);
       const m = db.members.find(x => x.id === memberId);
-      const t = m && toewijzingVoorEenheid(m, "recherche");
+      const t = m && toewijzingVoorGroep(m, groep);
       if (!t) return;
       if (isBasis){
         t.kandidaatBasis = cb.checked;
@@ -3943,7 +4001,8 @@ function openExamenVraagForm(rubriek, vraagId){
 const CHECK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="12" height="12" style="vertical-align:-1px;margin-right:3px" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
 const CROSS_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="12" height="12" style="vertical-align:-1px;margin-right:3px" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
 function renderOpenstaandeExamens(rubriek){
-  const openstaande = zichtbareLedenVanEenheid("recherche").flatMap(m =>
+  const groep = groepVanRubriek(rubriek);
+  const openstaande = zichtbareLedenVanEenheid(eenheidVanGroep(groep)).filter(m => toewijzingVoorGroep(m, groep)).flatMap(m =>
     opleidingRecord(m, rubriek.key).pogingen
       .filter(p => !p.gecontroleerdOp)
       .map(p => ({ member: m, poging: p }))
@@ -4098,7 +4157,7 @@ function theorieGeslaagdVoorLid(m, rubriek){
 // raadpleegbaar blijven (rechercheRubriekIsBehaald is dan immers waar, dus fase "behaald").
 function kentRechercheRubriekToe(m, rubriek){
   confirmModal(`${escapeHtml(rubriek.titel)} toekennen aan ${escapeHtml(m.naam)}? Dit kan niet ongedaan gemaakt worden vanaf hier.`, () => {
-    const t = toewijzingVoorEenheid(m, "recherche");
+    const t = toewijzingVoorGroep(m, groepVanRubriek(rubriek));
     if (!t) return;
     if (rubriek.type === "specialisatie"){
       if (!Array.isArray(t.specialisaties)) t.specialisaties = [];
@@ -4131,7 +4190,9 @@ function kentRechercheRubriekToe(m, rubriek){
 // toegekend. Apart gezet (i.p.v. enkel in renderPraktijkEvaluatie zelf) zodat ook de subtab-label
 // (zie renderRechercheOpleidingenBlok) hetzelfde aantal kan tonen als telbadge.
 function praktijkKandidatenVoorRubriek(rubriek){
-  return zichtbareLedenVanEenheid("recherche").filter(m => {
+  const groep = groepVanRubriek(rubriek);
+  return zichtbareLedenVanEenheid(eenheidVanGroep(groep)).filter(m => {
+    if (!toewijzingVoorGroep(m, groep)) return false;
     const rec = opleidingRecord(m, rubriek.key);
     const theorieOk = rubriekVereistTheorie(rubriek) ? theorieGeslaagdVoorLid(m, rubriek) : true;
     return theorieOk && !rec.toegekendOp;
@@ -4499,7 +4560,7 @@ function renderExamenAfleggen(rubriek, session){
 // tot "Leiding" in het algemeen.
 function verwijderOpleidingsRecord(m, rubriek){
   confirmModal(`Alle opleidingsgegevens voor "${escapeHtml(rubriek.titel)}" van ${escapeHtml(m.naam)} verwijderen? Dit verwijdert examenpogingen, praktijkregistratie en een eventuele toekenning, en trekt een reeds toegekende specialisatie/rol terug in. Dit is enkel bedoeld om testgegevens op te ruimen en kan niet ongedaan gemaakt worden.`, () => {
-    const t = toewijzingVoorEenheid(m, "recherche");
+    const t = toewijzingVoorGroep(m, groepVanRubriek(rubriek));
     if (t){
       if (rubriek.type === "specialisatie"){
         t.specialisaties = (t.specialisaties || []).filter(s => s !== rubriek.specialisatie);
@@ -4520,11 +4581,11 @@ function verwijderOpleidingsRecord(m, rubriek){
     render();
   });
 }
-function renderOpleidingsHistoriek(session){
+function renderOpleidingsHistoriek(session, groep, titel){
   const kanVerwijderen = isAdmin(session);
   const wrap = el(`
     <div>
-      <div class="section-title" style="margin-bottom:16px">LRD</div>
+      <div class="section-title" style="margin-bottom:16px">${escapeHtml(titel)}</div>
       <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken" style="margin-bottom:16px">&larr; Terug naar opleidingen</button>
       <div class="section-title" style="margin-bottom:16px;font-size:18px">Opleidingshistoriek</div>
       <div id="historiekTabellen"></div>
@@ -4532,8 +4593,8 @@ function renderOpleidingsHistoriek(session){
   `);
   wrap.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
   const container = wrap.querySelector("#historiekTabellen");
-  alleLrdRubrieken().forEach(rubriek => {
-    const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
+  opleidingRubriekenVoorGroep(groep).forEach(rubriek => {
+    const leden = zichtbareLedenVanEenheid(eenheidVanGroep(groep)).filter(m => toewijzingVoorGroep(m, groep)).filter(m => {
       const rec = m.opleidingen && m.opleidingen[rubriek.key];
       return !!(rec && (rec.pogingen.length || rec.toegekendOp || (rec.praktijk && rec.praktijk.status)));
     });
@@ -4579,24 +4640,24 @@ function renderOpleidingsHistoriek(session){
 // Slotje vóór een (nog) niet-toegankelijk subtabblad (zie subtabs.forEach hieronder) — zelfde
 // SVG-lijnstijl als de rest van de app (vgl. MELDINGENBEL_SVG) i.p.v. het vorige emoji-slotje.
 const OPLEIDING_SLOT_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="12" height="12" style="vertical-align:-1px;margin-right:4px" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`;
-function renderRechercheOpleidingenBlok(session, metDivider){
+function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
   // Opleidingshistoriek: losstaand van een specifieke rubriek, dus een eigen view-vlag i.p.v.
-  // opleidingRubriek &mdash; enkel bereikbaar voor Leiding (magOpleidingenBeheren); een rechtstreekse
-  // URL ernaartoe voor wie dat niet mag valt gewoon terug op de gewone tegeltjeslijst.
-  if (view.tab === "opleidingen" && view.opleidingHistoriek && magOpleidingenBeheren(session)){
+  // opleidingRubriek &mdash; enkel bereikbaar voor Leiding van deze groep (magOpleidingenBeherenGroep);
+  // een rechtstreekse URL ernaartoe voor wie dat niet mag valt gewoon terug op de gewone tegeltjeslijst.
+  if (view.tab === "opleidingen" && view.opleidingHistoriek && magOpleidingenBeherenGroep(session, groep)){
     const historiekWrap = el(`<div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}"></div>`);
-    historiekWrap.appendChild(renderOpleidingsHistoriek(session));
+    historiekWrap.appendChild(renderOpleidingsHistoriek(session, groep, titel));
     return historiekWrap;
   }
   const gevraagdeRubriek = (view.tab === "opleidingen" && view.opleidingRubriek)
-    ? alleLrdRubrieken().find(r => r.key === view.opleidingRubriek)
+    ? opleidingRubriekenVoorGroep(groep).find(r => r.key === view.opleidingRubriek)
     : null;
   // Rechtstreeks naar een rubriek-URL springen waar niet aan voldaan is (of die niet bestaat) mag
   // uiteraard niet alsnog toegang geven &mdash; val dan gewoon terug op de tegeltjeslijst.
   const actieveRubriek = (gevraagdeRubriek && magRechercheRubriekZien(session, gevraagdeRubriek)) ? gevraagdeRubriek : null;
   if (actieveRubriek){
     const fase = rechercheOpleidingFase(session, actieveRubriek);
-    const kanBeheren = magOpleidingenBeheren(session);
+    const kanBeheren = magOpleidingenBeherenGroep(session, groep);
     // Zolang een kandidaat een examen effectief aan het afleggen is (actieve, nog niet verstreken
     // sessie), toon ENKEL de examen-afname zelf: geen "Terug"-knop, geen subtabs, geen
     // kandidatenbeheer. Dat is zo bewust bedoeld (zie gesprek met Leiding): eenmaal gestart is er
@@ -4606,7 +4667,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     if (actieveExamenLopend){
       const detailLopend = el(`
         <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
-          <div class="section-title" style="margin-bottom:16px">LRD</div>
+          <div class="section-title" style="margin-bottom:16px">${escapeHtml(titel)}</div>
           <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)} &mdash; Theoretisch Examen</div>
           <div id="examenAfnameSlot"></div>
         </div>
@@ -4663,7 +4724,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     const toonToekenningBoard = kanBeheren && !vereistPraktijk;
     const detail = el(`
       <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
-        <div class="section-title" style="margin-bottom:16px">LRD</div>
+        <div class="section-title" style="margin-bottom:16px">${escapeHtml(titel)}</div>
         <div class="row" style="margin-bottom:16px">
           <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken">&larr; Terug naar opleidingen</button>
           ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="hernoemCustomBtn">Titel bewerken</button>` : ""}
@@ -4855,7 +4916,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     }
     return detail;
   }
-  const kanBeherenTegellijst = magOpleidingenBeheren(session);
+  const kanBeherenTegellijst = magOpleidingenBeherenGroep(session, groep);
   // Telling per rubriek van de nog niet verwerkte examens (zie openstaandeExamenControles), zodat
   // Leiding meteen op de tegel zelf ziet in WELKE rubriek er iets te controleren staat, i.p.v. enkel
   // het totaal op de navigatiebadge en dan elke rubriek apart te moeten openen om te zoeken waar.
@@ -4884,48 +4945,54 @@ function renderRechercheOpleidingenBlok(session, metDivider){
   // enkele band mee heeft (niet behaald, niet kandidaat) — voor Leiding (die alles moet kunnen
   // beheren/heractiveren) en voor wie er wél nog een lopende kandidatuur of resultaat voor heeft,
   // blijft de tegel gewoon staan (met het "Gearchiveerd"-label hierboven).
-  const zichtbareRubrieken = alleLrdRubrieken().filter(r =>
+  const zichtbareRubrieken = opleidingRubriekenVoorGroep(groep).filter(r =>
     !rubriekIsGearchiveerd(r) || kanBeherenTegellijst || rechercheRubriekIsBehaald(session, r) || rechercheRubriekIsKandidaat(session, r)
   );
   const wrap = el(`
     <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
       <div class="row" style="margin-bottom:16px">
-        <div class="section-title" style="margin:0">LRD</div>
+        <div class="section-title" style="margin:0">${escapeHtml(titel)}</div>
         <div style="display:flex;gap:8px">
           ${kanBeherenTegellijst ? `<button class="btn btn-ghost btn-sm" id="nieuweOpleidingBtn">+ Nieuwe opleiding</button>` : ""}
           ${kanBeherenTegellijst ? `<button class="btn btn-ghost btn-sm" id="opleidingHistoriekBtn">Opleidingshistoriek</button>` : ""}
         </div>
       </div>
-      ${zichtbareRubrieken.map(rubriekTileHtml).join("")}
+      ${zichtbareRubrieken.length ? zichtbareRubrieken.map(rubriekTileHtml).join("") : `<div class="muted" style="font-size:13px">Nog geen opleidingen aangemaakt voor deze groep.</div>`}
     </div>
   `);
   if (kanBeherenTegellijst){
     wrap.querySelector("#opleidingHistoriekBtn").addEventListener("click", () => go("opleidingen", { opleidingHistoriek: true }));
-    wrap.querySelector("#nieuweOpleidingBtn").addEventListener("click", () => openNieuweOpleidingForm());
+    wrap.querySelector("#nieuweOpleidingBtn").addEventListener("click", () => openNieuweOpleidingForm(groep));
   }
   wrap.querySelectorAll(".opleiding-rubriek-tile[data-klikbaar='1']").forEach(tile => {
     tile.addEventListener("click", () => go("opleidingen", { opleidingRubriek: tile.dataset.key }));
   });
   return wrap;
 }
+// Dunne LRD-specifieke wrapper rond renderOpleidingenBlokVoorGroep, voor de ene bestaande call site
+// die altijd over de Recherche gaat (zie renderOpleidingen).
+function renderRechercheOpleidingenBlok(session, metDivider){
+  return renderOpleidingenBlokVoorGroep(session, "recherche", "LRD", metDivider);
+}
+const OPLEIDING_GROEP_TITEL = { recherche: "LRD", tactisch: "AE &mdash; Tactisch", interventie: "AE &mdash; Interventie" };
 function renderOpleidingen(session){
-  // AE-integratie: LRD-opleidingen bovenaan, AE-opleidingen eronder, volledig afgeschermd per
-  // eenheid &mdash; een lid ziet enkel het blok (of de blokken) van de eenhe(i)d(en) waar het zelf een
-  // toewijzing voor heeft (dus ook beide, bij een lid dat zowel Recherche als AE combineert); de
-  // admin ziet altijd beide.
-  // Zodra er een specifieke opleidingsrubriek geopend is (detailpagina van bv. OBN of de
-  // basisopleiding), toont dit enkel nog het blok van de eenheid waartoe die rubriek behoort &mdash;
-  // niet ook het blok (of de "work in progress"-kaart) van de andere eenheid eronder. Op de gewone
-  // tegeltjeslijst (geen rubriek open) en op de opleidingshistoriek blijven beide blokken na elkaar
-  // zichtbaar voor een combi-lid, zoals voorheen.
-  const eenheden = zichtbareEenhedenVoor(session);
+  // AE-integratie: LRD-opleidingen bovenaan, de 2 AE-afdelingen (Tactisch/Interventie) elk in hun
+  // eigen blok eronder, volledig afgeschermd per groep &mdash; een lid ziet enkel het blok (of de
+  // blokken) van de groep(en) waar het zelf een toewijzing voor heeft (dus mogelijk alle 3, bij een
+  // lid dat Recherche combineert met beide AE-afdelingen); de admin ziet altijd alle 3.
+  // Zodra er een specifieke opleidingsrubriek geopend is (detailpagina van bv. OBN of een zelf
+  // aangemaakte AE-opleiding), toont dit enkel nog het blok van de groep waartoe die rubriek behoort
+  // &mdash; niet ook de blokken van de andere groepen eronder. Op de gewone tegeltjeslijst (geen
+  // rubriek open) en op de opleidingshistoriek blijven alle relevante blokken na elkaar zichtbaar.
+  const groepen = zichtbareOpleidingGroepenVoor(session);
   const rubriekOpen = view.tab === "opleidingen" && !!view.opleidingRubriek && !view.opleidingHistoriek;
-  const actieveEenheid = rubriekOpen && alleLrdRubrieken().some(r => r.key === view.opleidingRubriek) ? "recherche" : null;
-  const teTonenEenheden = actieveEenheid ? eenheden.filter(e => e === actieveEenheid) : eenheden;
+  const actieveGroep = rubriekOpen
+    ? groepen.find(g => opleidingRubriekenVoorGroep(g).some(r => r.key === view.opleidingRubriek)) || null
+    : null;
+  const teTonenGroepen = actieveGroep ? [actieveGroep] : groepen;
   const wrap = el(`<div></div>`);
-  teTonenEenheden.forEach((eenheidKey, i) => {
-    if (eenheidKey === "recherche") wrap.appendChild(renderRechercheOpleidingenBlok(session, i > 0));
-    else wrap.appendChild(opleidingenBlokVoorEenheid("AE", i > 0));
+  teTonenGroepen.forEach((groep, i) => {
+    wrap.appendChild(renderOpleidingenBlokVoorGroep(session, groep, OPLEIDING_GROEP_TITEL[groep], i > 0));
   });
   return wrap;
 }
