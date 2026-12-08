@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r5";
+const APP_BUILD = "2026-12-08-r8";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -375,6 +375,25 @@ function migrateDb(data){
   // secties: { examen, handleiding, resultaten, praktijk }, toekenning: null | { type: "rol"|
   // "specialisatie", waarde } }.
   if (!Array.isArray(data.aangemaakteOpleidingen)) data.aangemaakteOpleidingen = [];
+  // Sleutels van (vaste) opleidingsrubrieken die Leiding heeft uitgearchiveerd — zie
+  // rubriekIsGearchiveerd/toggleRubriekArchief. Enkel van toepassing op de specialisatie-rubrieken
+  // (OBN/CSI/GO); de basisopleiding kan niet gearchiveerd worden (gekoppeld aan de rol-opbouw).
+  if (!Array.isArray(data.gearchiveerdeRubrieken)) data.gearchiveerdeRubrieken = [];
+  // Recherche-specialisaties: { key, naam }[], volledig data-gedreven en beheerd via
+  // openSpecialisatiesBeheerForm (Leiding/admin-only). Bij de allereerste keer dat dit veld nog niet
+  // bestaat, zaaien we het met de 3 specialisaties die vroeger hardcoded waren (OBN/CSI/GO, key=naam
+  // zodat bestaande ledengegevens — die deze strings al rechtstreeks bevatten — zonder wijziging
+  // blijven werken), aangevuld met eventuele specialisaties die al aangemaakt waren via de
+  // tussenversie met data.aangemaakteSpecialisaties (gewone string-lijst, hier ingepast als eigen
+  // key+naam-paren en dat oude veld nadien opgeruimd).
+  if (!Array.isArray(data.specialisaties)){
+    const vasteKeys = ["OBN", "CSI", "GO"];
+    const overgenomenCustom = (Array.isArray(data.aangemaakteSpecialisaties) ? data.aangemaakteSpecialisaties : [])
+      .filter(s => !vasteKeys.includes(s));
+    data.specialisaties = vasteKeys.map(k => ({ key: k, naam: k }))
+      .concat(overgenomenCustom.map(s => ({ key: s, naam: s })));
+    delete data.aangemaakteSpecialisaties;
+  }
   // Zelfde opsplitsing voor dossiers: een dossier hoort bij precies één eenheid, en is enkel
   // zichtbaar/bewerkbaar voor leden van diezelfde eenheid (zie renderDossierLijst/renderApp).
   // Bestaande dossiers (allemaal van vóór de AE-integratie) zijn Recherche-dossiers.
@@ -1599,7 +1618,145 @@ const AE_SPECIALISATIES = {
   tactisch: ["Basis", "Medic", "EOD", "Sniper", "Piloot (DAFA)", "K9", "Breacher"],
   interventie: ["Basis", "Medic", "ERT", "First Speaker"]
 };
-const RECHERCHE_SPECIALISATIES = ["OBN", "CSI", "GO"];
+// Alle Recherche-specialisaties: { key, naam }[]. De key is onveranderlijk (gebruikt om een
+// specialisatie te matchen op een lid se toewijzing, in opleidingsrubrieken, verslagtypes, ...);
+// enkel de naam (de weergavetekst) kan achteraf aangepast worden via het beheerscherm hieronder.
+// Volledig data-gedreven (db.specialisaties) &mdash; zie DB-migratie voor de initiële 3 (OBN/CSI/GO).
+function alleSpecialisaties(){
+  return db.specialisaties || [];
+}
+// Weergavenaam van een specialisatie-key; valt terug op de key zelf als de specialisatie intussen
+// verwijderd is (zie verwijderSpecialisatie) — zo blijft een oudere, reeds toegekende specialisatie
+// altijd nog iets zinnigs tonen i.p.v. leeg te komen staan.
+function specialisatieNaam(key){
+  const s = (db.specialisaties || []).find(x => x.key === key);
+  return s ? s.naam : key;
+}
+// AE's specialisaties zijn een vaste, per-afdeling string-lijst (zie AE_SPECIALISATIES) — hier
+// genormaliseerd naar dezelfde { key, naam }-vorm als alleSpecialisaties(), zodat de checkbox-
+// rendering hieronder (specialisatieCheckboxenHtml) voor beide eenheden identiek kan blijven.
+function aeSpecialisatieOpties(afdelingKey){
+  return (AE_SPECIALISATIES[afdelingKey] || []).map(s => ({ key: s, naam: s }));
+}
+// Gedeelde checkbox-groep-HTML voor een specialisatiekeuze (lid-/toewijzingsformulier) — opties is
+// een { key, naam }[] (zie alleSpecialisaties/aeSpecialisatieOpties), geselecteerd de huidige keys.
+function specialisatieCheckboxenHtml(opties, geselecteerd, cls){
+  return opties.map(o => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="${cls}" value="${escapeHtml(o.key)}" ${geselecteerd.includes(o.key) ? "checked" : ""}> ${escapeHtml(o.naam)}</label>`).join("");
+}
+// Mag deze sessie specialisaties beheren (toevoegen/hernoemen/verwijderen)? Enkel Leiding binnen de
+// eigen dienst (hier: Recherche) en admin — zie openSpecialisatiesBeheerForm. AE heeft een eigen,
+// vaste specialisatie-indeling per afdeling (zie AE_SPECIALISATIES) die hier niet aangepast wordt.
+function magSpecialisatiesBeheren(session){
+  if (isAdmin(session)) return true;
+  return toewijzingenVoorEenheid(session, "recherche").some(t => t.rol === "leiding");
+}
+// Nieuwe specialisatie toevoegen (enkel via het beheerscherm, zie magSpecialisatiesBeheren). Geeft
+// { ok: true } bij succes, of { ok: false, fout } met een boodschap om aan de gebruiker te tonen.
+function voegNieuweSpecialisatieToe(naam){
+  const schoon = (naam || "").trim();
+  if (!schoon) return { ok: false, fout: "Vul een naam in." };
+  if (alleSpecialisaties().some(s => s.naam.toLowerCase() === schoon.toLowerCase())){
+    return { ok: false, fout: "Deze specialisatie bestaat al." };
+  }
+  if (!Array.isArray(db.specialisaties)) db.specialisaties = [];
+  const key = "spec" + Date.now() + Math.floor(Math.random() * 1000);
+  db.specialisaties.push({ key, naam: schoon });
+  logActiviteit(getSession(), `Specialisatie "${schoon}" aangemaakt`);
+  DB.save(db);
+  return { ok: true };
+}
+// Specialisatie hernoemen — enkel de weergavenaam wijzigt, de key (en dus elke bestaande koppeling:
+// leden die ze al hebben, opleidingsrubrieken, verslagtypes) blijft onaangeroerd.
+function hernoemSpecialisatie(key, nieuweNaam){
+  const schoon = (nieuweNaam || "").trim();
+  if (!schoon) return { ok: false, fout: "Vul een naam in." };
+  if (alleSpecialisaties().some(s => s.key !== key && s.naam.toLowerCase() === schoon.toLowerCase())){
+    return { ok: false, fout: "Deze naam is al in gebruik door een andere specialisatie." };
+  }
+  const s = (db.specialisaties || []).find(x => x.key === key);
+  if (!s) return { ok: false, fout: "Specialisatie niet gevonden." };
+  const vorigeNaam = s.naam;
+  s.naam = schoon;
+  logActiviteit(getSession(), `Specialisatie "${vorigeNaam}" hernoemd naar "${schoon}"`);
+  DB.save(db);
+  return { ok: true };
+}
+// Specialisatie verwijderen — verwijdert enkel de keuze voor de toekomst (keuzelijsten in het
+// lid-/toewijzingsformulier en bij het aanmaken van een nieuwe opleiding); leden die de specialisatie
+// al hebben, en eventuele opleidingsrubrieken/verslagtypes die er via de vaste key naar verwijzen
+// (bv. de ingebakken OBN/CSI/GO-opleidingen), blijven gewoon werken — enkel de key verdwijnt uit de
+// algemene keuzelijst, net als bij een verwijderde opleiding.
+function verwijderSpecialisatie(key){
+  db.specialisaties = (db.specialisaties || []).filter(s => s.key !== key);
+  logActiviteit(getSession(), `Specialisatie "${specialisatieNaam(key)}" verwijderd`);
+  DB.save(db);
+}
+// Losstaand beheerscherm voor Recherche-specialisaties (Leiding/admin-only, zie
+// magSpecialisatiesBeheren), bereikbaar vanuit Ledenbeheer. Alle specialisaties — ook de 3 die bij
+// de start van de app al ingebakken zaten (OBN/CSI/GO) — kunnen hier hernoemd en verwijderd worden;
+// een opleiding kan ze daarna via "+ Nieuwe opleiding" koppelen.
+function openSpecialisatiesBeheerForm(session){
+  function tekenLijst(){
+    const lijst = alleSpecialisaties();
+    openModal(`
+      <div class="modal-head"><h2>Specialisaties beheren</h2><button class="modal-close" id="mClose">&times;</button></div>
+      <div class="hint" style="margin-bottom:12px">Recherche-specialisaties. Een specialisatie kan nadien gekoppeld worden aan een opleiding via "+ Nieuwe opleiding". Hernoemen verandert enkel de weergavenaam; bestaande koppelingen (leden die ze al hebben, ingebakken opleidingen) blijven intact.</div>
+      <div style="margin-bottom:16px">
+        ${lijst.length ? lijst.map(s => `
+          <div class="row">
+            <div>${escapeHtml(s.naam)}</div>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-ghost btn-sm hernoem-spec" data-key="${escapeHtml(s.key)}">Hernoemen</button>
+              <button class="btn btn-ghost btn-sm del-spec" data-key="${escapeHtml(s.key)}" style="color:#e05f5f">Verwijderen</button>
+            </div>
+          </div>
+        `).join("") : `<div class="muted" style="font-size:13px">Nog geen specialisaties aangemaakt.</div>`}
+      </div>
+      <div class="field"><label>Nieuwe specialisatie</label><input id="fNieuweSpec" placeholder="Bv. Digitale recherche"></div>
+      <div style="display:flex;gap:10px"><button class="btn btn-gold" id="addSpecBtn">Toevoegen</button></div>
+    `, true);
+    document.getElementById("mClose").addEventListener("click", closeModal);
+    document.querySelectorAll(".del-spec").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.key;
+        confirmModal(`Specialisatie "${escapeHtml(specialisatieNaam(key))}" verwijderen? Leden die ze al hebben, behouden ze gewoon; ze verdwijnt enkel als keuze voor de toekomst.`, () => {
+          verwijderSpecialisatie(key);
+          tekenLijst();
+        }, "Verwijderen");
+      });
+    });
+    document.querySelectorAll(".hernoem-spec").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const key = btn.dataset.key;
+        const huidigeNaam = specialisatieNaam(key);
+        openModal(`
+          <div class="modal-head"><h2>Specialisatie hernoemen</h2><button class="modal-close" id="mClose2">&times;</button></div>
+          <div class="field"><label>Naam</label><input id="fHernoemSpec" value="${escapeHtml(huidigeNaam)}"></div>
+          <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveHernoemSpec">Opslaan</button></div>
+        `);
+        document.getElementById("mClose2").addEventListener("click", () => tekenLijst());
+        document.getElementById("saveHernoemSpec").addEventListener("click", () => {
+          const resultaat = hernoemSpecialisatie(key, document.getElementById("fHernoemSpec").value);
+          if (!resultaat.ok){
+            alert(resultaat.fout);
+            return;
+          }
+          tekenLijst();
+        });
+      });
+    });
+    document.getElementById("addSpecBtn").addEventListener("click", () => {
+      const input = document.getElementById("fNieuweSpec");
+      const resultaat = voegNieuweSpecialisatieToe(input.value);
+      if (!resultaat.ok){
+        alert(resultaat.fout);
+        return;
+      }
+      tekenLijst();
+    });
+  }
+  tekenLijst();
+}
 // Rang van een Recherche-rol, laag naar hoog &mdash; gebruikt om "minstens rol X" te bepalen (bv.
 // voor de zichtbaarheid van een opleidingsrubriek hieronder).
 const RECHERCHE_ROL_RANG = { opleiding: 0, lid: 1, hoofdrechercheur: 2, leiding: 3 };
@@ -1657,6 +1814,32 @@ const RECHERCHE_OPLEIDING_RUBRIEKEN = [
 function alleLrdRubrieken(){
   return RECHERCHE_OPLEIDING_RUBRIEKEN.concat(db.aangemaakteOpleidingen || []);
 }
+// Is deze rubriek uitgearchiveerd door Leiding? Enkel van toepassing op de specialisatie-rubrieken
+// (OBN/CSI/GO) — zie toggleRubriekArchief. Een gearchiveerde rubriek krijgt geen nieuwe kandidaten
+// meer, maar blijft onveranderd zichtbaar/werkend voor wie er al kandidaat voor is of ze al behaald
+// heeft (zie renderKandidatenBeheer en de tegellijst in renderRechercheOpleidingenBlok).
+function rubriekIsGearchiveerd(rubriek){
+  return rubriek.type === "specialisatie" && (db.gearchiveerdeRubrieken || []).includes(rubriek.key);
+}
+// Archiveren/activeren van een specialisatie-rubriek (Leiding-only, zie magOpleidingenBeheren).
+function toggleRubriekArchief(rubriek){
+  const nuGearchiveerd = rubriekIsGearchiveerd(rubriek);
+  const tekst = nuGearchiveerd
+    ? `Opleiding "${escapeHtml(rubriek.titel)}" terug activeren? Ze verschijnt dan weer als keuze voor nieuwe kandidaten.`
+    : `Opleiding "${escapeHtml(rubriek.titel)}" archiveren? Ze verdwijnt dan uit de keuzelijst voor nieuwe kandidaten en uit de opleidingstegels voor leden zonder band ermee. Leden die ze al behaald hebben of al kandidaat zijn, behouden gewoon toegang. Dit kan later ongedaan gemaakt worden.`;
+  confirmModal(tekst, () => {
+    if (!Array.isArray(db.gearchiveerdeRubrieken)) db.gearchiveerdeRubrieken = [];
+    if (nuGearchiveerd){
+      db.gearchiveerdeRubrieken = db.gearchiveerdeRubrieken.filter(k => k !== rubriek.key);
+      logActiviteit(getSession(), `Opleiding "${rubriek.titel}" geactiveerd`);
+    } else {
+      db.gearchiveerdeRubrieken.push(rubriek.key);
+      logActiviteit(getSession(), `Opleiding "${rubriek.titel}" gearchiveerd`);
+    }
+    DB.save(db);
+    render();
+  }, nuGearchiveerd ? "Activeren" : "Archiveren");
+}
 // Heeft deze rubriek een theoretisch examen (en dus ook een kandidaat-/examenfase)? Voor de 2 vaste
 // types altijd waar; voor een zelf aangemaakte opleiding hangt dat af van de bij aanmaak aangevinkte
 // sectie "Theoretisch examen" (zie openNieuweOpleidingForm).
@@ -1712,6 +1895,7 @@ function openNieuweOpleidingForm(){
     <div class="field" id="toekenningWaardeWrap" style="display:none">
       <label id="toekenningWaardeLabel">Waarde</label>
       <select id="fToekenningWaarde"></select>
+      <div class="hint" id="geenSpecHint" style="display:none">Nog geen specialisaties aangemaakt. Maak er eerst één aan via Ledenbeheer &rarr; "Specialisaties beheren".</div>
     </div>
     <div class="hint" style="margin-bottom:12px">Secties en toekenning zijn na het aanmaken niet meer te wijzigen; de opleiding kan wel later verwijderd worden.</div>
     <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveNieuweOpleiding">Aanmaken</button></div>
@@ -1721,14 +1905,20 @@ function openNieuweOpleidingForm(){
   const waardeWrap = document.getElementById("toekenningWaardeWrap");
   const waardeSelect = document.getElementById("fToekenningWaarde");
   const waardeLabel = document.getElementById("toekenningWaardeLabel");
+  const geenSpecHint = document.getElementById("geenSpecHint");
   typeSelect.addEventListener("change", () => {
+    geenSpecHint.style.display = "none";
     if (typeSelect.value === "specialisatie"){
       waardeWrap.style.display = "";
       waardeLabel.textContent = "Specialisatie";
-      waardeSelect.innerHTML = RECHERCHE_SPECIALISATIES.map(s => `<option value="${s}">${s}</option>`).join("");
+      const opties = alleSpecialisaties();
+      waardeSelect.innerHTML = opties.map(s => `<option value="${s.key}">${escapeHtml(s.naam)}</option>`).join("");
+      waardeSelect.style.display = opties.length ? "" : "none";
+      geenSpecHint.style.display = opties.length ? "none" : "";
     } else if (typeSelect.value === "rol"){
       waardeWrap.style.display = "";
       waardeLabel.textContent = "Rol";
+      waardeSelect.style.display = "";
       waardeSelect.innerHTML = Object.entries(CUSTOM_TOEKENNING_ROLLEN).map(([val, label]) => `<option value="${val}">${label}</option>`).join("");
     } else {
       waardeWrap.style.display = "none";
@@ -1748,7 +1938,12 @@ function openNieuweOpleidingForm(){
       praktijk: document.getElementById("fPraktijk").checked
     };
     const toekenningType = typeSelect.value;
-    const toekenning = toekenningType ? { type: toekenningType, waarde: waardeSelect.value } : null;
+    if (toekenningType === "specialisatie" && !alleSpecialisaties().length){
+      alert("Maak eerst een specialisatie aan via Ledenbeheer → \"Specialisaties beheren\".");
+      return;
+    }
+    const toekenningWaarde = waardeSelect.value;
+    const toekenning = toekenningType ? { type: toekenningType, waarde: toekenningWaarde } : null;
     if (!db.aangemaakteOpleidingen) db.aangemaakteOpleidingen = [];
     const key = "cust" + Date.now() + Math.floor(Math.random() * 1000);
     db.aangemaakteOpleidingen.push({ key, titel, type: "custom", secties, toekenning });
@@ -2719,7 +2914,7 @@ function ledenTabelHtml(titel, rijen, session){
       <td class="mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.callsign || "&mdash;"}</td>
       <td style="font-weight:600;overflow:hidden"><div style="display:flex;align-items:center;gap:10px;min-width:0"><span style="flex:none">${avatarHtml(m, 28)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(m.naam)}</span></div></td>
       <td style="overflow:hidden"><span class="chip ${rolChipClass(t.rol)}" style="max-width:100%;overflow:hidden;text-overflow:ellipsis">${rolLabel(t.rol, t.eenheid)}</span></td>
-      <td><div style="display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;padding-bottom:2px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="white-space:nowrap;flex:none;padding:3px 9px">${s}</span>`).join("") || "&mdash;"}</div></td>
+      <td><div style="display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;padding-bottom:2px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="white-space:nowrap;flex:none;padding:3px 9px">${escapeHtml(specialisatieNaam(s))}</span>`).join("") || "&mdash;"}</div></td>
     </tr>`);
     if (klikbaar) rij.addEventListener("click", () => openLedenProfiel(m, session));
     body.appendChild(rij);
@@ -2809,7 +3004,7 @@ function openLedenProfiel(m, session){
       ${t.specialisaties && t.specialisaties.length ? `
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border2)">
         <div class="muted" style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px">Specialisaties</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px">${t.specialisaties.map(s => `<span class="chip chip-muted">${s}</span>`).join("")}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">${t.specialisaties.map(s => `<span class="chip chip-muted">${escapeHtml(specialisatieNaam(s))}</span>`).join("")}</div>
       </div>` : ""}
     </div>`;
   }).join("") || `<div class="muted" style="font-size:13px">Geen toewijzingen.</div>`;
@@ -3561,18 +3756,25 @@ function openHandleidingEditForm(rubriek, session){
 function renderKandidatenBeheer(rubriek){
   const isBasis = rubriek.type === "basis";
   const isSpecialisatie = rubriek.type === "specialisatie";
+  // Een gearchiveerde specialisatie-rubriek mag geen NIEUWE kandidaten meer krijgen — wie er al
+  // kandidaat voor is, blijft wel in de lijst staan zodat Leiding die status nog kan intrekken.
+  const gearchiveerd = isSpecialisatie && rubriekIsGearchiveerd(rubriek);
   const leden = zichtbareLedenVanEenheid("recherche").filter(m => {
     const t = toewijzingVoorEenheid(m, "recherche");
     if (!t) return false;
     if (isBasis) return t.rol === "opleiding";
-    if (isSpecialisatie) return !(t.specialisaties || []).includes(rubriek.specialisatie);
+    if (isSpecialisatie){
+      if ((t.specialisaties || []).includes(rubriek.specialisatie)) return false;
+      if (gearchiveerd) return (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
+      return true;
+    }
     // custom: wie de opleiding nog niet (effectief) voltooid heeft.
     return !opleidingRecord(m, rubriek.key).toegekendOp;
   });
   const geenLedenTekst = isBasis
     ? "Geen leden beschikbaar (niemand heeft momenteel de rol “Rechercheur in opleiding”)."
     : isSpecialisatie
-    ? "Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden)."
+    ? (gearchiveerd ? "Deze opleiding is gearchiveerd — geen nieuwe kandidaten mogelijk." : "Geen leden beschikbaar (iedereen heeft deze specialisatie al, of er zijn geen Recherche-leden).")
     : "Geen leden beschikbaar (iedereen heeft deze opleiding al voltooid, of er zijn geen Recherche-leden).";
   const wrap = el(`
     <div class="card" style="margin-bottom:20px">
@@ -4389,8 +4591,9 @@ function renderRechercheOpleidingenBlok(session, metDivider){
         <div class="row" style="margin-bottom:16px">
           <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken">&larr; Terug naar opleidingen</button>
           ${kanBeheren && actieveRubriek.type === "custom" ? `<button class="btn btn-ghost btn-sm" id="verwijderCustomBtn" style="color:#e05f5f">Opleiding verwijderen</button>` : ""}
+          ${kanBeheren && actieveRubriek.type === "specialisatie" ? `<button class="btn btn-ghost btn-sm" id="archiefToggleBtn">${rubriekIsGearchiveerd(actieveRubriek) ? "Activeren" : "Archiveren"}</button>` : ""}
         </div>
-        <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)}</div>
+        <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)}${rubriekIsGearchiveerd(actieveRubriek) ? ` <span class="chip chip-muted" style="vertical-align:middle">Gearchiveerd</span>` : ""}</div>
         <div id="kandidatenBeheerSlot"></div>
         <div id="toekenningBoardSlot"></div>
         ${subtabs.length ? `<div style="display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:24px" id="opleidingSubtabs"></div>` : ""}
@@ -4400,6 +4603,8 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     detail.querySelector("#terugNaarRubrieken").addEventListener("click", () => go("opleidingen"));
     const verwijderBtn = detail.querySelector("#verwijderCustomBtn");
     if (verwijderBtn) verwijderBtn.addEventListener("click", () => verwijderCustomOpleiding(actieveRubriek));
+    const archiefBtn = detail.querySelector("#archiefToggleBtn");
+    if (archiefBtn) archiefBtn.addEventListener("click", () => toggleRubriekArchief(actieveRubriek));
     if (kanBeheren){
       detail.querySelector("#kandidatenBeheerSlot").appendChild(renderKandidatenBeheer(actieveRubriek));
       if (toonToekenningBoard) detail.querySelector("#toekenningBoardSlot").appendChild(renderKlaarVoorToekenningBasis(actieveRubriek));
@@ -4584,16 +4789,25 @@ function renderRechercheOpleidingenBlok(session, metDivider){
   const rubriekTileHtml = (r) => {
     const magKlikken = magRechercheRubriekZien(session, r);
     const teControleren = openstaandePerRubriek[r.key] || 0;
+    const gearchiveerd = rubriekIsGearchiveerd(r);
     return `
       <div class="card opleiding-rubriek-tile${magKlikken ? " card-klik" : ""}" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}${teControleren ? ";border-color:var(--gold)" : ""}">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
           <div class="section-title" style="margin:0">${escapeHtml(r.titel)}</div>
           ${magKlikken ? "" : `<span class="chip chip-muted">Vergrendeld</span>`}
+          ${gearchiveerd ? `<span class="chip chip-muted">Gearchiveerd</span>` : ""}
           ${teControleren ? `<span class="chip chip-gold">${teControleren} te controleren</span>` : ""}
         </div>
         <div class="muted" style="font-size:12px">${magKlikken ? "Klik om te openen" : rechercheRubriekVereisteLabel(r)}</div>
       </div>`;
   };
+  // Een gearchiveerde specialisatie-rubriek verdwijnt volledig uit de tegellijst voor wie er geen
+  // enkele band mee heeft (niet behaald, niet kandidaat) — voor Leiding (die alles moet kunnen
+  // beheren/heractiveren) en voor wie er wél nog een lopende kandidatuur of resultaat voor heeft,
+  // blijft de tegel gewoon staan (met het "Gearchiveerd"-label hierboven).
+  const zichtbareRubrieken = alleLrdRubrieken().filter(r =>
+    !rubriekIsGearchiveerd(r) || kanBeherenTegellijst || rechercheRubriekIsBehaald(session, r) || rechercheRubriekIsKandidaat(session, r)
+  );
   const wrap = el(`
     <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
       <div class="row" style="margin-bottom:16px">
@@ -4603,7 +4817,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
           ${kanBeherenTegellijst ? `<button class="btn btn-ghost btn-sm" id="opleidingHistoriekBtn">Opleidingshistoriek</button>` : ""}
         </div>
       </div>
-      ${alleLrdRubrieken().map(rubriekTileHtml).join("")}
+      ${zichtbareRubrieken.map(rubriekTileHtml).join("")}
     </div>
   `);
   if (kanBeherenTegellijst){
@@ -7884,7 +8098,7 @@ function ledenbeheerTabelHtml(session, rijen, eenheidKey){
       <td style="font-weight:600">${escapeHtml(m.naam)}</td>
       <td class="muted mono" style="word-break:break-all;font-size:11.5px">${m.discordId || "&mdash;"}</td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
-      <td>${t.specialisaties.join(", ") || "&mdash;"}</td>
+      <td>${t.specialisaties.map(s => escapeHtml(specialisatieNaam(s))).join(", ") || "&mdash;"}</td>
       <td style="text-align:right">
         <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
           ${level !== "none" ? `<button class="btn btn-ghost btn-sm edit-m" data-id="${m.id}">${level === "status" ? "Status wijzigen" : "Bewerken"}</button>` : (!magNotas ? `<span class="muted" style="font-size:11px">Geen toegang</span>` : "")}
@@ -7930,7 +8144,7 @@ function openKiesBestaandLidForm(session){
   }
 
   function stapToewijzing(m){
-    const specOpties = gekozenEenheid === "ae" ? AE_SPECIALISATIES.tactisch : RECHERCHE_SPECIALISATIES;
+    const specOpties = gekozenEenheid === "ae" ? aeSpecialisatieOpties("tactisch") : alleSpecialisaties();
     openModal(`
       <div class="modal-head"><h2>Toewijzing toevoegen &mdash; ${escapeHtml(m.naam)}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="hint" style="margin-bottom:12px">Nieuwe toewijzing binnen ${gekozenEenheid === "ae" ? "AE" : "Recherche"} voor ${escapeHtml(m.naam)}.</div>
@@ -7947,7 +8161,7 @@ function openKiesBestaandLidForm(session){
       </div>
       <div class="field"><label>Callsign / roepnaam (optioneel)</label><input id="fCallsign" class="mono" placeholder="${callsignPlaceholder(gekozenEenheid, "tactisch", "lid")}"></div>
       <div class="field"><label>Specialisatie(s)</label>
-        <div id="specWrap">${specOpties.map(s => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="fSpec" value="${s}"> ${s}</label>`).join("")}</div>
+        <div id="specWrap">${specialisatieCheckboxenHtml(specOpties, [], "fSpec")}</div>
       </div>
       <div style="display:flex;gap:10px"><button class="btn btn-gold" id="saveToewijzingBtn">Toewijzing toevoegen</button></div>
     `);
@@ -7955,7 +8169,7 @@ function openKiesBestaandLidForm(session){
     const afdelingSel = document.getElementById("fAfdeling");
     if (afdelingSel){
       afdelingSel.addEventListener("change", () => {
-        document.getElementById("specWrap").innerHTML = (AE_SPECIALISATIES[afdelingSel.value] || []).map(s => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="fSpec" value="${s}"> ${s}</label>`).join("");
+        document.getElementById("specWrap").innerHTML = specialisatieCheckboxenHtml(aeSpecialisatieOpties(afdelingSel.value), [], "fSpec");
       });
     }
     document.getElementById("saveToewijzingBtn").addEventListener("click", () => {
@@ -8025,10 +8239,12 @@ function beheerLeden(session){
   // nuttig; ziet iemand toch maar één eenheid, dan is een kop boven de enige tabel overbodig.
   const toonGroepsKop = zichtbareEenheden.length > 1;
   const alleZichtbaar = zichtbareLeden();
+  const viewerMagSpecBeheren = magSpecialisatiesBeheren(session);
   const wrap = el(`<div>
     <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       ${viewerMagToevoegen ? `<button class="btn btn-gold btn-sm" id="addMemberBtn">+ Lid toevoegen</button>` : ""}
       ${viewerMagToevoegen ? `<button class="btn btn-ghost btn-sm" id="bestaandLidBtn">+ Bestaand lid toewijzen</button>` : ""}
+      ${viewerMagSpecBeheren ? `<button class="btn btn-ghost btn-sm" id="specialisatiesBtn">Specialisaties beheren</button>` : ""}
     </div>
     <div id="ledenbeheerGroepen"></div>
   </div>`);
@@ -8069,6 +8285,9 @@ function beheerLeden(session){
     // nog geen had (zie openMemberForm/toewijzingenVoorViewer), dus "terug toewijzen" is dan gewoon
     // die nieuwe toewijzing invullen en opslaan.
     wrap.querySelector("#bestaandLidBtn").addEventListener("click", () => openKiesBestaandLidForm(session));
+  }
+  if (viewerMagSpecBeheren){
+    wrap.querySelector("#specialisatiesBtn").addEventListener("click", () => openSpecialisatiesBeheerForm(session));
   }
   return wrap;
 }
@@ -8158,7 +8377,7 @@ function openMemberForm(member, viewerSession){
   function toewijzingBlokHtml(t, idx){
     const isAe = t.eenheid === "ae";
     const canEditEenheid = viewerIsAdmin; // niet-admin voegt altijd toe binnen de eigen eenheid
-    const specOpties = isAe ? (AE_SPECIALISATIES[t.afdeling || "tactisch"] || AE_SPECIALISATIES.tactisch) : RECHERCHE_SPECIALISATIES;
+    const specOpties = isAe ? aeSpecialisatieOpties(t.afdeling || "tactisch") : alleSpecialisaties();
     return `
       <div class="card" data-toewijzing-idx="${idx}" style="margin-bottom:12px">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
@@ -8183,7 +8402,7 @@ function openMemberForm(member, viewerSession){
         </div>
         ${!viewerIsAdmin ? `<div class="hint" style="margin:-4px 0 10px">Enkel admin kan iemand leiding maken.</div>` : ""}
         <div class="field" style="margin-bottom:0"><label>Specialisatie(s)</label>
-          <div>${specOpties.map(s => `<label style="margin-right:14px;display:inline-block;margin-bottom:6px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" class="tSpec" value="${s}" ${t.specialisaties.includes(s) ? "checked" : ""}> ${s}</label>`).join("")}</div>
+          <div>${specialisatieCheckboxenHtml(specOpties, t.specialisaties, "tSpec")}</div>
         </div>
         ${werkToewijzingen.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm verwijder-toewijzing" style="margin-top:10px;color:#e2a0a0">Deze toewijzing verwijderen</button>` : ""}
       </div>`;
