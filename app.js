@@ -1001,7 +1001,9 @@ function escapeHtml(str){
   return String(str == null ? "" : str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 function renderOpgemaakteTekst(tekst){
   if (!tekst) return "";
@@ -1678,7 +1680,7 @@ function heeftRol(session, rollen){
 function naamMetCallsign(m, eenheidKey){
   const t = eenheidKey ? toewijzingVoorEenheid(m, eenheidKey) : (m.toewijzingen || [])[0];
   const callsign = t ? t.callsign : "";
-  return callsign ? `${callsign} | ${m.naam}` : m.naam;
+  return callsign ? `${callsign} | ${escapeHtml(m.naam)}` : m.naam;
 }
 // Vrije tekstsuggestie voor het roepnaam/callsign-veld &mdash; volgt de conventie die de AE-leiding
 // doorgaf; blijft een vrij tekstveld (geen verplichte opmaak), dit is enkel een voorbeeld-hint.
@@ -1731,7 +1733,7 @@ function aanwezigenMetaHtml(doc){
 function memberLabel(id){
   const m = db.members.find(x => x.id === id);
   if (!m) return "?";
-  return naamMetCallsign(m) + (m.discordId ? ` <span class="muted" style="font-size:11px">(Discord: ${m.discordId})</span>` : "");
+  return naamMetCallsign(m) + (m.discordId ? ` <span class="muted" style="font-size:11px">(Discord: ${escapeHtml(m.discordId)})</span>` : "");
 }
 function dossier(id){ return db.dossiers.find(d => d.id === id); }
 
@@ -1915,7 +1917,7 @@ function renderMeldingenBel(session){
 function renderWieBenIkMenu(session){
   sluitWieBenIkMenu();
   const wrap = el(`<div class="meldingenBel-wrap"></div>`);
-  const btn = el(`<span id="wieBenIk" style="font-size:12px;color:var(--muted2);cursor:pointer;text-decoration:underline" title="Profiel &amp; toegangscode">${session.naam}</span>`);
+  const btn = el(`<span id="wieBenIk" style="font-size:12px;color:var(--muted2);cursor:pointer;text-decoration:underline" title="Profiel &amp; toegangscode">${escapeHtml(session.naam)}</span>`);
   wrap.appendChild(btn);
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -2300,10 +2302,10 @@ function ledenTabelHtml(titel, rijen, session){
   const body = wrap.querySelector("tbody");
   if (!rijen.length) body.appendChild(el(`<tr><td colspan="5" class="muted" style="font-size:13px">Nog geen leden.</td></tr>`));
   rijen.sort((a, b) => (a.member.volgorde ?? 0) - (b.member.volgorde ?? 0)).forEach(({ member: m, toewijzing: t }) => {
-    const rij = el(`<tr${klikbaar ? ` class="rij-klikbaar" title="Bekijk profiel van ${m.naam}"` : ""}>
+    const rij = el(`<tr${klikbaar ? ` class="rij-klikbaar" title="Bekijk profiel van ${escapeHtml(m.naam)}"` : ""}>
       <td><span class="chip ${statusChipClass(m.status)}">${m.status || "Actief"}</span></td>
       <td class="mono" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.callsign || "&mdash;"}</td>
-      <td style="font-weight:600;overflow:hidden"><div style="display:flex;align-items:center;gap:10px;min-width:0"><span style="flex:none">${avatarHtml(m, 28)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${m.naam}</span></div></td>
+      <td style="font-weight:600;overflow:hidden"><div style="display:flex;align-items:center;gap:10px;min-width:0"><span style="flex:none">${avatarHtml(m, 28)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(m.naam)}</span></div></td>
       <td style="overflow:hidden"><span class="chip ${rolChipClass(t.rol)}" style="max-width:100%;overflow:hidden;text-overflow:ellipsis">${rolLabel(t.rol, t.eenheid)}</span></td>
       <td><div style="display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;padding-bottom:2px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="white-space:nowrap;flex:none;padding:3px 9px">${s}</span>`).join("") || "&mdash;"}</div></td>
     </tr>`);
@@ -2390,7 +2392,7 @@ function openLedenProfiel(m, session){
           <div style="font-size:14px;font-weight:800;color:${accent}">${eenheidLabel}</div>
           <div style="margin-top:6px"><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></div>
         </div>
-        ${t.callsign ? `<div class="mono" style="font-size:13px;font-weight:700;color:var(--muted);white-space:nowrap">${t.callsign}</div>` : ""}
+        ${t.callsign ? `<div class="mono" style="font-size:13px;font-weight:700;color:var(--muted);white-space:nowrap">${escapeHtml(t.callsign)}</div>` : ""}
       </div>
       ${t.specialisaties && t.specialisaties.length ? `
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border2)">
@@ -2412,7 +2414,7 @@ function openLedenProfiel(m, session){
           ${jarig ? `<div style="position:absolute;top:-18px;left:50%;transform:translateX(-50%) rotate(-10deg);font-size:28px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))" title="Jarig vandaag!">&#128081;</div>` : ""}
         </div>
         <div style="flex:1;min-width:140px">
-          <div style="font-size:19px;font-weight:800">${liveM.naam}</div>
+          <div style="font-size:19px;font-weight:800">${escapeHtml(liveM.naam)}</div>
           <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
             <span class="chip ${statusChipClass(liveM.status)}">${liveM.status || "Actief"}</span>
             ${jarig ? `<span class="chip chip-gold">&#127881; Jarig vandaag!</span>` : ""}
@@ -2636,7 +2638,7 @@ function renderAgenda(session){
           </div>
           <span class="muted" style="font-size:12px">${datumTijdHtml({ datum: item.datum, tijd: item.tijd })}</span>
         </div>
-        <div style="font-weight:700">${item.titel}</div>
+        <div style="font-weight:700">${escapeHtml(item.titel)}</div>
         ${item.omschrijving ? `<div class="muted verslag-tekst" style="margin-top:6px;font-size:13px">${renderOpgemaakteTekst(item.omschrijving)}</div>` : ""}
         <div class="hint" style="margin-top:8px">${item.organisator ? "Organisator: " + item.organisator : ""}${dossierObj ? (item.organisator ? " &middot; " : "") + "Dossier: " + dossierObj.naam : ""}</div>
         ${voorsteldoorHtml}
@@ -2662,7 +2664,7 @@ function renderAgenda(session){
     });
     const afwijzenBtn = row.querySelector(".afwijzen-btn");
     if (afwijzenBtn) afwijzenBtn.addEventListener("click", () => {
-      confirmModal(`Voorstel "${item.titel}" afwijzen en verwijderen?`, () => {
+      confirmModal(`Voorstel "${escapeHtml(item.titel)}" afwijzen en verwijderen?`, () => {
         db.agenda = (db.agenda || []).filter(x => x.id !== item.id);
         logActiviteit(session, `Agendapunt-voorstel afgewezen: "${item.titel}"`);
         DB.save(db);
@@ -2671,7 +2673,7 @@ function renderAgenda(session){
     });
     const intrekkenBtn = row.querySelector(".intrekken-btn");
     if (intrekkenBtn) intrekkenBtn.addEventListener("click", () => {
-      confirmModal(`Je voorstel "${item.titel}" intrekken?`, () => {
+      confirmModal(`Je voorstel "${escapeHtml(item.titel)}" intrekken?`, () => {
         db.agenda = (db.agenda || []).filter(x => x.id !== item.id);
         logActiviteit(session, `Agendapunt-voorstel ingetrokken: "${item.titel}"`);
         DB.save(db);
@@ -2791,7 +2793,7 @@ function openAgendaForm(item){
     <div class="field"><label>Type</label>
       <select id="fType">${AGENDA_TYPES.map(t => `<option value="${t}" ${obj.type === t ? "selected" : ""}>${t}</option>`).join("")}</select>
     </div>
-    <div class="field"><label>Titel</label><input id="fTitel" value="${obj.titel}"></div>
+    <div class="field"><label>Titel</label><input id="fTitel" value="${escapeHtml(obj.titel)}"></div>
     <div class="field"><label>Zichtbaar voor</label>
       <select id="fScope">${AGENDA_SCOPE_OPTIES.map(o => `<option value="${o.key}" ${(obj.scope || "recherche") === o.key ? "selected" : ""}>${o.label}</option>`).join("")}</select>
     </div>
@@ -2799,12 +2801,12 @@ function openAgendaForm(item){
       <div class="field"><label>Datum</label><input class="mono" id="fDatum" value="${obj.datum}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
       <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${obj.tijd}" placeholder="UU:MM" maxlength="5"></div>
     </div>
-    <div class="field"><label>Omschrijving (optioneel)</label><textarea id="fOmschrijving" rows="4" style="resize:vertical">${obj.omschrijving}</textarea></div>
+    <div class="field"><label>Omschrijving (optioneel)</label><textarea id="fOmschrijving" rows="4" style="resize:vertical">${escapeHtml(obj.omschrijving)}</textarea></div>
     <div class="field"><label>Organisator (optioneel)</label><input id="fOrganisator" value="${obj.organisator}"></div>
     <div class="field"><label>Gekoppeld dossier (optioneel)</label>
       <select id="fDossier">
         <option value="">&mdash; geen &mdash;</option>
-        ${dossierOpties.map(d => `<option value="${d.id}" ${obj.dossierId === d.id ? "selected" : ""}>${d.naam}</option>`).join("")}
+        ${dossierOpties.map(d => `<option value="${d.id}" ${obj.dossierId === d.id ? "selected" : ""}>${escapeHtml(d.naam)}</option>`).join("")}
       </select>
     </div>
     <div style="display:flex;gap:10px;margin-top:10px">
@@ -2846,7 +2848,7 @@ function openAgendaForm(item){
   });
   if (!isNew){
     document.getElementById("deleteAgenda").addEventListener("click", () => {
-      confirmModal(`Agendapunt "${obj.titel}" verwijderen?`, () => {
+      confirmModal(`Agendapunt "${escapeHtml(obj.titel)}" verwijderen?`, () => {
         db.agenda = (db.agenda || []).filter(x => x.id !== agendaId);
         logActiviteit(session, `Agendapunt verwijderd: "${obj.titel}"`);
         DB.save(db);
@@ -2885,19 +2887,19 @@ function mededelingRowHtml(item, session){
   const row = el(`<div class="card" style="margin-bottom:10px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
       <div style="flex:1;min-width:220px">
-        <div style="font-weight:700;font-size:15px">${item.titel}</div>
+        <div style="font-weight:700;font-size:15px">${escapeHtml(item.titel)}</div>
         <div class="hint" style="margin-top:4px">${item.auteur}${item.aangemaaktOp ? " &middot; " + item.aangemaaktOp : ""}${isAdmin(session) ? ` &middot; <span class="chip ${AGENDA_SCOPE_CHIP[item.scope || "beide"]}">${AGENDA_SCOPE_LABEL[item.scope || "beide"]}</span>` : ""}</div>
       </div>
       ${canBeheer ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm edit-mededeling-btn">Bewerken</button><button class="btn btn-ghost btn-sm delete-mededeling-btn">Verwijderen</button></div>` : ""}
     </div>
     ${item.tekst ? `<div class="muted verslag-tekst" style="margin-top:10px;font-size:13px">${renderOpgemaakteTekst(item.tekst)}</div>` : ""}
-    ${gekoppeld ? `<div style="margin-top:10px"><button class="btn btn-ghost btn-sm open-agendapunt-btn">Bekijk agendapunt: ${gekoppeld.titel} &rarr;</button></div>` : ""}
+    ${gekoppeld ? `<div style="margin-top:10px"><button class="btn btn-ghost btn-sm open-agendapunt-btn">Bekijk agendapunt: ${escapeHtml(gekoppeld.titel)} &rarr;</button></div>` : ""}
   </div>`);
   const editBtn = row.querySelector(".edit-mededeling-btn");
   if (editBtn) editBtn.addEventListener("click", () => openMededelingForm(item));
   const deleteBtn = row.querySelector(".delete-mededeling-btn");
   if (deleteBtn) deleteBtn.addEventListener("click", () => {
-    confirmModal(`Mededeling "${item.titel}" verwijderen?`, () => {
+    confirmModal(`Mededeling "${escapeHtml(item.titel)}" verwijderen?`, () => {
       db.mededelingen = (db.mededelingen || []).filter(x => x.id !== item.id);
       logActiviteit(session, `Mededeling verwijderd: "${item.titel}"`);
       DB.save(db);
@@ -2928,15 +2930,15 @@ function openMededelingForm(item){
     .sort((a, b) => dateSortKey(a.datum, a.tijd) - dateSortKey(b.datum, b.tijd));
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Mededeling plaatsen" : "Mededeling bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div class="field"><label>Titel</label><input id="fMedTitel" value="${obj.titel}"></div>
-    <div class="field"><label>Tekst</label><textarea id="fMedTekst" rows="5" style="resize:vertical">${obj.tekst}</textarea></div>
+    <div class="field"><label>Titel</label><input id="fMedTitel" value="${escapeHtml(obj.titel)}"></div>
+    <div class="field"><label>Tekst</label><textarea id="fMedTekst" rows="5" style="resize:vertical">${escapeHtml(obj.tekst)}</textarea></div>
     <div class="field"><label>Zichtbaar voor</label>
       <select id="fMedScope">${AGENDA_SCOPE_OPTIES.map(o => `<option value="${o.key}" ${(obj.scope || "recherche") === o.key ? "selected" : ""}>${o.label}</option>`).join("")}</select>
     </div>
     <div class="field"><label>Koppel aan agendapunt (optioneel)</label>
       <select id="fMedAgenda">
         <option value="">&mdash; geen &mdash;</option>
-        ${agendaOpties.map(a => `<option value="${a.id}" ${obj.gekoppeldAgendaId === a.id ? "selected" : ""}>${a.titel} (${a.datum})</option>`).join("")}
+        ${agendaOpties.map(a => `<option value="${a.id}" ${obj.gekoppeldAgendaId === a.id ? "selected" : ""}>${escapeHtml(a.titel)} (${a.datum})</option>`).join("")}
       </select>
     </div>
     <div style="display:flex;gap:10px;margin-top:10px">
@@ -2968,7 +2970,7 @@ function openMededelingForm(item){
   });
   if (!isNew){
     document.getElementById("deleteMededeling").addEventListener("click", () => {
-      confirmModal(`Mededeling "${obj.titel}" verwijderen?`, () => {
+      confirmModal(`Mededeling "${escapeHtml(obj.titel)}" verwijderen?`, () => {
         db.mededelingen = (db.mededelingen || []).filter(x => x.id !== mededelingId);
         logActiviteit(session, `Mededeling verwijderd: "${obj.titel}"`);
         DB.save(db);
@@ -3005,7 +3007,7 @@ function renderMeldingen(session){
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
         <div>
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-            <span style="font-weight:700;font-size:13px">${dossierObj.naam}</span>
+            <span style="font-weight:700;font-size:13px">${escapeHtml(dossierObj.naam)}</span>
             ${aeStatusChipHtml(doc)}
           </div>
           <div class="muted" style="font-size:12px">${doc.reden ? (doc.reden.length > 180 ? doc.reden.slice(0, 180) + "&hellip;" : doc.reden) : "&mdash;"}</div>
@@ -3038,7 +3040,7 @@ function renderMeldingen(session){
     const dObj = db.dossiers.find(x => x.id === btn.dataset.dossier);
     const docObj = dObj && (dObj.documenten || []).find(x => x.id === btn.dataset.doc);
     if (!dObj || !docObj) return;
-    confirmModal(`Deze bijstandsaanvraag accepteren? Er wordt een AE-dossier "${dObj.naam}" aangemaakt (of hergebruikt als dat al bestaat).`, () => {
+    confirmModal(`Deze bijstandsaanvraag accepteren? Er wordt een AE-dossier "${escapeHtml(dObj.naam)}" aangemaakt (of hergebruikt als dat al bestaat).`, () => {
       accepteerBijstandsaanvraag(docObj, dObj, session);
     }, "Accepteren", "positief");
   }));
@@ -3103,14 +3105,14 @@ function openHandleidingEditForm(rubriek, session){
           ${state.secties.length > 1 ? `<span class="loc-remove" data-i="${i}" style="color:var(--red);font-size:12px;cursor:pointer;font-weight:600">Verwijderen</span>` : ""}
         </div>
         <div class="field"><label>Titel (optioneel)</label><input class="sec-kop" data-i="${i}" value="${escapeHtml(s.kop)}" placeholder="Bv. Inleiding, Stap 1, Aandachtspunten&hellip;"></div>
-        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="6" style="resize:vertical">${s.tekst}</textarea></div>
+        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="6" style="resize:vertical">${escapeHtml(s.tekst)}</textarea></div>
         <div class="field"><label>Foto's (optioneel)</label>
           <div class="sec-fotos-wrap" data-i="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
       </div>
     `).join("");
     modalBody.innerHTML = `
-      <div class="modal-head"><h2>Handleiding bewerken &mdash; ${rubriek.titel}</h2><button class="modal-close" id="mClose">&times;</button></div>
+      <div class="modal-head"><h2>Handleiding bewerken &mdash; ${escapeHtml(rubriek.titel)}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div id="sectiesWrap">${sectiesHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
       <button class="btn btn-gold" id="saveHandleiding" style="width:100%;justify-content:center">Opslaan</button>
@@ -3161,7 +3163,7 @@ function renderKandidatenBeheer(rubriek){
         const t = toewijzingVoorEenheid(m, "recherche");
         const isKandidaat = isBasis ? !!t.kandidaatBasis : (t.kandidaatSpecialisaties || []).includes(rubriek.specialisatie);
         return `<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;font-weight:400;text-transform:none;letter-spacing:0">
-          <input type="checkbox" class="kandidaatCheck" data-member-id="${m.id}" ${isKandidaat ? "checked" : ""}> ${m.naam}
+          <input type="checkbox" class="kandidaatCheck" data-member-id="${m.id}" ${isKandidaat ? "checked" : ""}> ${escapeHtml(m.naam)}
         </label>`;
       }).join("") : `<div class="muted" style="font-size:13px">${geenLedenTekst}</div>`}
     </div>
@@ -3289,7 +3291,7 @@ function openExamenControleForm(rubriek, memberId, pogingId){
   `).join("");
   openModal(`
     <div id="examenControleBody">
-      <div class="section-title" style="margin-bottom:10px">${rubriek.titel} &mdash; examen van ${escapeHtml(m.naam || m.id)}</div>
+      <div class="section-title" style="margin-bottom:10px">${escapeHtml(rubriek.titel)} &mdash; examen van ${escapeHtml(m.naam || m.id)}</div>
       <div class="card" style="margin-bottom:14px;display:flex;gap:24px">
         <div><div class="muted" style="font-size:11px">Score</div><div style="font-weight:700;font-size:16px">${poging.percentage}%</div></div>
         <div><div class="muted" style="font-size:11px">Resultaat</div><div style="font-weight:700;font-size:16px;color:${poging.geslaagd ? "var(--green)" : "#e05f5f"}">${poging.geslaagd ? "Geslaagd" : "Niet geslaagd"}</div></div>
@@ -3390,7 +3392,7 @@ function theorieGeslaagdVoorLid(m, rubriek){
 // in rechercheRubriekIsKandidaat is dan niet meer waar), terwijl de handleiding en het resultaat
 // raadpleegbaar blijven (rechercheRubriekIsBehaald is dan immers waar, dus fase "behaald").
 function kentRechercheRubriekToe(m, rubriek){
-  confirmModal(`${rubriek.titel} toekennen aan ${escapeHtml(m.naam)}? Dit kan niet ongedaan gemaakt worden vanaf hier.`, () => {
+  confirmModal(`${escapeHtml(rubriek.titel)} toekennen aan ${escapeHtml(m.naam)}? Dit kan niet ongedaan gemaakt worden vanaf hier.`, () => {
     const t = toewijzingVoorEenheid(m, "recherche");
     if (!t) return;
     if (rubriek.type === "specialisatie"){
@@ -3483,7 +3485,7 @@ function renderPraktijkEvaluatie(rubriek){
     // praktijkActieNodigVoorRubriek).
     const herkansingBtn = kaart.querySelector(".herkansingBtn");
     if (herkansingBtn) herkansingBtn.addEventListener("click", () => {
-      confirmModal(`Herkansing starten voor ${rubriek.titel} van ${escapeHtml(m.naam)}? Het huidige resultaat ("Niet geslaagd") blijft zichtbaar als eerdere poging; de status gaat terug naar "Lopende".`, () => {
+      confirmModal(`Herkansing starten voor ${escapeHtml(rubriek.titel)} van ${escapeHtml(m.naam)}? Het huidige resultaat ("Niet geslaagd") blijft zichtbaar als eerdere poging; de status gaat terug naar "Lopende".`, () => {
         if (!Array.isArray(rec.praktijkHistoriek)) rec.praktijkHistoriek = [];
         rec.praktijkHistoriek.push(rec.praktijk);
         rec.praktijk = { status: "lopende", datum: nuAlsDatum(), evaluator: getSession().naam || getSession().id, kandidaatGezien: true };
@@ -3778,7 +3780,7 @@ function renderExamenAfleggen(rubriek, session){
 // om testgegevens op te ruimen, dus bewust beperkt tot admin (zie renderOpleidingsHistoriek) en niet
 // tot "Leiding" in het algemeen.
 function verwijderOpleidingsRecord(m, rubriek){
-  confirmModal(`Alle opleidingsgegevens voor "${rubriek.titel}" van ${escapeHtml(m.naam)} verwijderen? Dit verwijdert examenpogingen, praktijkregistratie en een eventuele toekenning, en trekt een reeds toegekende specialisatie/rol terug in. Dit is enkel bedoeld om testgegevens op te ruimen en kan niet ongedaan gemaakt worden.`, () => {
+  confirmModal(`Alle opleidingsgegevens voor "${escapeHtml(rubriek.titel)}" van ${escapeHtml(m.naam)} verwijderen? Dit verwijdert examenpogingen, praktijkregistratie en een eventuele toekenning, en trekt een reeds toegekende specialisatie/rol terug in. Dit is enkel bedoeld om testgegevens op te ruimen en kan niet ongedaan gemaakt worden.`, () => {
     const t = toewijzingVoorEenheid(m, "recherche");
     if (t){
       if (rubriek.type === "specialisatie"){
@@ -3813,7 +3815,7 @@ function renderOpleidingsHistoriek(session){
     });
     const tabel = el(`
       <div style="margin-bottom:28px">
-        <div class="section-title" style="margin-bottom:12px">${rubriek.titel}</div>
+        <div class="section-title" style="margin-bottom:12px">${escapeHtml(rubriek.titel)}</div>
         <div class="card" style="padding:0;overflow-x:auto">
           <table class="simple">
             <thead><tr><th>Naam</th><th>Datum examen</th><th>Score</th><th>Resultaat</th><th>Praktijk</th><th>Evaluator</th><th>Toegekend op</th>${kanVerwijderen ? "<th></th>" : ""}</tr></thead>
@@ -3881,7 +3883,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       const detailLopend = el(`
         <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
           <div class="section-title" style="margin-bottom:16px">LRD</div>
-          <div class="section-title" style="margin-bottom:16px;font-size:18px">${actieveRubriek.titel} &mdash; Theoretisch Examen</div>
+          <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)} &mdash; Theoretisch Examen</div>
           <div id="examenAfnameSlot"></div>
         </div>
       `);
@@ -3930,7 +3932,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
       <div style="${metDivider ? "margin-top:34px;padding-top:30px;border-top:1px solid var(--border)" : ""}">
         <div class="section-title" style="margin-bottom:16px">LRD</div>
         <button class="btn btn-ghost btn-sm" id="terugNaarRubrieken" style="margin-bottom:16px">&larr; Terug naar opleidingen</button>
-        <div class="section-title" style="margin-bottom:16px;font-size:18px">${actieveRubriek.titel}</div>
+        <div class="section-title" style="margin-bottom:16px;font-size:18px">${escapeHtml(actieveRubriek.titel)}</div>
         <div id="kandidatenBeheerSlot"></div>
         <div style="display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:24px" id="opleidingSubtabs"></div>
         <div id="opleidingSubtabContent"></div>
@@ -4107,7 +4109,7 @@ function renderRechercheOpleidingenBlok(session, metDivider){
     return `
       <div class="card opleiding-rubriek-tile${magKlikken ? " card-klik" : ""}" data-key="${r.key}" data-klikbaar="${magKlikken ? "1" : "0"}" style="margin-bottom:14px;${magKlikken ? "cursor:pointer" : "cursor:not-allowed;opacity:.55"}${teControleren ? ";border-color:var(--gold)" : ""}">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-          <div class="section-title" style="margin:0">${r.titel}</div>
+          <div class="section-title" style="margin:0">${escapeHtml(r.titel)}</div>
           ${magKlikken ? "" : `<span class="chip chip-muted">Vergrendeld</span>`}
           ${teControleren ? `<span class="chip chip-gold">${teControleren} te controleren</span>` : ""}
         </div>
@@ -4180,8 +4182,8 @@ function renderDossierLijst(session){
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="10" cy="10" r="6" stroke="${d.opsporing ? "#e05f5f" : "#d8b36a"}" stroke-width="2"/><line x1="14.5" y1="14.5" x2="20" y2="20" stroke="${d.opsporing ? "#e05f5f" : "#d8b36a"}" stroke-width="2.4" stroke-linecap="round"/></svg>
         </div>
         <div>
-          <div style="font-weight:700">${d.naam}</div>
-          <div class="muted" style="font-size:12px">${d.typeDelict} &middot; geopend ${d.datumGeopend} &middot; ${d.verantwoordelijke}</div>
+          <div style="font-weight:700">${escapeHtml(d.naam)}</div>
+          <div class="muted" style="font-size:12px">${escapeHtml(d.typeDelict)} &middot; geopend ${d.datumGeopend} &middot; ${d.verantwoordelijke}</div>
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:16px">
@@ -4211,7 +4213,7 @@ function renderDossierLijst(session){
         .filter(d => (d.eenheid || "recherche") === g.key)
         .sort((a, b) => statusRank(a) - statusRank(b));
       if (!dossiersVanGroep.length) return;
-      rows.appendChild(el(`<div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:${rows.children.length ? "14px" : "0"} 0 -2px">${g.titel}</div>`));
+      rows.appendChild(el(`<div class="muted" style="font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin:${rows.children.length ? "14px" : "0"} 0 -2px">${escapeHtml(g.titel)}</div>`));
       dossiersVanGroep.forEach(d => rows.appendChild(renderDossierRow(d)));
     });
   } else {
@@ -4242,8 +4244,8 @@ function renderDossierDetail(id){
     <button class="btn btn-ghost btn-sm" id="backBtn" style="margin-bottom:18px">&larr; Terug naar dossiers</button>
     <div class="row" style="margin-bottom:24px">
       <div>
-        <div style="font-size:20px;font-weight:800">${d.naam}</div>
-        <div class="muted" style="font-size:12px;margin-top:4px">${d.typeDelict}</div>
+        <div style="font-size:20px;font-weight:800">${escapeHtml(d.naam)}</div>
+        <div class="muted" style="font-size:12px;margin-top:4px">${escapeHtml(d.typeDelict)}</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <button class="btn btn-ghost btn-sm" id="exportPdfBtn" title="Volledig dossier als PDF exporteren">Exporteer dossier (PDF)</button>
@@ -4617,7 +4619,7 @@ function dossierOverzichtTijdlijn(d, session){
       ${magDossierBewerken(d, session) ? `<button class="btn btn-ghost btn-sm" id="editOverzichtBtn" style="margin-bottom:16px">Bewerken</button>` : ""}
     </div>
     <div class="card" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:22px;margin-bottom:20px">
-      <div><div class="hint" style="text-transform:uppercase;font-weight:700">Type delict</div><div style="margin-top:4px">${d.typeDelict}</div></div>
+      <div><div class="hint" style="text-transform:uppercase;font-weight:700">Type delict</div><div style="margin-top:4px">${escapeHtml(d.typeDelict)}</div></div>
       <div><div class="hint" style="text-transform:uppercase;font-weight:700">Status</div><div style="margin-top:4px;color:${d.status === "open" ? "var(--green)" : "var(--muted)"}">${d.status === "open" ? "Open" : "Gesloten"}</div></div>
       <div><div class="hint" style="text-transform:uppercase;font-weight:700">Verantwoordelijke</div><div style="margin-top:4px">${d.verantwoordelijke}</div></div>
       <div><div class="hint" style="text-transform:uppercase;font-weight:700">Datum geopend</div><div style="margin-top:4px">${d.datumGeopend}</div></div>
@@ -4682,7 +4684,7 @@ function renderActiesCard(container, d, session){
             <span class="actie-checkbox-box"></span>
           </label>
           <div class="actie-row-body">
-            <div class="actie-row-tekst">${a.tekst}</div>
+            <div class="actie-row-tekst">${escapeHtml(a.tekst)}</div>
             <div class="actie-row-meta">
               <span class="chip chip-muted-light">${toegewezenLid ? naamMetCallsign(toegewezenLid) : "Niet toegewezen"}</span>
               <span class="muted">toegevoegd door ${a.aangemaaktDoor}</span>
@@ -4704,7 +4706,7 @@ function renderActiesCard(container, d, session){
           <input id="fNieuweActie" placeholder="Nieuwe actie toevoegen...">
           <select id="fActieToegewezen">
             <option value="">&mdash; niemand &mdash;</option>
-            ${zichtbareLeden().filter(m => m.status === "Actief" && toewijzingenVoorEenheid(m, d.eenheid || "recherche").length > 0).map(m => `<option value="${m.id}">${m.naam}</option>`).join("")}
+            ${zichtbareLeden().filter(m => m.status === "Actief" && toewijzingenVoorEenheid(m, d.eenheid || "recherche").length > 0).map(m => `<option value="${m.id}">${escapeHtml(m.naam)}</option>`).join("")}
           </select>
           <button class="btn btn-gold btn-sm" id="addActieBtn">+ Toevoegen</button>
         </div>` : ""}
@@ -4782,8 +4784,8 @@ function openOverzichtForm(d){
         <option value="ae" ${obj.eenheid === "ae" ? "selected" : ""}>AE</option>
       </select>
     </div>
-    <div class="field"><label>Naam dossier</label><input id="fNaam" value="${obj.naam}"></div>
-    <div class="field"><label>Type delict</label><input id="fType" value="${obj.typeDelict}"></div>
+    <div class="field"><label>Naam dossier</label><input id="fNaam" value="${escapeHtml(obj.naam)}"></div>
+    <div class="field"><label>Type delict</label><input id="fType" value="${escapeHtml(obj.typeDelict)}"></div>
     <div class="field"><label>Status</label>
       <select id="fStatus">
         <option value="open" ${obj.status === "open" ? "selected" : ""}>Open</option>
@@ -4834,7 +4836,7 @@ function openOverzichtForm(d){
   });
   if (!isNew){
     document.getElementById("deleteDossier").addEventListener("click", () => {
-      confirmModal(`Dossier "${obj.naam}" volledig verwijderen? Dit kan niet ongedaan gemaakt worden.`, () => {
+      confirmModal(`Dossier "${escapeHtml(obj.naam)}" volledig verwijderen? Dit kan niet ongedaan gemaakt worden.`, () => {
         const liveObj = vindLeefDossier(dossierId);
         if (!liveObj){ go("dossiers"); return; }
         fotoIdsVanDossier(liveObj).forEach(verwijderFoto);
@@ -5026,7 +5028,7 @@ function ontvangenBijstandHtml(d){
   const rijen = items.map(({ doc, dossierObj }) => `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;background:var(--panel2);border:1px solid var(--border2);border-radius:10px;margin-bottom:8px">
       <div>
-        <div style="font-weight:700;font-size:13px">${dossierObj.naam}</div>
+        <div style="font-weight:700;font-size:13px">${escapeHtml(dossierObj.naam)}</div>
         <div class="muted" style="font-size:12px;margin-top:2px">${doc.reden ? (doc.reden.length > 140 ? doc.reden.slice(0, 140) + "&hellip;" : doc.reden) : ""}</div>
         <div class="muted" style="font-size:11px;margin-top:4px">Van de Recherche &middot; ${doc.auteur || ""} &middot; ${doc.datum || ""}</div>
       </div>
@@ -5080,7 +5082,7 @@ function genereerDiscordMelding(doc, dossierObj){
   const auteur = discordEscape(doc.auteur);
   const datumTijd = doc.tijd ? `${doc.datum} om ${doc.tijd} uur` : doc.datum;
   const meta = `**${doc.type}**${auteur ? " · " + auteur : ""} · ${datumTijd}`;
-  const kop = laatsteAanvulling ? `### 📝 ${dossierObj.naam} — aanvulling` : `### ${emoji} ${dossierObj.naam} — nieuw document`;
+  const kop = laatsteAanvulling ? `### 📝 ${discordEscape(dossierObj.naam)} — aanvulling` : `### ${emoji} ${discordEscape(dossierObj.naam)} — nieuw document`;
   const link = portaalLink(dossierObj, doc);
   return `${kop}\n${meta}\n[Bekijk in het portaal](${link})`;
 }
@@ -5354,7 +5356,7 @@ function dossierBetrokkenen(d, session){
       <div class="persoonthumb">${PERSOON_THUMB_SVG}</div>
       <div style="flex:1">
         <div class="row" style="margin-bottom:0">
-          <div><div style="font-weight:600;font-size:13px">${b.naam}</div><div class="muted" style="font-size:11px">${b.detail}</div></div>
+          <div><div style="font-weight:600;font-size:13px">${escapeHtml(b.naam)}</div><div class="muted" style="font-size:11px">${b.detail}</div></div>
           <div style="display:flex;align-items:center;gap:10px">
             <span class="chip ${b.tagClass}">${b.tag}</span>
             ${canEdit ? `<button class="btn btn-ghost btn-sm edit-b">Bewerken</button><button class="btn btn-danger btn-sm del-b">Verwijderen</button>` : ""}
@@ -5403,7 +5405,7 @@ function openBetrokkeneForm(d, betrokkene){
   ];
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Betrokkene toevoegen" : "Betrokkene bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div class="field"><label>Naam</label><input id="fNaam" value="${b.naam}"></div>
+    <div class="field"><label>Naam</label><input id="fNaam" value="${escapeHtml(b.naam)}"></div>
     <div class="field"><label>Detail</label><input id="fDetail" value="${b.detail}"></div>
     <div class="field"><label>Tag</label>
       <select id="fTag">${tagOptions.map(o => `<option value="${o.tag}|${o.cls}" ${b.tag === o.tag ? "selected" : ""}>${o.tag}</option>`).join("")}</select>
@@ -5753,7 +5755,7 @@ function openDocDetail(doc, dossierObj, session){
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
-          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${doc.titel}</div>` : ""}
+          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
           ${sectiesHtml}
           ${aanvullingenHtml}
           ${linkLine}
@@ -5809,7 +5811,7 @@ function openDocDetail(doc, dossierObj, session){
           <div><div class="lbl">Bijstand advocaat</div><div class="val">${doc.advocaat ? (doc.advocaatNaam || "Ja") : "Nee"}</div></div>
         </div>
         <div class="pv-body">
-          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${doc.titel}</div>` : ""}
+          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
           ${sectiesHtml}
         </div>
       </div>
@@ -5856,7 +5858,7 @@ function openDocDetail(doc, dossierObj, session){
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
-          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${doc.titel}</div>` : ""}
+          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
           ${doc.inhoud ? `<div class="verslag-tekst" style="margin-bottom:${rows.length || aanvullingen.length ? "14px" : "0"}">${renderOpgemaakteTekst(doc.inhoud)}</div>` : ""}
           ${tableHtml}
           ${fotosGalerijHtml(doc.foto_s, "margin-top:10px")}
@@ -5909,7 +5911,7 @@ function openDocDetail(doc, dossierObj, session){
     : (doc.externLink ? `<div class="field"><label>Externe link</label><a href="${doc.externLink}" target="_blank" rel="noopener">${doc.externLink}</a></div>` : "");
   openModal(`
     <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div style="font-size:13px;margin-bottom:10px">${doc.titel}</div>
+    <div style="font-size:13px;margin-bottom:10px">${escapeHtml(doc.titel)}</div>
     <div class="muted" style="font-size:12px;margin-bottom:16px">${datumTijdHtml(doc)} &middot; ${doc.auteur || ""}</div>
     ${linkBlock}
   `, false, { geenWijzigingen: !canEdit });
@@ -6020,7 +6022,7 @@ function docExportHtml(doc, dossierObj){
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
-          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${doc.titel}</div>` : ""}
+          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
           ${sectiesHtml}
           ${aanvullingenSectieHtml(doc)}
           ${linkLine}
@@ -6056,7 +6058,7 @@ function docExportHtml(doc, dossierObj){
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
-          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${doc.titel}</div>` : ""}
+          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
           ${doc.inhoud ? `<div class="verslag-tekst" style="margin-bottom:${rows.length || aanvullingen.length ? "14px" : "0"}">${renderOpgemaakteTekst(doc.inhoud)}</div>` : ""}
           ${tableHtml}
           ${fotosGalerijHtml(doc.foto_s, "margin-top:10px")}
@@ -6091,7 +6093,7 @@ function docExportHtml(doc, dossierObj){
           <div><div class="lbl">Bijstand advocaat</div><div class="val">${doc.advocaat ? (doc.advocaatNaam || "Ja") : "Nee"}</div></div>
         </div>
         <div class="pv-body">
-          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${doc.titel}</div>` : ""}
+          ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
           ${sectiesHtml}
         </div>
       </div>`;
@@ -6116,7 +6118,7 @@ function genereerDossierExportHtml(d, session){
   const betrokkenenHtml = d.betrokkenen.length ? `
     <table class="simple" style="width:100%;margin-top:8px">
       <tbody>
-        ${sortBetrokkenen(d.betrokkenen).map(b => `<tr><td style="font-weight:600;width:28%">${b.naam}</td><td style="width:18%">${b.tag}</td><td>${b.detail || ""}</td></tr>`).join("")}
+        ${sortBetrokkenen(d.betrokkenen).map(b => `<tr><td style="font-weight:600;width:28%">${escapeHtml(b.naam)}</td><td style="width:18%">${b.tag}</td><td>${b.detail || ""}</td></tr>`).join("")}
       </tbody>
     </table>` : `<div class="muted" style="font-size:13px">Geen betrokkenen geregistreerd.</div>`;
   const voertuigenHtml = (d.voertuigen || []).length ? `
@@ -6133,7 +6135,7 @@ function genereerDossierExportHtml(d, session){
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<title>Dossier-export &ndash; ${d.naam}</title>
+<title>Dossier-export &ndash; ${escapeHtml(d.naam)}</title>
 <link rel="stylesheet" href="${styleUrl}">
 <style>
   body{background:#fff; color:#20242e; padding:0}
@@ -6164,7 +6166,7 @@ function genereerDossierExportHtml(d, session){
       <img src="${logoUrl}" alt="">
       <div>
         <div class="pv-eyebrow">${(d.eenheid || "recherche") === "ae" ? "AE" : "Recherche"} &middot; BelgiëPD &middot; Volledig dossier-export</div>
-        <h2 style="margin:2px 0 0">${d.naam}</h2>
+        <h2 style="margin:2px 0 0">${escapeHtml(d.naam)}</h2>
       </div>
     </div>
     <table class="export-meta-table">
@@ -6209,7 +6211,7 @@ function genereerDocumentExportHtml(doc, dossierObj){
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<title>${doc.type} &ndash; ${dossierObj.naam}</title>
+<title>${doc.type} &ndash; ${escapeHtml(dossierObj.naam)}</title>
 <link rel="stylesheet" href="${styleUrl}">
 <style>
   body{background:#fff; color:#20242e; padding:0}
@@ -6245,7 +6247,7 @@ function genereerDocumentExportHtml(doc, dossierObj){
     </div>
     <table class="export-meta-table">
       <tbody>
-        <tr><td>Dossier</td><td>${dossierObj.naam}</td></tr>
+        <tr><td>Dossier</td><td>${escapeHtml(dossierObj.naam)}</td></tr>
         <tr><td>Datum export</td><td>${new Date().toLocaleString("nl-BE")}</td></tr>
       </tbody>
     </table>
@@ -6333,7 +6335,7 @@ function openDocTypePicker(dossierObj, session){
 // De auteur is altijd de ingelogde gebruiker; enkel een admin mag dit veld overschrijven (bv. om historisch in te voeren).
 function auteurFieldHtml(session, value){
   if (isAdmin(session)) return `<div class="field"><label>Auteur</label><input id="fAuteur" value="${value}"></div>`;
-  return `<div class="field"><label>Auteur</label><input id="fAuteur" value="${session.naam}" disabled style="opacity:.55;cursor:not-allowed"></div>`;
+  return `<div class="field"><label>Auteur</label><input id="fAuteur" value="${escapeHtml(session.naam)}" disabled style="opacity:.55;cursor:not-allowed"></div>`;
 }
 function readAuteur(session){
   return isAdmin(session) ? document.getElementById("fAuteur").value.trim() : session.naam;
@@ -6402,7 +6404,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
           <div class="field" style="${toontPostcode ? "" : "grid-column:1/-1"}"><label>Kop (optioneel)</label><input class="sec-kop" data-i="${i}" value="${s.kop}" placeholder="Bv. Vaststelling, Verloop, Besluit&hellip;"></div>
           ${toontPostcode ? `<div class="field"><label>Postcode (optioneel)</label><input class="sec-postcode" data-i="${i}" value="${s.postcode}" placeholder="Bv. 2000"></div>` : ""}
         </div>
-        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="4" style="resize:vertical">${s.tekst}</textarea></div>
+        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="4" style="resize:vertical">${escapeHtml(s.tekst)}</textarea></div>
         <div class="field"><label>Foto's (optioneel)</label>
           <div class="sec-fotos-wrap" data-i="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
@@ -6417,7 +6419,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
         <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${state.tijd}" placeholder="UU:MM" maxlength="5"></div>
       </div>
       ${afkomstigVeld}
-      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${state.titel}" placeholder="Verschijnt zo in de tijdlijn"></div>
+      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${escapeHtml(state.titel)}" placeholder="Verschijnt zo in de tijdlijn"></div>
       <div id="sectiesWrap">${sectiesHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
       ${toontAanwezigen ? aanwezigenFieldHtml(state.aanwezigen, dossierObj.eenheid) : ""}
@@ -6522,7 +6524,7 @@ function openVerslagForm(dossierObj, session, type, existingDoc){
           <div class="field"><label>Tijdstip</label><input class="mono loc-tijd" data-i="${i}" value="${l.tijd}" placeholder="UU:MM" maxlength="5"></div>
         </div>
         <div class="field"><label>Postcode</label><input class="loc-postcode" data-i="${i}" value="${l.postcode}" placeholder="Bv. 2000"></div>
-        <div class="field"><label>Vaststellingen</label><textarea class="loc-tekst" data-i="${i}" rows="3" style="resize:vertical">${l.tekst}</textarea></div>
+        <div class="field"><label>Vaststellingen</label><textarea class="loc-tekst" data-i="${i}" rows="3" style="resize:vertical">${escapeHtml(l.tekst)}</textarea></div>
         <div class="field"><label>Foto's van de ploeg</label>
           <div class="loc-fotos-wrap" data-i="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
@@ -6795,7 +6797,7 @@ function openVerhoorForm(dossierObj, session, type, existingDoc){
           ${state.secties.length > 1 ? `<span class="loc-remove" data-i="${i}" style="color:var(--red);font-size:12px;cursor:pointer;font-weight:600">Verwijderen</span>` : ""}
         </div>
         <div class="field"><label>Kop (optioneel)</label><input class="sec-kop" data-i="${i}" value="${s.kop}" placeholder="Bv. Vraag 1, Verklaring over..."></div>
-        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="4" style="resize:vertical">${s.tekst}</textarea></div>
+        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="4" style="resize:vertical">${escapeHtml(s.tekst)}</textarea></div>
         <div class="field"><label>Foto's (optioneel)</label>
           <div class="sec-fotos-wrap" data-i="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
@@ -6831,7 +6833,7 @@ function openVerhoorForm(dossierObj, session, type, existingDoc){
         <div>${state.cautie ? `<div class="field"><label>Tijdstip rechten ontvangen</label><input class="mono" id="fCautieTijd" value="${state.cautieTijd}" placeholder="UU:MM" maxlength="5"></div>` : ""}</div>
         <div>${state.advocaat ? `<div class="field"><label>Naam advocaat</label><input id="fAdvocaatNaam" value="${state.advocaatNaam}"></div>` : ""}</div>
       </div>` : ""}
-      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${state.titel}" placeholder="Verschijnt zo in de tijdlijn"></div>
+      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${escapeHtml(state.titel)}" placeholder="Verschijnt zo in de tijdlijn"></div>
       <div class="hint" style="margin:10px 0">Verklaring &mdash; eventueel opgedeeld in secties (bv. per vraag of per onderwerp)</div>
       <div id="sectiesWrap">${sectiesHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
@@ -6977,13 +6979,13 @@ function openResultatenForm(dossierObj, session, type, existingDoc){
         <div class="field"><label>Datum</label><input class="mono" id="fDatum" value="${state.datum}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
         <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${state.tijd}" placeholder="UU:MM" maxlength="5"></div>
       </div>
-      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${state.titel}" placeholder="${isTap ? "Bv. TAP DE SMET Victor" : isBijstand ? "Bv. Bijstand AE &ndash; inval postcode 2000" : "Bv. Resultaten &ndash; Proximus, Resultaten &ndash; Bank, Resultaten &ndash; Andere"}"></div>
-      ${isBijstand ? "" : `<div class="field"><label>Inhoud / duiding</label><textarea id="fInhoud" rows="3" style="resize:vertical" placeholder="Korte duiding bij de resultaten">${state.inhoud}</textarea></div>`}
+      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${escapeHtml(state.titel)}" placeholder="${isTap ? "Bv. TAP DE SMET Victor" : isBijstand ? "Bv. Bijstand AE &ndash; inval postcode 2000" : "Bv. Resultaten &ndash; Proximus, Resultaten &ndash; Bank, Resultaten &ndash; Andere"}"></div>
+      ${isBijstand ? "" : `<div class="field"><label>Inhoud / duiding</label><textarea id="fInhoud" rows="3" style="resize:vertical" placeholder="Korte duiding bij de resultaten">${escapeHtml(state.inhoud)}</textarea></div>`}
       <div class="hint" style="margin:10px 0">${isBijstand ? "Gegevens voor de eenheid &mdash; label / waarde per rij, zodat ze zich kunnen voorbereiden" : "Resultatentabel &mdash; label / waarde per rij (vervangt de externe spreadsheet)"}</div>
       <div id="rowsWrap">${rowsHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addRowBtn" style="margin:8px 0 18px">+ Rij toevoegen</button>
       ${isBijstand ? `
-        <div class="field"><label>Reden / context &amp; omschrijving opdracht</label><textarea id="fReden" rows="4" style="resize:vertical" placeholder="Waarom is bijstand nodig, en wat wordt precies van de eenheid verwacht">${state.reden}</textarea></div>
+        <div class="field"><label>Reden / context &amp; omschrijving opdracht</label><textarea id="fReden" rows="4" style="resize:vertical" placeholder="Waarom is bijstand nodig, en wat wordt precies van de eenheid verwacht">${escapeHtml(state.reden)}</textarea></div>
         <div class="field"><label>Informatie verdachten</label><textarea id="fVerdachten" rows="5" style="resize:vertical">${state.verdachtenInfo}</textarea></div>
         <div class="field"><label>Foto's bij informatie verdachten (optioneel)</label>
           <div id="verdachtenFotosWrap" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
@@ -7244,9 +7246,9 @@ function beheerActiviteitenlog(session){
     body.innerHTML = entries.length ? entries.map(e => `
       <tr>
         <td class="mono" style="white-space:nowrap">${e.tijdstip}</td>
-        <td>${e.actor}</td>
-        <td>${e.actie}</td>
-        <td class="muted">${e.dossierNaam || "&mdash;"}</td>
+        <td>${escapeHtml(e.actor)}</td>
+        <td>${escapeHtml(e.actie)}</td>
+        <td class="muted">${escapeHtml(e.dossierNaam) || "&mdash;"}</td>
       </tr>
     `).join("") : `<tr><td colspan="4" class="muted" style="text-align:center;padding:20px">Geen activiteit gevonden.</td></tr>`;
   }
@@ -7392,7 +7394,7 @@ function ledenbeheerTabelHtml(session, rijen, viewerIsAdmin){
       </td>` : ""}
       <td><span class="chip ${statusChipClass(m.status)}">${m.status || "Actief"}</span></td>
       <td class="mono">${t.callsign || "&mdash;"}</td>
-      <td style="font-weight:600">${m.naam}</td>
+      <td style="font-weight:600">${escapeHtml(m.naam)}</td>
       <td class="muted mono" style="word-break:break-all;font-size:11.5px">${m.discordId || "&mdash;"}</td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
       <td>${t.specialisaties.join(", ") || "&mdash;"}</td>
@@ -7567,9 +7569,9 @@ function openMemberForm(member, viewerSession){
 
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Lid toevoegen" : (statusOnly ? "Status wijzigen" : "Lid bewerken")}</h2><button class="modal-close" id="mClose">&times;</button></div>
-    ${statusOnly ? `<div class="hint" style="margin-bottom:14px">${m.naam} &mdash; je mag enkel de status van dit lid wijzigen.</div>` : ""}
+    ${statusOnly ? `<div class="hint" style="margin-bottom:14px">${escapeHtml(m.naam)} &mdash; je mag enkel de status van dit lid wijzigen.</div>` : ""}
     ${!statusOnly ? `
-    <div class="field"><label>Naam</label><input id="fNaam" value="${m.naam}"></div>
+    <div class="field"><label>Naam</label><input id="fNaam" value="${escapeHtml(m.naam)}"></div>
     <div class="field"><label>Discord ID (optioneel)</label><input id="fDiscordId" class="mono" value="${m.discordId || ""}" placeholder="Bv. 412345678901234567"></div>` : ""}
     <div class="field"><label>Status</label>
       <select id="fStatus">
@@ -7862,7 +7864,7 @@ function barChartHtml(title, rows, getValue){
         const pct = Math.round((val / max) * 100);
         return `<div style="margin-bottom:10px">
           <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
-            <span>${r.member.naam}</span><span class="muted">${val}</span>
+            <span>${escapeHtml(r.member.naam)}</span><span class="muted">${val}</span>
           </div>
           <div style="background:var(--border2);border-radius:6px;height:8px;overflow:hidden">
             <div style="background:var(--gold);height:100%;width:${pct}%"></div>
@@ -7917,7 +7919,7 @@ function beheerStatistiekenVoorEenheid(session, eenheidKey, titel, metDivider){
       <label>Filter op dossier</label>
       <select id="${filterId}">
         <option value="">Alle dossiers</option>
-        ${dossierOpties.map(d => `<option value="${d.id}" ${actieveDossierId === d.id ? "selected" : ""}>${d.naam}</option>`).join("")}
+        ${dossierOpties.map(d => `<option value="${d.id}" ${actieveDossierId === d.id ? "selected" : ""}>${escapeHtml(d.naam)}</option>`).join("")}
       </select>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:18px">
@@ -8076,8 +8078,8 @@ function beheerCodes(session){
     return (ma?.volgorde ?? 0) - (mb?.volgorde ?? 0);
   });
   sortedCodes.forEach(c => {
-    const tr = el(`<tr><td><code>${c.code}</code></td><td>${memberLabel(c.memberId)}</td>
-      <td style="text-align:right">${viewerIsAdmin ? `<button class="btn btn-danger btn-sm rev-c" data-code="${c.code}">Intrekken</button>` : ""}</td></tr>`);
+    const tr = el(`<tr><td><code>${escapeHtml(c.code)}</code></td><td>${memberLabel(c.memberId)}</td>
+      <td style="text-align:right">${viewerIsAdmin ? `<button class="btn btn-danger btn-sm rev-c" data-code="${escapeHtml(c.code)}">Intrekken</button>` : ""}</td></tr>`);
     if (viewerIsAdmin) tr.querySelector(".rev-c").addEventListener("click", () => {
       db.accessCodes = db.accessCodes.filter(x => x.code !== c.code);
       DB.save(db); render();
@@ -8088,7 +8090,7 @@ function beheerCodes(session){
   const addBtn = wrap.querySelector("#addCodeBtn");
   if (addBtn) addBtn.addEventListener("click", () => {
     // Enkel leden zonder bestaande code aanbieden: zo kan een lid nooit een tweede code krijgen.
-    const memberOptions = ledenZonderCode.map(m => `<option value="${m.id}">${naamMetCallsign(m)}${m.discordId ? " (Discord: " + m.discordId + ")" : ""}</option>`).join("");
+    const memberOptions = ledenZonderCode.map(m => `<option value="${m.id}">${naamMetCallsign(m)}${m.discordId ? " (Discord: " + escapeHtml(m.discordId) + ")" : ""}</option>`).join("");
     openModal(`
       <div class="modal-head"><h2>Toegangscode genereren</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="field"><label>Lid</label><select id="fMember">${memberOptions}</select></div>
