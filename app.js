@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r27";
+const APP_BUILD = "2026-12-08-r29";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -3533,8 +3533,8 @@ function openLedenProfielBewerken(m, session){
 /* ---------------- Agenda ---------------- */
 // Vaste types + chipkleur. Bewust geen icoontjes/emoji's hier: dit onderdeel moet er sober en
 // professioneel uitzien (expliciete vraag), dus enkel tekst + een neutrale chipkleur per type.
-const AGENDA_TYPES = ["Operatie", "Opleiding", "Meeting", "Evenement", "Andere"];
-const AGENDA_TYPE_CHIP = { "Operatie": "chip-gold", "Opleiding": "chip-type", "Meeting": "chip-open", "Evenement": "chip-bronze", "Andere": "chip-muted" };
+const AGENDA_TYPES = ["Operatie", "Training", "Opleiding", "Meeting", "Evenement", "Andere"];
+const AGENDA_TYPE_CHIP = { "Operatie": "chip-gold", "Training": "chip-status-open", "Opleiding": "chip-type", "Meeting": "chip-open", "Evenement": "chip-bronze", "Andere": "chip-muted" };
 // AE-integratie: een agendapunt hoort bij "recherche" (LRD), "ae", of "beide" (gezamenlijk, bv.
 // een versterkte huiszoeking waar beide diensten bij betrokken zijn). De Agenda zelf blijft dus
 // één gedeelde tab (zoals eerder afgesproken), maar elk punt kan nu wel afgeschermd worden tot
