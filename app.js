@@ -5,6 +5,40 @@
    zonder dat iemand hoeft te verversen.
    ============================================================ */
 
+// Wordt bij elke nieuwe versie van dit bestand aangepast (gebeurt door wie dit bestand aanlevert,
+// niet iets om zelf bij te houden). Dient om te detecteren wanneer EEN TAB NOG VEROUDERDE CODE
+// DRAAIT: een tab die dagen/weken geleden geopend werd, blijft die oude code (en de oude data die
+// toen in zijn geheugen zat) gebruiken totdat hij zelf ververst wordt — ook al is er ondertussen
+// allang een nieuwe versie online gezet. Zo'n verouderde tab kan dan bij de eerstvolgende opslag
+// alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
+// op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
+// wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
+const APP_BUILD = "2026-12-08-r1";
+let nieuweVersieBeschikbaar = false;
+
+function controleerAppVersie(){
+  fetch("app.js?_=" + Date.now(), { cache: "no-store" })
+    .then(res => res.text())
+    .then(tekst => {
+      if (!tekst.includes(`APP_BUILD = "${APP_BUILD}"`) && !nieuweVersieBeschikbaar){
+        nieuweVersieBeschikbaar = true;
+        toonVersieBanner();
+      }
+    })
+    .catch(() => {}); // Geen internet of CDN-hikje: gewoon opnieuw proberen bij de volgende check.
+}
+function toonVersieBanner(){
+  if (document.getElementById("versieBanner")) return;
+  const banner = document.createElement("div");
+  banner.id = "versieBanner";
+  banner.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;background:#b8860b;color:#111;padding:10px 16px;text-align:center;font-size:14px;font-weight:600";
+  banner.innerHTML = `Er is een nieuwere versie van dit portaal online gezet. Herlaad deze pagina voor je verdergaat &mdash; anders kan opslaan niet meer en loop je het risico dat wijzigingen verloren gaan. <button id="versieHerladen" style="margin-left:10px;padding:4px 12px;border:none;border-radius:4px;cursor:pointer;font-weight:700">Herladen</button>`;
+  document.body.prepend(banner);
+  document.getElementById("versieHerladen").addEventListener("click", () => location.reload());
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) controleerAppVersie(); });
+setInterval(controleerAppVersie, 5 * 60 * 1000);
+
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
   authDomain: "belgiepd-recherche.firebaseapp.com",
@@ -548,6 +582,14 @@ const DB = {
   save(database){
     if (!firestoreDocRef){
       alert("Geen databaseverbinding. Herlaad de pagina en probeer opnieuw.");
+      return;
+    }
+    // Deze tab draait aantoonbaar verouderde code (zie APP_BUILD/controleerAppVersie hierboven):
+    // NIET opslaan, want dat zou kunnen overschrijven met wat nog in het verouderde geheugen van
+    // deze tab zit. Eerst herladen is verplicht.
+    if (nieuweVersieBeschikbaar){
+      toonVersieBanner();
+      alert("Deze pagina draait een verouderde versie van het portaal. Herlaad de pagina eerst (zie balk bovenaan) voor je opnieuw opslaat.");
       return;
     }
     const verwachteVersie = dbVersieBijLaatsteSync;
@@ -8284,6 +8326,9 @@ function render(){
 
 render();
 startDbSyncMetAuth();
+// Vangt meteen een tab die al een tijdje in een inactieve achtergrond-subtab openstond (dus geen
+// visibilitychange zou triggeren vóór de eerste opslag) — zie APP_BUILD hierboven.
+controleerAppVersie();
 
 // Hamburgermenu-knop (#navToggle, zie index.html) staat buiten #navlinks, dat renderNav() telkens
 // volledig vervangt — dus hier éénmalig bedraad in plaats van in renderNav zelf.
