@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r18";
+const APP_BUILD = "2026-12-08-r19";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -389,6 +389,11 @@ function migrateDb(data){
   // eenmalig als verwijderd overgenomen, aangezien er geen "actief/gearchiveerd"-onderscheid meer is.
   if (!Array.isArray(data.verwijderdeVasteRubrieken)){
     data.verwijderdeVasteRubrieken = Array.isArray(data.gearchiveerdeRubrieken) ? data.gearchiveerdeRubrieken.slice() : [];
+    // Eenmalig, op uitdrukkelijke vraag van Leiding: OBN/CSI/GO gaven een lege pagina bij het openen
+    // (nog te onderzoeken bug), dus kon de nieuwe "Opleiding verwijderen"-knop daar niet voor gebruikt
+    // worden. Hier alsnog meteen verwijderd bij deze allereerste migratie naar dit veld; Leiding maakt
+    // ze zelf, indien gewenst, opnieuw aan als zelf aangemaakte opleiding.
+    ["obn", "csi", "go"].forEach(k => { if (!data.verwijderdeVasteRubrieken.includes(k)) data.verwijderdeVasteRubrieken.push(k); });
   }
   // Titel-overrides voor vaste rubrieken (enkel "basis" heeft een "Titel bewerken"-knop, zie
   // hernoemOpleiding) — RECHERCHE_OPLEIDING_RUBRIEKEN zelf blijft ongewijzigd in de broncode.
