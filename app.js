@@ -535,6 +535,27 @@ const DB = {
   }
 };
 
+// Meldt elke bezoeker (ook wie nog niet is aangemeld met een toegangscode) onzichtbaar aan bij
+// Firebase zelf, via anonieme authenticatie — dit heeft niets te maken met het inloggen op het
+// portaal (toegangscode), maar is nodig zodat de Firestore-regels "request.auth != null" kunnen
+// vereisen i.p.v. de database voor iedereen op het internet open te zetten (zie Firestore-regels).
+function startDbSyncMetAuth(){
+  if (!firestoreDocRef){ startDbSync(); return; } // Firebase kon sowieso niet initialiseren; foutmelding staat al op het scherm.
+  if (typeof firebase.auth !== "function"){
+    console.error("Firebase Auth-script niet geladen.");
+    dbFout = true;
+    render();
+    return;
+  }
+  firebase.auth().signInAnonymously().then(() => {
+    startDbSync();
+  }).catch((err) => {
+    console.error("Anonieme aanmelding bij Firebase mislukt:", err);
+    dbFout = true;
+    render();
+  });
+}
+
 function startDbSync(){
   if (!firestoreDocRef) return; // Firebase kon niet initialiseren; foutmelding staat al op het scherm.
   firestoreDocRef.onSnapshot((snap) => {
@@ -8127,7 +8148,7 @@ function render(){
 }
 
 render();
-startDbSync();
+startDbSyncMetAuth();
 
 // Hamburgermenu-knop (#navToggle, zie index.html) staat buiten #navlinks, dat renderNav() telkens
 // volledig vervangt — dus hier éénmalig bedraad in plaats van in renderNav zelf.
