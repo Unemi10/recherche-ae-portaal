@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r11";
+const APP_BUILD = "2026-12-08-r12";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -8177,7 +8177,7 @@ function ledenbeheerTabelHtml(session, rijen, eenheidKey){
       <td style="font-weight:600">${escapeHtml(m.naam)}</td>
       <td class="muted mono" style="word-break:break-all;font-size:11.5px">${m.discordId || "&mdash;"}</td>
       <td><span class="chip ${rolChipClass(t.rol)}">${rolLabel(t.rol, t.eenheid)}</span></td>
-      <td>${t.specialisaties.map(s => escapeHtml(specialisatieNaam(s))).join(", ") || "&mdash;"}</td>
+      <td><div style="display:flex;flex-wrap:nowrap;gap:5px;overflow-x:auto;padding-bottom:2px">${t.specialisaties.map(s => `<span class="chip chip-muted" style="white-space:nowrap;flex:none;padding:3px 9px">${escapeHtml(specialisatieNaam(s))}</span>`).join("") || "&mdash;"}</div></td>
       <td style="text-align:right">
         <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
           ${level !== "none" ? `<button class="btn btn-ghost btn-sm edit-m" data-id="${m.id}">${level === "status" ? "Status wijzigen" : "Bewerken"}</button>` : (!magNotas ? `<span class="muted" style="font-size:11px">Geen toegang</span>` : "")}
