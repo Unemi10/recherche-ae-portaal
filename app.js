@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-09-r34";
+const APP_BUILD = "2026-12-09-r35";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -3295,10 +3295,22 @@ function renderHome(session){
   const opsporingCount = db.dossiers.filter(d => d.status === "open" && d.opsporing).length;
   const ledenCount = zichtbareLeden().length;
   const docCount = db.dossiers.reduce((sum, d) => sum + d.documenten.length, 0);
+  // "Mijn overzicht": enkel voor een aangemelde gebruiker, meteen onder de begroeting (zie
+  // computeEigenStats) &mdash; de persoonlijke tegenhanger van de algemene dienstcijfers eronder.
+  const eigenStats = computeEigenStats(session);
 
   const wrap = el(`
     <div>
       <div class="section-title">Welkom terug${session && session.naam ? ", " + session.naam : ""}</div>
+      ${session ? `
+      <div class="hint" style="margin-bottom:8px">Mijn overzicht</div>
+      <div class="stat-row" style="margin-bottom:28px">
+        <div class="stat-card"><div class="stat-num">${eigenStats.documenten}</div><div class="stat-lbl">Documenten geschreven</div></div>
+        <div class="stat-card"><div class="stat-num">${eigenStats.aanvullingen}</div><div class="stat-lbl">Aanvullingen toegevoegd</div></div>
+        <div class="stat-card"><div class="stat-num">${eigenStats.aanwezig}</div><div class="stat-lbl">Aanwezig bij</div></div>
+      </div>` : ""}
+
+      <div class="section-title">Dienst in cijfers</div>
       <div class="stat-row">
         <div class="stat-card"><div class="stat-num">${openCount}</div><div class="stat-lbl">Open dossiers</div></div>
         <div class="stat-card ${opsporingCount ? "stat-card-alert" : ""}"><div class="stat-num">${opsporingCount}</div><div class="stat-lbl">Actieve opsporingen</div></div>
@@ -6391,6 +6403,20 @@ function wireAvatars(container){
     });
   });
 }
+// Zoekt het huidige lid op aan de hand van een auteursnaam (zoals overal bij auteur/aanvulling:
+// een momentopname op naam, geen ID &mdash; zie computeMemberStats hierboven), zodat een
+// "Opgesteld door"-veld ook meteen de huidige profielfoto van dat lid kan tonen. Geeft null als er
+// geen (meer) een lid met die naam bestaat (bv. naam gewijzigd of lid verwijderd); avatarHtml valt
+// in dat geval vanzelf terug op het neutrale plaatshoudericoon.
+function vindLidOpNaam(naam){
+  return db.members.find(m => m.naam === naam) || null;
+}
+// Kleine avatar + naam, voor een "Opgesteld door"-veld in de interactieve documentweergave
+// (openDocDetail) &mdash; bewust NIET gebruikt in de export/afdrukweergave (docExportHtml): een
+// officieel verslag blijft daar sober tekst, zonder avatars.
+function auteurValHtml(naam){
+  return `<span style="display:inline-flex;align-items:center;gap:6px;min-width:0">${avatarHtml(vindLidOpNaam(naam), 20)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(naam || "")}</span></span>`;
+}
 // Enkelvoudige, bewerkbare foto-widget voor het persoonlijk profiel (anders dan maakFotoWidget
 // hierboven, dat een hele reeks foto's beheert): toont de huidige profielfoto (klik om te
 // verwijderen) of een "+"-knop om er één te kiezen/uploaden. "state.profielFoto" wordt in place
@@ -6847,7 +6873,7 @@ function openDocDetail(doc, dossierObj, session){
         ${pvHeadHtml(doc, dossierObj)}
         ${aanwezigenMetaHtml(doc)}
         <div class="pv-meta">
-          <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur}</div></div>
+          <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Datum</div><div class="val">${doc.datum}</div></div>
           <div><div class="lbl">Postcode</div><div class="val">${doc.postcode || "&mdash;"}</div></div>
         </div>
@@ -6868,6 +6894,7 @@ function openDocDetail(doc, dossierObj, session){
       </div>
     `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
+    wireAvatars(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     wireAanvullingenKnoppen(doc, dossierObj, session);
     if (canEdit){
@@ -6903,7 +6930,7 @@ function openDocDetail(doc, dossierObj, session){
         ${pvHeadHtml(doc, dossierObj, showSpecBadge ? ` <span style="font-size:10px;font-weight:700;border:1px solid #b08a3e;color:#b08a3e;border-radius:999px;padding:2px 10px;margin-left:8px;vertical-align:middle">${doc.specialisatie}</span>` : "")}
         ${aanwezigenMetaHtml(doc)}
         <div class="pv-meta">
-          <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur}</div></div>
+          <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Aantal locaties</div><div class="val">${doc.locaties.length}</div></div>
         </div>
         <div class="pv-body">${locsHtml}${aanvullingenHtml}</div>
@@ -6914,6 +6941,7 @@ function openDocDetail(doc, dossierObj, session){
       </div>
     `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
+    wireAvatars(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     wireAanvullingenKnoppen(doc, dossierObj, session);
     if (canEdit){
@@ -6955,7 +6983,7 @@ function openDocDetail(doc, dossierObj, session){
         ${pvHeadHtml(doc, dossierObj)}
         ${aanwezigenMetaHtml(doc)}
         <div class="pv-meta">
-          ${doc.type === "Opdracht" && dossierObj.eenheid === "ae" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div><div><div class="lbl">Geregistreerd door</div><div class="val">${doc.auteur || ""}</div></div>` : doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>`}
+          ${doc.type === "Opdracht" && dossierObj.eenheid === "ae" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div><div><div class="lbl">Geregistreerd door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>` : doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>`}
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
@@ -6971,6 +6999,7 @@ function openDocDetail(doc, dossierObj, session){
       </div>
     `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
+    wireAvatars(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     wireAanvullingenKnoppen(doc, dossierObj, session);
     if (canEdit){
@@ -7006,7 +7035,7 @@ function openDocDetail(doc, dossierObj, session){
         ${pvHeadHtml(doc, dossierObj)}
         ${aanwezigenMetaHtml(doc)}
         <div class="pv-meta">
-          <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>
+          <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${doc.datum || ""}${doc.tijd ? " &middot; " + doc.tijd : ""}${doc.eindTijd ? " &ndash; " + doc.eindTijd : ""}</div></div>
           <div><div class="lbl">Ondervraagde</div><div class="val">${doc.ondervraagde || "&mdash;"} ${doc.hoedanigheid ? `<span class="chip chip-muted-light" style="margin-left:4px">${doc.hoedanigheid}</span>` : ""}</div></div>
         </div>
@@ -7022,6 +7051,7 @@ function openDocDetail(doc, dossierObj, session){
       ${canEdit ? `<div style="display:flex;gap:10px;margin-top:16px"><button class="btn btn-ghost btn-sm" id="copyDiscordBtn">Kopieer Discord-melding</button><button class="btn btn-gold btn-sm" id="editDocBtn">Bewerken</button><button class="btn btn-danger btn-sm" id="delDocBtn">Verwijderen</button></div>` : ""}
     `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
+    wireAvatars(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     if (canEdit){
       document.getElementById("copyDiscordBtn").addEventListener("click", (e) => copyToClipboard(genereerDiscordMelding(doc, dossierObj), e.target));
@@ -7058,7 +7088,7 @@ function openDocDetail(doc, dossierObj, session){
         ${pvHeadHtml(doc, dossierObj)}
         ${aanwezigenMetaHtml(doc)}
         <div class="pv-meta">
-          <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>
+          <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
         </div>
         <div class="pv-body">
@@ -7080,6 +7110,7 @@ function openDocDetail(doc, dossierObj, session){
       </div>
     `, true, { geenWijzigingen: true });
     wireFotosGalerij(document.getElementById("modal-root"));
+    wireAvatars(document.getElementById("modal-root"));
     document.getElementById("mClose").addEventListener("click", closeModal);
     if (isBijstandDoc){
       document.getElementById("exportDocBtn").addEventListener("click", () => exporteerDocumentAlsPdf(doc, dossierObj));
@@ -9167,6 +9198,22 @@ function computeMemberStats(dossierId, eenheidKey){
     });
   });
   return Object.values(stats);
+}
+// Zelfde telling als computeMemberStats hierboven, maar dan voor één welbepaald lid, over ALLE
+// dossiers heen (dus niet per eenheid gefilterd) &mdash; gebruikt voor het "Mijn overzicht"-blokje
+// op het dashboard (zie renderHome), zodat een lid dat zowel bij Recherche als AE actief is zijn
+// volledige eigen bijdrage ziet, niet enkel die van één eenheid.
+function computeEigenStats(session){
+  const result = { documenten: 0, aanvullingen: 0, aanwezig: 0 };
+  if (!session) return result;
+  db.dossiers.forEach(d => {
+    (d.documenten || []).forEach(doc => {
+      if (doc.auteur === session.naam) result.documenten++;
+      (doc.aanvullingen || []).forEach(a => { if (a.auteur === session.naam) result.aanvullingen++; });
+      if ((doc.aanwezigen || []).includes(session.id)) result.aanwezig++;
+    });
+  });
+  return result;
 }
 // Telt het aantal documenten per brede categorie (niet per los type, anders wordt een taartdiagram
 // met 10 flinterdunne taartpunten onleesbaar). Een "Melding" telt bewust niet mee in deze grafiek
