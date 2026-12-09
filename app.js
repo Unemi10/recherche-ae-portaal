@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-09-r37";
+const APP_BUILD = "2026-12-09-r38";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -6869,7 +6869,15 @@ function justitieBadgeSvg(){
   </svg>`;
 }
 function pvHeadHtml(doc, dossierObj, extraBadgeHtml){
-  const ref = ((dossierObj && dossierObj.naam) || "").toUpperCase() + (doc.id ? " &middot; " + String(doc.id).toUpperCase() : "");
+  // Weergavenummer: de chronologische positie van dit document BINNEN dit dossier (oudste eerst,
+  // zelfde volgorde als dossierTijdlijn/de dossier-export hieronder) &mdash; niet het interne
+  // doc.id. Dat laatste (bv. "d16") komt van db.nextDocId, een globale teller over ALLE dossiers
+  // heen, en springt dus zomaar naar hoge nummers ook in een dossier met maar één document. Dat
+  // interne ID blijft wel gewoon bestaan en ongewijzigd (links, opzoekingen, enz. blijven erop
+  // steunen) &mdash; enkel dit weergavenummer in de koptekst verandert.
+  const chronologisch = dossierObj ? sortChronologisch(dossierObj.documenten || [], x => x.datum, x => x.tijd) : [];
+  const volgnummer = doc.id ? chronologisch.findIndex(x => x.id === doc.id) + 1 : 0;
+  const ref = ((dossierObj && dossierObj.naam) || "").toUpperCase() + (volgnummer ? " &middot; D" + volgnummer : "");
   const isAeDoc = (dossierObj && dossierObj.eenheid) === "ae";
   // Het weegschaal-badge staat voor een officiële justitie-opdracht (PDK/onderzoeksrechter) en
   // geldt daarom enkel bij een Recherche-Opdracht; een AE-Opdracht kan van eender wie komen (zie
