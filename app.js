@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-08-r33";
+const APP_BUILD = "2026-12-09-r34";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -932,15 +932,15 @@ function magAanvullingBewerken(aanvulling, doc, session, dossierEenheid){
 }
 // Wie mag een NIEUWE aanvulling toevoegen bij dit document? Admin, leiding van de eigen eenheid en
 // de auteur van het document zelf mogen dat altijd. Bij een Algemeen verslag, Bijkomende
-// informatie of Briefing mag daarnaast eender welk ingelogd lid aanvullen &mdash; dat zijn de "open"
-// verslagtypes. Bij een specialisatieverslag (OBN/CSI/GO) mag een lid enkel aanvullen als het ook
-// effectief die specialisatie/rol heeft. Bij Beschikbare resultaten, TAP-dossier en
-// Bijstandsaanvraag blijft het beperkt tot admin/leiding/auteur: dat zijn de "officiële"
-// documenten waar niet zomaar iedereen aan mag toevoegen.
+// informatie, Briefing of Actie-verslag (AE) mag daarnaast eender welk ingelogd lid aanvullen
+// &mdash; dat zijn de "open" verslagtypes. Bij een specialisatieverslag (OBN/CSI/GO) mag een lid
+// enkel aanvullen als het ook effectief die specialisatie/rol heeft. Bij Beschikbare resultaten,
+// TAP-dossier en Bijstandsaanvraag blijft het beperkt tot admin/leiding/auteur: dat zijn de
+// "officiële" documenten waar niet zomaar iedereen aan mag toevoegen.
 function magAanvullingToevoegen(doc, session, dossierEenheid){
   if (!session) return false;
   if (magDocBewerken(doc, session, dossierEenheid)) return true;
-  if (doc.type === "Algemeen verslag" || doc.type === "Bijkomende informatie" || doc.type === "Briefing") return true;
+  if (doc.type === "Algemeen verslag" || doc.type === "Bijkomende informatie" || doc.type === "Briefing" || doc.type === "Actie-verslag") return true;
   if (doc.specialisatie) return ((toewijzingVoorEenheid(session, "recherche") || {}).specialisaties || []).includes(doc.specialisatie);
   return false;
 }
@@ -6265,7 +6265,8 @@ const DISCORD_TYPE_EMOJI = {
   "Beschikbare resultaten": "📊",
   "TAP-dossier": "📞",
   "Bijstandsaanvraag": "🆘",
-  "Briefing": "🗒️"
+  "Briefing": "🗒️",
+  "Actie-verslag": "📝"
 };
 // Escaped Discord-opmaaktekens (*, _, ~, `) in vrije tekst, zodat een titel of aanvulling die
 // toevallig zo'n teken bevat de opmaak van de melding hieronder niet doorbreekt.
@@ -6310,7 +6311,7 @@ function docTypeChipClass(type){
   if (type && type.indexOf("Resultaat") === 0) return "chip-open";
   if (type === "Beschikbare resultaten") return "chip-open";
   if (type === "Opdracht") return "chip-gold";
-  if (type === "Briefing") return "chip-type";
+  if (type === "Briefing" || type === "Actie-verslag") return "chip-type";
   if (type === "Melding") return "chip-status-open";
   if (type === "Algemeen verslag") return "chip-muted-light";
   if (type === "Bijkomende informatie") return "chip-muted-light";
@@ -6825,8 +6826,7 @@ function openDocDetail(doc, dossierObj, session){
   const canEdit = magDocBewerken(doc, session, dossierObj.eenheid);
   markDocAlsGelezen(doc, session);
   if (doc.tijdstippen){
-    const isCSI = doc.type === "CSI-verslag";
-    const rowsLabel = isCSI ? "Sporen" : "Inbeslagname";
+    const rowsLabel = tussenkomstRowsInfo(doc.type).label;
     const tijHtml = doc.tijdstippen.map(t => `
       <div style="display:flex;gap:10px;align-items:baseline;margin-bottom:6px">
         <span class="mono" style="font-size:12px;color:var(--gold);min-width:46px">${t.tijd || "&ndash;"}</span>
@@ -7148,8 +7148,7 @@ function openDocDetail(doc, dossierObj, session){
 // dossier-export hieronder.
 function docExportHtml(doc, dossierObj){
   if (doc.tijdstippen){
-    const isCSI = doc.type === "CSI-verslag";
-    const rowsLabel = isCSI ? "Sporen" : "Inbeslagname";
+    const rowsLabel = tussenkomstRowsInfo(doc.type).label;
     const tijHtml = doc.tijdstippen.map(t => `
       <div style="display:flex;gap:10px;align-items:baseline;margin-bottom:6px">
         <span class="mono" style="font-size:12px;color:var(--gold);min-width:46px">${t.tijd || "&ndash;"}</span>
@@ -7475,6 +7474,19 @@ function exporteerDocumentAlsPdf(doc, dossierObj){
 /* ---------------- document toevoegen: type kiezen ---------------- */
 const SIMPLE_DOC_TYPES = ["Melding", "Algemeen verslag", "Bijkomende informatie", "Opdracht", "Briefing"];
 const VERSLAG_DOC_TYPES = ["OBN-verslag", "CSI-verslag", "GO-verslag"];
+// Labels/hints voor de "rows"-lijst en de tijdstip-placeholder van een tussenkomst-document
+// (openTussenkomstForm/openDocDetail/docExportHtml): per type anders, want een CSI-verslag
+// registreert sporen, een GO-verslag inbeslagnames, en een AE Actie-verslag (debriefing) het
+// resultaat/de vaststellingen van de actie zelf. GO-verslag dient ook als terugvaloptie voor een
+// eventueel ouder/onbekend tussenkomst-type.
+const TUSSENKOMST_ROWS_INFO = {
+  "CSI-verslag": { label: "Sporen", hint: "Label / omschrijving per aangetroffen spoor", placeholderLabel: "Bv. Spoor 1", placeholderWaarde: "Bv. Vingerafdruk op deurklink slaapkamer", tijPlaceholder: "Bv. Ter plaatse, Aantreffen sporen, Einde tussenkomst" },
+  "GO-verslag": { label: "Inbeslagname", hint: "Label / omschrijving per in beslag genomen goed", placeholderLabel: "Bv. Inbeslagname 1", placeholderWaarde: "Bv. 500g vermoedelijke cocaïne, aangetroffen in slaapkamer", tijPlaceholder: "Bv. Betreden woning, Arrestatie, Boeien, Fouilleren" },
+  "Actie-verslag": { label: "Resultaat", hint: "Label / omschrijving per vaststelling of resultaat van de actie", placeholderLabel: "Bv. Aanhouding 1", placeholderWaarde: "Bv. Verdachte X aangehouden zonder verzet", tijPlaceholder: "Bv. Aankomst, Betreden pand, Arrestatie, Einde actie" }
+};
+function tussenkomstRowsInfo(type){
+  return TUSSENKOMST_ROWS_INFO[type] || TUSSENKOMST_ROWS_INFO["GO-verslag"];
+}
 
 // Bepaalt, in vaste volgorde, welke documenttypes deze gebruiker mag kiezen voor dit dossier.
 function getAvailableDocTypes(session, dossierObj){
@@ -7482,16 +7494,20 @@ function getAvailableDocTypes(session, dossierObj){
   const eenheid = (dossierObj && dossierObj.eenheid) || "recherche";
   if (eenheid === "ae"){
     // AE-dossiers hebben eigen documenttypes: de Briefing (titel + secties met tekst/foto's, plus
-    // een optionele externe link) en de Opdracht (formele opdracht voor een arrestatie/interventie,
+    // een optionele externe link), de Opdracht (formele opdracht voor een arrestatie/interventie,
     // die &mdash; anders dan bij de Recherche &mdash; van eender wie kan komen, dus met een vrij
     // invulbaar "Afkomstig van"-veld i.p.v. een vaste PDK/onderzoeksrechter-keuzelijst; zie
-    // openSimpleDocForm). Recherche-documenttypes zijn hier niet beschikbaar; die blijven exclusief
-    // voor Recherche-dossiers (zie hieronder).
+    // openSimpleDocForm) en het Actie-verslag (debriefing na afloop van een actie: tijdstippen,
+    // bevindingen en een rij-lijst met resultaat/vaststellingen, foto's en aanwezigen &mdash;
+    // zelfde opbouw als een CSI/GO-verslag bij de Recherche, zie openTussenkomstForm). Recherche-
+    // documenttypes zijn hier niet beschikbaar; die blijven exclusief voor Recherche-dossiers (zie
+    // hieronder).
     const at = toewijzingVoorEenheid(session, "ae");
     const aeLeiding = !!(at && at.rol === "leiding");
     return [
       { type: "Briefing", kind: "simple", label: "Briefing", visible: true },
-      { type: "Opdracht", kind: "simple", label: "Opdracht &ndash; arrestatie/interventie", visible: admin || aeLeiding }
+      { type: "Opdracht", kind: "simple", label: "Opdracht &ndash; arrestatie/interventie", visible: admin || aeLeiding },
+      { type: "Actie-verslag", kind: "tussenkomst", label: "Actie-verslag (debriefing)", visible: true }
     ].filter(x => x.visible);
   }
   // Hieronder enkel voor Recherche-documenten, dus de rol/specialisaties van de Recherche-toewijzing
@@ -7823,12 +7839,12 @@ function openTussenkomstForm(dossierObj, session, type, existingDoc){
   const dossierId = dossierObj.id;
   const existingDocId = existingDoc ? existingDoc.id : null;
   const isEdit = !!existingDoc;
-  const isCSI = type === "CSI-verslag";
+  const rowsInfo = tussenkomstRowsInfo(type);
   const specialisatie = type.split("-")[0];
-  const rowsLabel = isCSI ? "Sporen" : "Inbeslagname";
-  const rowsHint = isCSI ? "Label / omschrijving per aangetroffen spoor" : "Label / omschrijving per in beslag genomen goed";
+  const rowsLabel = rowsInfo.label;
+  const rowsHint = rowsInfo.hint;
   const defaultTijdstippen = [{ label: "", tijd: "" }];
-  const tijLabelPlaceholder = isCSI ? "Bv. Ter plaatse, Aantreffen sporen, Einde tussenkomst" : "Bv. Betreden woning, Arrestatie, Boeien, Fouilleren";
+  const tijLabelPlaceholder = rowsInfo.tijPlaceholder;
 
   const state = existingDoc ? {
     auteur: existingDoc.auteur,
@@ -7862,9 +7878,9 @@ function openTussenkomstForm(dossierObj, session, type, existingDoc){
     `).join("");
     const rowsHtml = state.rows.map((r, i) => `
       <div class="row2" data-i="${i}" style="align-items:flex-end">
-        <div class="field"><label>${i === 0 ? "Label" : ""}</label><input class="row-label" data-i="${i}" value="${r.label}" placeholder="${isCSI ? "Bv. Spoor 1" : "Bv. Inbeslagname 1"}"></div>
+        <div class="field"><label>${i === 0 ? "Label" : ""}</label><input class="row-label" data-i="${i}" value="${r.label}" placeholder="${rowsInfo.placeholderLabel}"></div>
         <div style="display:flex;gap:8px;align-items:flex-end">
-          <div class="field" style="flex:1"><label>${i === 0 ? "Omschrijving" : ""}</label><input class="row-waarde" data-i="${i}" value="${r.waarde}" placeholder="${isCSI ? "Bv. Vingerafdruk op deurklink slaapkamer" : "Bv. 500g vermoedelijke cocaïne, aangetroffen in slaapkamer"}"></div>
+          <div class="field" style="flex:1"><label>${i === 0 ? "Omschrijving" : ""}</label><input class="row-waarde" data-i="${i}" value="${r.waarde}" placeholder="${rowsInfo.placeholderWaarde}"></div>
           ${state.rows.length > 1 ? `<span class="row-remove" data-i="${i}" style="color:var(--red);font-size:12px;cursor:pointer;font-weight:600;white-space:nowrap;padding-bottom:12px">Verwijderen</span>` : ""}
         </div>
       </div>
@@ -9155,8 +9171,8 @@ function computeMemberStats(dossierId, eenheidKey){
 // Telt het aantal documenten per brede categorie (niet per los type, anders wordt een taartdiagram
 // met 10 flinterdunne taartpunten onleesbaar). Een "Melding" telt bewust niet mee in deze grafiek
 // &mdash; dat is geen eigen werk van een lid, maar het vertrekpunt van het dossier. Enkel over de
-// dossiers van de gevraagde eenheid (AE-dossiers hebben vooralsnog geen documenten, zie
-// dossierOverzichtTijdlijn, dus die grafiek staat daar tot dan gewoon op 0).
+// dossiers van de gevraagde eenheid; bij AE-dossiers komen in de praktijk enkel Briefing, Opdracht
+// en Actie-verslag voor (zie getAvailableDocTypes), de rest van deze tellingen blijft daar dan op 0.
 function computeDocKindStats(dossierId, eenheidKey){
   const tellingen = {
     "Algemene verslagen & bijkomende informatie": 0,
@@ -9164,6 +9180,7 @@ function computeDocKindStats(dossierId, eenheidKey){
     "Opdrachten parket/onderzoeksrechter": 0,
     "Bijstandsaanvragen": 0,
     "Briefings": 0,
+    "Actie-verslagen": 0,
     "Beschikbare resultaten & TAP-dossier": 0
   };
   const dossiersVanDezeEenheid = dossiersVanEenheid(eenheidKey);
@@ -9175,6 +9192,7 @@ function computeDocKindStats(dossierId, eenheidKey){
     else if (doc.type === "Opdracht") tellingen["Opdrachten parket/onderzoeksrechter"]++;
     else if (doc.type === "Bijstandsaanvraag") tellingen["Bijstandsaanvragen"]++;
     else if (doc.type === "Briefing") tellingen["Briefings"]++;
+    else if (doc.type === "Actie-verslag") tellingen["Actie-verslagen"]++;
     else tellingen["Beschikbare resultaten & TAP-dossier"]++;
   }));
   return tellingen;
@@ -9261,7 +9279,14 @@ function beheerStatistiekenVoorEenheid(session, eenheidKey, titel, metDivider){
   const totaalActief = ledenVanEenheid.filter(m => (m.status || "Actief") === "Actief").length;
 
   const docKindStats = computeDocKindStats(actieveDossierId || undefined, eenheidKey);
-  const docKindSegments = [
+  // Per eenheid enkel de documenttypes tonen die daar effectief kunnen voorkomen (zie
+  // getAvailableDocTypes) &mdash; anders staat een blok vol met categorieën die voor die eenheid
+  // altijd op 0 blijven.
+  const docKindSegments = eenheidKey === "ae" ? [
+    { label: "Briefings", value: docKindStats["Briefings"], color: "var(--green)" },
+    { label: "Actie-verslagen", value: docKindStats["Actie-verslagen"], color: "var(--ae-blue)" },
+    { label: "Opdrachten", value: docKindStats["Opdrachten parket/onderzoeksrechter"], color: "var(--gold)" }
+  ] : [
     { label: "Algemene verslagen &amp; bijkomende informatie", value: docKindStats["Algemene verslagen & bijkomende informatie"], color: "var(--gold)" },
     { label: "Verslagen (OBN, CSI en GO)", value: docKindStats["Verslagen (OBN, CSI en GO)"], color: "var(--blue)" },
     { label: "Opdrachten parket/onderzoeksrechter", value: docKindStats["Opdrachten parket/onderzoeksrechter"], color: "var(--purple)" },
