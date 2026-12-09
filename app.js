@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-09-r35";
+const APP_BUILD = "2026-12-09-r37";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -2622,11 +2622,29 @@ function heeftRol(session, rollen){
 // Naam van een lid met de callsign ervoor (bv. "COBRA-3 | Unemi"). Callsign is nu per toewijzing;
 // zonder specifieke eenheid (de meeste plekken waar dit gebruikt wordt, zoals aanwezigheidslijsten,
 // hebben geen eenheid-context bij de hand) nemen we gewoon de eerste toewijzing van het lid &mdash;
-// voor de (zeldzame) leden met meerdere toewijzingen is dat een bewuste vereenvoudiging.
-function naamMetCallsign(m, eenheidKey){
-  const t = eenheidKey ? toewijzingVoorEenheid(m, eenheidKey) : (m.toewijzingen || [])[0];
+// voor de (zeldzame) leden met meerdere toewijzingen is dat een bewuste vereenvoudiging. Binnen één
+// eenheid kan een AE-lid echter ook nog eens TWEE toewijzingen hebben (Tactisch &eacute;n
+// Interventie, elk met een eigen callsign) &mdash; geef dan expliciet "afdeling" mee (zie
+// aanwezigenFieldHtml/aanwezigenMetaHtml hieronder) om de juiste van de twee te kiezen i.p.v. gewoon
+// de eerste.
+function naamMetCallsign(m, eenheidKey, afdeling){
+  const t = eenheidKey
+    ? (afdeling ? toewijzingenVoorEenheid(m, eenheidKey).find(x => x.afdeling === afdeling) : toewijzingVoorEenheid(m, eenheidKey))
+    : (m.toewijzingen || [])[0];
   const callsign = t ? t.callsign : "";
   return callsign ? `${callsign} | ${escapeHtml(m.naam)}` : m.naam;
+}
+// Een "aanwezige"-entry is normaal gewoon een lid-ID (number). Enkel voor een AE-lid dat in BEIDE
+// afdelingen tegelijk actief is (zie hierboven), en waarvoor bij het aanvinken dus expliciet een
+// afdeling gekozen werd, is het een samengestelde string "id:afdeling" (zie aanwezigenFieldHtml/
+// wireAanwezigenPills). Deze twee helpers lezen dat overal op dezelfde manier uit.
+function aanwezigeIdVan(entry){
+  if (typeof entry === "string"){ const i = entry.indexOf(":"); return +entry.slice(0, i); }
+  return entry;
+}
+function aanwezigeAfdelingVan(entry){
+  if (typeof entry === "string"){ const i = entry.indexOf(":"); return entry.slice(i + 1); }
+  return null;
 }
 // Vrije tekstsuggestie voor het roepnaam/callsign-veld &mdash; volgt de conventie die de AE-leiding
 // doorgaf; blijft een vrij tekstveld (geen verplichte opmaak), dit is enkel een voorbeeld-hint.
@@ -2641,6 +2659,9 @@ function callsignPlaceholder(eenheid, afdeling, rol){
 }
 const STATUS_CHIP_CLASS = { "Actief": "chip-status-open", "Inactief": "chip-inactief", "Verlof": "chip-open" };
 function statusChipClass(status){ return STATUS_CHIP_CLASS[status] || "chip-status-open"; }
+// Korte afdelingslabel voor op een aanwezige-pil (zie hieronder) &mdash; bewust compacter dan
+// AE_AFDELING_LABEL (dat de callsign-prefix tussen haakjes toont, overbodig op een kleine pil).
+const AE_AFDELING_KORT = { tactisch: "Tactisch", interventie: "Interventie" };
 // Gedeeld "Aanwezigen"-veld voor documentformulieren: losstaand van de auteur/opsteller, want wie
 // het document opstelt is niet noodzakelijk wie er effectief bij was. Slaat lid-ID's op (niet
 // namen), zodat dit blijft kloppen ook als een lid later hernoemd wordt.
@@ -2648,32 +2669,63 @@ function statusChipClass(status){ return STATUS_CHIP_CLASS[status] || "chip-stat
 // leden van DIE eenheid tonen &mdash; anders verschijnen er AE-leden tussen bij een LRD-document
 // (of omgekeerd), wat geen zin heeft (zij waren daar niet "aanwezig" in dienstverband). Leden
 // zonder toewijzing in die eenheid (zou niet mogen voorkomen, maar defensief) worden dus geweerd.
-function aanwezigenFieldHtml(selectedIds, eenheidKey){
+// Een AE-lid dat in BEIDE afdelingen tegelijk actief is (Tactisch én Interventie, elk met een eigen
+// callsign) krijgt niet één pil maar twee &mdash; één per afdeling &mdash; zodat je bij het
+// aanvinken expliciet kiest in welke hoedanigheid dat lid aanwezig was bij déze actie (zie
+// naamMetCallsign/aanwezigeAfdelingVan hierboven en aanwezigenMetaHtml hieronder).
+function aanwezigenFieldHtml(selectedEntries, eenheidKey){
   const sorted = zichtbareLeden()
     .filter(m => toewijzingenVoorEenheid(m, eenheidKey || "recherche").length > 0)
     .sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0));
-  const pills = sorted.map(m => `<button type="button" class="aanwezige-pill${selectedIds.includes(m.id) ? " is-selected" : ""}" data-id="${m.id}">${naamMetCallsign(m, eenheidKey)}</button>`).join("");
+  const pills = sorted.map(m => {
+    const toewijzingen = toewijzingenVoorEenheid(m, eenheidKey || "recherche");
+    if (toewijzingen.length <= 1){
+      const selected = selectedEntries.includes(m.id);
+      return `<button type="button" class="aanwezige-pill${selected ? " is-selected" : ""}" data-id="${m.id}">${naamMetCallsign(m, eenheidKey)}</button>`;
+    }
+    return toewijzingen.map(t => {
+      const entry = `${m.id}:${t.afdeling}`;
+      const selected = selectedEntries.includes(entry);
+      return `<button type="button" class="aanwezige-pill${selected ? " is-selected" : ""}" data-id="${m.id}" data-afdeling="${t.afdeling}">${naamMetCallsign(m, eenheidKey, t.afdeling)} <span style="font-size:10px;opacity:.75">(${AE_AFDELING_KORT[t.afdeling] || t.afdeling})</span></button>`;
+    }).join("");
+  }).join("");
   return `<div class="field"><label>Aanwezigen (optioneel)</label>
     <div class="aanwezige-picker">${pills}</div>
     <div class="hint" style="margin-top:6px">Klik een lid aan/uit &mdash; losstaand van wie het document opstelt.</div>
   </div>`;
 }
 // Klik-toggle voor de aanwezigen-pillen: rechtstreeks op de knop, zonder volledige her-render
-// (anders dan de meeste andere velden in deze formulieren, die wel via render_() lopen).
+// (anders dan de meeste andere velden in deze formulieren, die wel via render_() lopen). Een pil
+// zonder data-afdeling (de normale situatie) slaat gewoon het lid-ID op; een pil MET data-afdeling
+// (zie aanwezigenFieldHtml hierboven) slaat de samengestelde "id:afdeling"-string op.
 function wireAanwezigenPills(modalBody, state){
   modalBody.querySelectorAll(".aanwezige-pill").forEach(btn => btn.addEventListener("click", () => {
     const id = +btn.dataset.id;
-    const i = state.aanwezigen.indexOf(id);
-    if (i === -1) state.aanwezigen.push(id); else state.aanwezigen.splice(i, 1);
+    const afdeling = btn.dataset.afdeling || null;
+    const entry = afdeling ? `${id}:${afdeling}` : id;
+    const i = state.aanwezigen.indexOf(entry);
+    if (i === -1) state.aanwezigen.push(entry); else state.aanwezigen.splice(i, 1);
     btn.classList.toggle("is-selected");
   }));
 }
 // Toont "Aanwezigen" als eigen, volle-breedte blok met een tegel per lid (in plaats van één lange,
 // kommagescheiden tekst) zodat het niet de pv-meta-rij (Opgesteld door / Datum / ...) verdrukt.
 // Enkel getoond wanneer dit effectief ingevuld is; gedeeld tussen documentweergave en -export.
-function aanwezigenMetaHtml(doc){
+// eenheidKey: de eenheid van het dossier (zie aanwezigenFieldHtml hierboven, waar dit al wel
+// correct doorgegeven werd) &mdash; zonder dit viel naamMetCallsign terug op de EERSTE toewijzing
+// van het lid, dus bv. Extra (zowel Recherche als AE) kreeg zijn AE-callsign (EAGLE-910) te zien
+// staan bij een LRD-document, in plaats van zijn Recherche-callsign (of geen, als die er niet is).
+// Elke entry in doc.aanwezigen kan ook een "id:afdeling"-string zijn (zie aanwezigeIdVan/
+// aanwezigeAfdelingVan hierboven) voor een AE-lid dat in beide afdelingen actief is &mdash; dan
+// wordt de callsign van precies die gekozen afdeling getoond, niet zomaar de eerste.
+function aanwezigenMetaHtml(doc, eenheidKey){
   if (!doc.aanwezigen || !doc.aanwezigen.length) return "";
-  const chips = doc.aanwezigen.map(id => `<span class="pv-aanwezigen-chip">${naamMetCallsign(db.members.find(m => m.id === id) || { naam: "?" })}</span>`).join("");
+  const chips = doc.aanwezigen.map(entry => {
+    const id = aanwezigeIdVan(entry);
+    const afdeling = aanwezigeAfdelingVan(entry);
+    const m = db.members.find(x => x.id === id) || { naam: "?" };
+    return `<span class="pv-aanwezigen-chip">${naamMetCallsign(m, eenheidKey, afdeling)}</span>`;
+  }).join("");
   return `<div class="pv-aanwezigen"><div class="lbl">Aanwezigen</div><div class="pv-aanwezigen-chips">${chips}</div></div>`;
 }
 function memberLabel(id){
@@ -6871,7 +6923,7 @@ function openDocDetail(doc, dossierObj, session){
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Datum</div><div class="val">${doc.datum}</div></div>
@@ -6928,7 +6980,7 @@ function openDocDetail(doc, dossierObj, session){
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
         ${pvHeadHtml(doc, dossierObj, showSpecBadge ? ` <span style="font-size:10px;font-weight:700;border:1px solid #b08a3e;color:#b08a3e;border-radius:999px;padding:2px 10px;margin-left:8px;vertical-align:middle">${doc.specialisatie}</span>` : "")}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Aantal locaties</div><div class="val">${doc.locaties.length}</div></div>
@@ -6981,7 +7033,7 @@ function openDocDetail(doc, dossierObj, session){
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           ${doc.type === "Opdracht" && dossierObj.eenheid === "ae" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div><div><div class="lbl">Geregistreerd door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>` : doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>`}
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
@@ -7033,7 +7085,7 @@ function openDocDetail(doc, dossierObj, session){
       <div class="modal-head"><h2>${doc.type}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${doc.datum || ""}${doc.tijd ? " &middot; " + doc.tijd : ""}${doc.eindTijd ? " &ndash; " + doc.eindTijd : ""}</div></div>
@@ -7086,7 +7138,7 @@ function openDocDetail(doc, dossierObj, session){
       <div class="modal-head"><h2>${doc.type} ${isBijstandDoc ? aeStatusChipHtml(doc) : ""}</h2><button class="modal-close" id="mClose">&times;</button></div>
       <div class="pv-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${auteurValHtml(doc.auteur)}</div></div>
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
@@ -7195,7 +7247,7 @@ function docExportHtml(doc, dossierObj){
     return `
       <div class="pv-doc export-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur}</div></div>
           <div><div class="lbl">Datum</div><div class="val">${doc.datum}</div></div>
@@ -7223,7 +7275,7 @@ function docExportHtml(doc, dossierObj){
     return `
       <div class="pv-doc export-doc">
         ${pvHeadHtml(doc, dossierObj, showSpecBadge ? ` <span style="font-size:10px;font-weight:700;border:1px solid #b08a3e;color:#b08a3e;border-radius:999px;padding:2px 10px;margin-left:8px;vertical-align:middle">${doc.specialisatie}</span>` : "")}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur}</div></div>
           <div><div class="lbl">Aantal locaties</div><div class="val">${doc.locaties.length}</div></div>
@@ -7250,7 +7302,7 @@ function docExportHtml(doc, dossierObj){
     return `
       <div class="pv-doc export-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           ${doc.type === "Opdracht" && dossierObj.eenheid === "ae" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div><div><div class="lbl">Geregistreerd door</div><div class="val">${doc.auteur || ""}</div></div>` : doc.type === "Opdracht" ? `<div><div class="lbl">Afkomstig van</div><div class="val">${doc.afkomstigVan || ""}</div></div>` : `<div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>`}
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
@@ -7286,7 +7338,7 @@ function docExportHtml(doc, dossierObj){
     return `
       <div class="pv-doc export-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${datumTijdHtml(doc)}</div></div>
@@ -7316,7 +7368,7 @@ function docExportHtml(doc, dossierObj){
     return `
       <div class="pv-doc export-doc">
         ${pvHeadHtml(doc, dossierObj)}
-        ${aanwezigenMetaHtml(doc)}
+        ${aanwezigenMetaHtml(doc, dossierObj.eenheid)}
         <div class="pv-meta">
           <div><div class="lbl">Opgesteld door</div><div class="val">${doc.auteur || ""}</div></div>
           <div><div class="lbl">Datum en tijdstip</div><div class="val">${doc.datum || ""}${doc.tijd ? " &middot; " + doc.tijd : ""}${doc.eindTijd ? " &ndash; " + doc.eindTijd : ""}</div></div>
@@ -9194,7 +9246,7 @@ function computeMemberStats(dossierId, eenheidKey){
       (doc.aanvullingen || []).forEach(a => {
         if (a.auteur && byNaam[a.auteur] !== undefined && stats[byNaam[a.auteur]]) stats[byNaam[a.auteur]].aanvullingen++;
       });
-      (doc.aanwezigen || []).forEach(id => { if (stats[id]) stats[id].aanwezig++; });
+      (doc.aanwezigen || []).forEach(entry => { const id = aanwezigeIdVan(entry); if (stats[id]) stats[id].aanwezig++; });
     });
   });
   return Object.values(stats);
@@ -9210,7 +9262,7 @@ function computeEigenStats(session){
     (d.documenten || []).forEach(doc => {
       if (doc.auteur === session.naam) result.documenten++;
       (doc.aanvullingen || []).forEach(a => { if (a.auteur === session.naam) result.aanvullingen++; });
-      if ((doc.aanwezigen || []).includes(session.id)) result.aanwezig++;
+      if ((doc.aanwezigen || []).some(entry => aanwezigeIdVan(entry) === session.id)) result.aanwezig++;
     });
   });
   return result;
