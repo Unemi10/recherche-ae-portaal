@@ -342,6 +342,13 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .sec-quill{position:relative}
 .sec-quill .ql-snow .ql-tooltip{background:#141b2e; border:1px solid var(--border2); color:var(--text); box-shadow:0 6px 18px rgba(0,0,0,.4); left:50% !important; transform:translateX(-50%); max-width:calc(100% - 16px)}
 .sec-quill .ql-snow .ql-tooltip input[type=text]{background:#0c1220; border:1px solid var(--border2); color:var(--text)}
+/* Grootte van een ingevoegde afbeelding aanpassen: de standaard CSS "resize"-eigenschap geeft de
+   browser zijn eigen sleephoekje rechtsonder de afbeelding, zodra ze aangeklikt/geselecteerd is
+   &mdash; geen extra module nodig. De ingestelde breedte/hoogte komt als inline style op de
+   afbeelding te staan en wordt zo ook mee opgeslagen (zie de "style"-uitzondering in
+   sanitizeSectieHtml hierboven). Enkel in de editor zelf: in de alleen-lezen weergave
+   (.sectie-rijke-tekst) zou een sleephoekje niets betekenen, dus die blijft hier bewust buiten. */
+.sec-quill .ql-editor img{display:inline-block; max-width:100%; resize:both; overflow:hidden}
 /* Bewust GEEN vaste kleur (bv. var(--text)) op koppen/citaten: deze rijke tekst wordt zowel op het
    donkere thema getoond (handleiding, kaart-popup) als binnen het witte "proces-verbaal"-papier
    van een documentweergave (.pv-doc, zie hierboven &mdash; licht op wit stond er zo goed als
