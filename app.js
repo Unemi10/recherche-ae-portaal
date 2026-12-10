@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r55";
+const APP_BUILD = "2026-12-10-r56";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -4975,20 +4975,19 @@ function praktijkResultaatKaartHtml(entry, label){
 }
 // Alle kaartjes voor deze praktijkevaluatie, oudste eerst: de allereerste poging heet gewoon
 // "Praktijkevaluatie" (dat is geen herkansing); pas een volgende poging, na "Herkansing starten"
-// (zie renderPraktijkEvaluatie), heet effectief "Herkansing 1", "Herkansing 2", enz. Labels worden
-// enkel getoond zodra er effectief een herkansing is (anders is er toch maar één kaartje, dus
-// overbodig) &mdash; zo blijft voor de kandidaat duidelijk dat een eerdere mislukte poging nog gevolgd
-// werd door een nieuwe kans, i.p.v. stilzwijgend te verdwijnen.
+// (zie renderPraktijkEvaluatie), heet effectief "Herkansing 1", "Herkansing 2", enz. Het label staat
+// altijd binnen het kaartje zelf (ook als er maar één kaartje is) &mdash; dat is bewust gelijk aan hoe
+// "Theoretisch examen" bij Resultaten getoond wordt (zie huidigeTab.key === "resultaten"), zodat beide
+// titels uniform ín het vakje staan i.p.v. het ene erbinnen en het andere ernaast/erboven.
+// "(huidig)" komt enkel bij de laatste poging zodra er effectief een herkansing is (anders is er toch
+// maar één kaartje, dus overbodig) &mdash; zo blijft voor de kandidaat duidelijk dat een eerdere
+// mislukte poging nog gevolgd werd door een nieuwe kans, i.p.v. stilzwijgend te verdwijnen.
 function praktijkGeschiedenisHtml(rec){
   const eerdere = rec.praktijkHistoriek || [];
   const alle = eerdere.concat([rec.praktijk]);
-  const toonLabels = alle.length > 1;
   return alle.map((e, i) => {
-    let label = "";
-    if (toonLabels){
-      label = i === 0 ? "Praktijkevaluatie" : `Herkansing ${i}`;
-      if (i === alle.length - 1) label += " (huidig)";
-    }
+    let label = i === 0 ? "Praktijkevaluatie" : `Herkansing ${i}`;
+    if (alle.length > 1 && i === alle.length - 1) label += " (huidig)";
     return praktijkResultaatKaartHtml(e, label);
   }).join("");
 }
@@ -5743,7 +5742,9 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
         // en/of de toekenningsstatus.
         const rec = liveM ? opleidingRecord(liveM, actieveRubriek.key) : { praktijk: {} };
         if (vereistPraktijk && rec.praktijk && rec.praktijk.status){
-          content.appendChild(el(`<div><div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:8px">Praktijkevaluatie</div>${praktijkGeschiedenisHtml(rec)}</div>`));
+          // Het "Praktijkevaluatie"/"Herkansing N"-label zit al in het kaartje zelf, zie
+          // praktijkGeschiedenisHtml &mdash; hier dus geen apart label meer ernaast/erboven zetten.
+          content.appendChild(el(`<div>${praktijkGeschiedenisHtml(rec)}</div>`));
         } else if (rec.toegekendOp){
           content.appendChild(el(`<div class="card"><div class="muted" style="font-size:13px">Deze opleiding is toegekend/voltooid op ${escapeHtml(rec.toegekendOp)}.</div></div>`));
         } else {
@@ -5793,7 +5794,6 @@ function renderOpleidingenBlokVoorGroep(session, groep, titel, metDivider){
             content.appendChild(el(`
               <div style="margin-top:14px">
                 ${toonPraktijkBanner ? `<div class="card" style="margin-bottom:14px;border-color:var(--gold)">De uitslag van uw praktijkevaluatie is beschikbaar.</div>` : ""}
-                <div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:700;margin-bottom:8px">Praktijkevaluatie</div>
                 ${praktijkGeschiedenisHtml(rec)}
               </div>
             `));
@@ -6777,7 +6777,12 @@ function accepteerBijstandsaanvraag(doc, dossierObj, session){
   })();
   const agendaTijd = (() => { const w = rijWaarde(liveDoc, "Tijdstip briefing"); return w && tijdIsGeldig(w) ? w : (liveDoc.tijd || ""); })();
   db.agenda.push({
-    id: genereerAgendaId(), type: "Operatie", titel: `Bijstand AE &mdash; ${aeDossier.naam}`,
+    // Let op: hier bewust een echt streepjesteken ("—"), geen HTML-entity ("&mdash;") &mdash; dit
+    // titel-veld is, net als elke andere agendapunt-titel, gewone (door de gebruiker bewerkbare)
+    // tekst die overal bij weergave door escapeHtml() gaat. Een letterlijke entity-tekst in de
+    // brondata zou daardoor dubbel ge-escaped worden (de "&" erin wordt dan zelf "&amp;") en zo op
+    // het scherm als letterlijke tekst "&mdash;" (i.p.v. een streepje) verschijnen.
+    id: genereerAgendaId(), type: "Operatie", titel: `Bijstand AE — ${aeDossier.naam}`,
     datum: agendaDatum, tijd: agendaTijd, omschrijving: liveDoc.reden || "", organisator: liveDoc.dossierbeheerders || "",
     dossierId: aeDossier.id, scope: "beide", status: "goedgekeurd", aanwezigheid: {},
     aangemaaktDoor: session.naam, aangemaaktOp: nuAlsDatum()
