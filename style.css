@@ -333,12 +333,24 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .sec-quill .ql-toolbar.ql-snow button:hover .ql-stroke, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-stroke{stroke:var(--gold)}
 .sec-quill .ql-toolbar.ql-snow button:hover .ql-fill, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-fill{fill:var(--gold)}
 .sec-quill .ql-toolbar.ql-snow button:hover, .sec-quill .ql-toolbar.ql-snow button.ql-active{color:var(--gold)}
-.sec-quill .ql-snow .ql-tooltip{background:#141b2e; border:1px solid var(--border2); color:var(--text); box-shadow:0 6px 18px rgba(0,0,0,.4)}
+/* Quill centreert het "link invoegen"-popupje standaard rond de tekstselectie, zonder rekening te
+   houden met de randen van zijn eigen container &mdash; bij een selectie dicht bij de linkerrand
+   van de (smalle) sectie-editor schiet het daardoor gedeeltelijk buiten de modal. left:50% met
+   een transform forceert het popupje om altijd gecentreerd te blijven binnen de editor zelf, wat
+   dit altijd voorkomt, ongeacht waar de selectie precies staat. !important is hier nodig omdat
+   Quill zelf een inline left/top-stijl zet. */
+.sec-quill{position:relative}
+.sec-quill .ql-snow .ql-tooltip{background:#141b2e; border:1px solid var(--border2); color:var(--text); box-shadow:0 6px 18px rgba(0,0,0,.4); left:50% !important; transform:translateX(-50%); max-width:calc(100% - 16px)}
 .sec-quill .ql-snow .ql-tooltip input[type=text]{background:#0c1220; border:1px solid var(--border2); color:var(--text)}
+/* Bewust GEEN vaste kleur (bv. var(--text)) op koppen/citaten: deze rijke tekst wordt zowel op het
+   donkere thema getoond (handleiding, kaart-popup) als binnen het witte "proces-verbaal"-papier
+   van een documentweergave (.pv-doc, zie hierboven &mdash; licht op wit stond er zo goed als
+   onzichtbaar). color:inherit laat elke kop gewoon de tekstkleur van zijn omgeving overnemen,
+   net zoals de gewone paragrafen al deden. */
 .ql-editor.sectie-rijke-tekst{padding:0; color:inherit}
-.ql-editor.sectie-rijke-tekst h2, .ql-editor.sectie-rijke-tekst h3, .ql-editor.sectie-rijke-tekst h4{color:var(--text); margin:12px 0 6px}
+.ql-editor.sectie-rijke-tekst h2, .ql-editor.sectie-rijke-tekst h3, .ql-editor.sectie-rijke-tekst h4{color:inherit; margin:12px 0 6px}
 .ql-editor.sectie-rijke-tekst h2:first-child, .ql-editor.sectie-rijke-tekst h3:first-child, .ql-editor.sectie-rijke-tekst h4:first-child{margin-top:0}
-.ql-editor.sectie-rijke-tekst blockquote{border-left:3px solid var(--gold); padding-left:12px; margin:8px 0; color:var(--muted)}
+.ql-editor.sectie-rijke-tekst blockquote{border-left:3px solid var(--gold); padding-left:12px; margin:8px 0; color:inherit; opacity:.75}
 .ql-editor.sectie-rijke-tekst a{color:var(--gold)}
 .ql-editor.sectie-rijke-tekst img{max-width:100%; border-radius:8px; margin:8px 0}
 .ql-editor.sectie-rijke-tekst ul, .ql-editor.sectie-rijke-tekst ol{margin:6px 0 6px 20px; padding:0}
