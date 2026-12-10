@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r41";
+const APP_BUILD = "2026-12-10-r42";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -1548,7 +1548,10 @@ function sanitizeSectieHtml(html){
   if (typeof DOMPurify === "undefined") return escapeHtml(html);
   return DOMPurify.sanitize(html || "", {
     ALLOWED_TAGS: ["p", "br", "strong", "em", "u", "s", "h2", "h3", "h4", "ul", "ol", "li", "blockquote", "a", "img", "span"],
-    ALLOWED_ATTR: ["href", "target", "rel", "src", "alt", "class"],
+    // "style" staat enkel toegelaten zodat de breedte/hoogte die je via de sleephoek van een
+    // afbeelding instelt (zie de CSS "resize" op .sec-quill img) bewaard blijft &mdash; DOMPurify
+    // weert zelf al gevaarlijke constructies (bv. "javascript:" of "expression()") binnenin style.
+    ALLOWED_ATTR: ["href", "target", "rel", "src", "alt", "class", "style"],
     ALLOWED_URI_REGEXP: SECTIE_HTML_URI_REGEX
   });
 }
@@ -1573,13 +1576,20 @@ function sectieTekstTrim(tekst){
   }
   return String(tekst).trim();
 }
-// Opmaakbalk voor de Quill-editor van een sectie: koppen, vet/cursief/onderlijnd, lijsten, citaat,
-// link, afbeelding. Tabellen zitten er bewust niet bij: Quill ondersteunt dat niet uit zichzelf, en
-// deze app heeft geen bundelaar om een extra tabel-module via npm toe te voegen &mdash; enkel via CDN
-// zou te broos zijn. Ongedaan maken (Ctrl+Z/Ctrl+Y) werkt automatisch via Quill's history-module.
+// Opmaakbalk voor de Quill-editor van een sectie: koppen, vet/cursief/onderlijnd, uitlijning,
+// lijsten, citaat, link, afbeelding. Tabellen zitten er bewust niet bij: Quill ondersteunt dat niet
+// uit zichzelf, en deze app heeft geen bundelaar om een extra tabel-module via npm toe te voegen
+// &mdash; enkel via CDN zou te broos zijn. Ongedaan maken (Ctrl+Z/Ctrl+Y) werkt automatisch via
+// Quill's history-module.
+// De uitlijnknoppen (links/centraal/rechts/uitgevuld) werken op het hele blok (alinea of kop) waar
+// de cursor in staat &mdash; dat geldt dus ook voor een afbeelding die als enige inhoud op haar eigen
+// regel staat: die centreert/verschuift gewoon mee met de uitlijning van die regel, zonder dat
+// daar aparte knoppen voor nodig zijn. Dit is Quill's eigen ingebouwde "align"-opmaak (via de
+// ql-align-*-klassen uit quill.snow.css, dat al globaal ingeladen is), dus geen extra registratie nodig.
 const SECTIE_QUILL_TOOLBAR = [
   [{ header: [2, 3, 4, false] }],
   ["bold", "italic", "underline"],
+  [{ align: [] }],
   [{ list: "ordered" }, { list: "bullet" }],
   ["blockquote", "link", "image"],
   ["clean"]
