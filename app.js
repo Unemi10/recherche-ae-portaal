@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r40";
+const APP_BUILD = "2026-12-10-r41";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -1586,6 +1586,11 @@ const SECTIE_QUILL_TOOLBAR = [
 ];
 // Opent een bestandskiezer, comprimeert de gekozen foto (zelfde functie als de gewone
 // foto-bijlagen) en voegt ze als afbeelding rechtstreeks tussen de tekst in, op de cursorpositie.
+// Bestandstypes die een doorzichtige achtergrond kunnen hebben (PNG/GIF/WEBP, bv. een logo)
+// worden als WEBP gecomprimeerd in plaats van JPEG, zodat die transparantie bewaard blijft &mdash;
+// JPEG kent geen transparantie en zou dit anders altijd met een zwarte achtergrond invullen.
+// Ondersteunt de browser toevallig geen WEBP-encodering, dan valt toDataURL() vanzelf terug op
+// PNG (ook met transparantie, enkel iets groter in bestandsgrootte).
 function kiesEnVoegAfbeeldingToe(quill){
   const input = document.createElement("input");
   input.type = "file";
@@ -1593,7 +1598,9 @@ function kiesEnVoegAfbeeldingToe(quill){
   input.addEventListener("change", () => {
     const file = input.files && input.files[0];
     if (!file) return;
-    comprimeerFoto(file, 900, 0.6).then(dataUrl => {
+    const kanTransparantZijn = /^image\/(png|gif|webp)$/.test(file.type);
+    const formaat = kanTransparantZijn ? "image/webp" : "image/jpeg";
+    comprimeerFoto(file, 900, 0.75, formaat).then(dataUrl => {
       const bereik = quill.getSelection(true) || { index: quill.getLength() };
       quill.insertEmbed(bereik.index, "image", dataUrl, "user");
       quill.setSelection(bereik.index + 1);
@@ -1647,11 +1654,16 @@ function genereerMededelingId(){
   return "md" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 // Leest een gekozen bestand in, tekent het verkleind op een canvas en levert het resultaat als
-// JPEG-base64 op (ruim voldoende leesbaar voor een dossier, maar typisch maar enkele tientallen
-// tot ~150 KB groot, zodat we ruim binnen de gratis Firestore-limieten blijven).
-function comprimeerFoto(file, maxBreedte, kwaliteit){
+// base64 op (ruim voldoende leesbaar voor een dossier, maar typisch maar enkele tientallen tot
+// ~150 KB groot, zodat we ruim binnen de gratis Firestore-limieten blijven). Standaard als
+// JPEG (kleinst, voor de gewone foto-bijlagen, die toch nooit transparantie hebben &mdash; een
+// smartphonefoto bv.), maar optioneel als "image/webp" (behoudt transparantie, met compressie)
+// via het vierde argument &mdash; zie kiesEnVoegAfbeeldingToe hieronder, voor afbeeldingen tussen de
+// tekst die wél een doorzichtige achtergrond kunnen hebben (bv. een logo als PNG).
+function comprimeerFoto(file, maxBreedte, kwaliteit, formaat){
   maxBreedte = maxBreedte || 900;
   kwaliteit = kwaliteit || 0.6;
+  formaat = formaat || "image/jpeg";
   return new Promise((resolve, reject) => {
     if (!file.type || !file.type.startsWith("image/")){ reject(new Error("Geen afbeeldingsbestand.")); return; }
     const reader = new FileReader();
@@ -1666,7 +1678,7 @@ function comprimeerFoto(file, maxBreedte, kwaliteit){
         const canvas = document.createElement("canvas");
         canvas.width = w; canvas.height = h;
         canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL("image/jpeg", kwaliteit));
+        resolve(canvas.toDataURL(formaat, kwaliteit));
       };
       img.src = reader.result;
     };
