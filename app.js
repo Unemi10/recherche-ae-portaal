@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r51";
+const APP_BUILD = "2026-12-10-r52";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -1559,7 +1559,13 @@ function sanitizeSectieHtml(html){
     // "style" staat enkel toegelaten zodat de breedte/hoogte die je via de sleephoek van een
     // afbeelding instelt (zie de CSS "resize" op .sec-quill img) bewaard blijft &mdash; DOMPurify
     // weert zelf al gevaarlijke constructies (bv. "javascript:" of "expression()") binnenin style.
-    ALLOWED_ATTR: ["href", "target", "rel", "src", "alt", "class", "style"],
+    // "width" staat ERNAAST toegelaten (als gewoon HTML-attribuut, niet enkel als style): Quill's
+    // eigen Image-opmaak herkent bij het terug inlezen van HTML (dangerouslyPasteHTML, zie
+    // wireSectieQuillEditor) enkel dit attribuut, geen inline style — zonder dit attribuut in de
+    // toegelaten lijst zou DOMPurify het hier alweer wegfilteren vóór Quill het ooit te zien krijgt,
+    // en zou een versleepte afbeelding bij het heropenen van de editor terugspringen naar haar
+    // oorspronkelijke grootte (ook al bleef de style-breedte wél correct in de leesweergave).
+    ALLOWED_ATTR: ["href", "target", "rel", "src", "alt", "class", "style", "width"],
     ALLOWED_URI_REGEXP: SECTIE_HTML_URI_REGEX
   });
 }
@@ -1703,15 +1709,24 @@ function maakAfbeeldingResizebaar(quill, onChange){
     e.stopPropagation();
     const startX = e.clientX;
     const startBreedte = actief.getBoundingClientRect().width;
+    let laatsteBreedte = Math.round(startBreedte);
     function onMove(ev){
-      const nieuweBreedte = Math.max(40, Math.round(startBreedte + (ev.clientX - startX)));
-      actief.style.width = nieuweBreedte + "px";
+      laatsteBreedte = Math.max(40, Math.round(startBreedte + (ev.clientX - startX)));
+      actief.style.width = laatsteBreedte + "px";
       actief.style.height = "auto";
       positioneerHandle();
     }
     function onUp(){
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
+      // Naast de inline style (die enkel de live-weergave stuurt) ook het echte HTML-attribuut
+      // "width" zetten: Quill's eigen ingebouwde Image-opmaak herkent bij het inlezen van HTML
+      // (quill.clipboard.dangerouslyPasteHTML, zie wireSectieQuillEditor) ENKEL de attributen
+      // alt/height/width, geen inline CSS-style. Zonder dit attribuut werd de versleepte breedte dus
+      // stilzwijgend genegeerd zodra de sectie opnieuw ingeladen werd om te bewerken — de afbeelding
+      // sprong dan terug naar haar oorspronkelijke grootte, ook al stond de juiste breedte wél nog
+      // steeds (als style) in de opgeslagen HTML en dus correct in de (niet-Quill) leesweergave.
+      actief.setAttribute("width", laatsteBreedte);
       // Tijdelijk de selectie-klasse weghalen zodat die niet mee in de opgeslagen HTML terechtkomt
       // (de klasse dient enkel om het gouden kadertje te tonen zolang de afbeelding geselecteerd is).
       actief.classList.remove("sectie-img-actief");
