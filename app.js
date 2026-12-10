@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r47";
+const APP_BUILD = "2026-12-10-r48";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -2026,7 +2026,13 @@ function openFotoLightbox(dataUrl){
 // om te verwijderen) plus een "+"-knop om een nieuwe foto te kiezen, comprimeren en uploaden.
 // "idsRef" is de array die in de form-state hoort (bv. state.secties[i].fotos) &mdash; wordt in
 // place aangepast zodat de bestaande save-logica er niets van hoeft te weten.
-function maakFotoWidget(container, idsRef, session){
+// onChange (optioneel, 4e argument) wordt aangeroepen telkens idsRef effectief wijzigt (foto
+// toegevoegd of verwijderd) &mdash; enkel nodig voor aanroepers die zelf ook iets anders moeten
+// bijwerken zodra de foto's veranderen (bv. de live "Voorbeeld"-kolom en autosave in
+// openHandleidingEditForm); overal elders blijft dit gewoon weg (idsRef wordt toch al rechtstreeks
+// als array-referentie gedeeld met de aanroeper, dus die ziet de wijziging sowieso bij de
+// eerstvolgende render_()/opslaan).
+function maakFotoWidget(container, idsRef, session, onChange){
   function tekenen(){
     container.innerHTML = "";
     idsRef.forEach((id, i) => {
@@ -2036,7 +2042,7 @@ function maakFotoWidget(container, idsRef, session){
       thumb.style.backgroundSize = "cover";
       thumb.style.backgroundPosition = "center";
       laadFoto(id, (dataUrl) => { thumb.style.backgroundImage = `url(${dataUrl})`; });
-      thumb.addEventListener("click", () => { pendingVerwijderdeFotoIds.push(id); idsRef.splice(i, 1); tekenen(); });
+      thumb.addEventListener("click", () => { pendingVerwijderdeFotoIds.push(id); idsRef.splice(i, 1); tekenen(); if (onChange) onChange(); });
       container.appendChild(thumb);
     });
     const addBtn = document.createElement("div");
@@ -2050,7 +2056,7 @@ function maakFotoWidget(container, idsRef, session){
         const file = input.files[0];
         if (!file) return;
         addBtn.textContent = "…";
-        uploadFoto(file, session).then(id => { idsRef.push(id); tekenen(); }).catch(err => {
+        uploadFoto(file, session).then(id => { idsRef.push(id); tekenen(); if (onChange) onChange(); }).catch(err => {
           console.error("Foto uploaden mislukt:", err);
           alert("Foto uploaden mislukt. Controleer je internetverbinding en probeer opnieuw.");
           addBtn.textContent = "+";
@@ -4537,15 +4543,60 @@ function openHandleidingEditForm(rubriek, session){
   pendingVerwijderdeFotoIds = [];
   const bestaande = (db.opleidingHandleidingen[rubriek.key] || {}).secties || [];
   const state = {
-    // "open" is pure, niet-opgeslagen UI-state (zie save-handler onderaan, die enkel kop/tekst/
-    // fotos uit elke sectie leest): bij meerdere bestaande secties staat enkel de eerste open, zodat
-    // een lange handleiding (bv. 15 hoofdstukken) niet in één keer volledig uitgeklapt verschijnt.
+    // "open" is pure, niet-opgeslagen UI-state (zie save-handler/opslagPayload onderaan, die enkel
+    // kop/tekst/fotos uit elke sectie leest): bij meerdere bestaande secties staat enkel de eerste
+    // open, zodat een lange handleiding (bv. 15 hoofdstukken) niet in één keer volledig uitgeklapt
+    // verschijnt.
     secties: bestaande.length
       ? bestaande.map((s, i) => ({ kop: s.kop || "", tekst: s.tekst || "", fotos: (s.fotos || []).slice(), open: bestaande.length === 1 || i === 0 }))
-      : [{ kop: "", tekst: "", fotos: [], open: true }]
+      : [{ kop: "", tekst: "", fotos: [], open: true }],
+    // Eveneens pure UI-state (niet opgeslagen): welke kolom zichtbaar is op een smal scherm, waar
+    // de twee kolommen niet naast elkaar passen (zie .handleiding-editor-layout in style.css).
+    modus: "bewerken"
   };
   openModal(`<div id="handleidingFormBody"></div>`, true);
   const modalBody = document.getElementById("handleidingFormBody");
+
+  // Bouwt enkel de payload die ook effectief opgeslagen wordt (zelfde filter/opbouw als de
+  // Opslaan-knop hieronder) &mdash; gedeeld tussen de echte save-handler en de stille autosave.
+  function opslagSecties(){
+    return state.secties.map(s => ({ kop: s.kop.trim(), tekst: sectieTekstTrim(s.tekst), fotos: s.fotos || [] })).filter(s => s.kop || s.tekst || s.fotos.length);
+  }
+
+  // Stille autosave: schrijft de huidige stand weg zonder de modal te sluiten of de volledige
+  // pagina te her-renderen (dat zou de live Quill-editors vernietigen tijdens het typen). Gedebounced
+  // zodat niet elke toetsaanslag meteen een save-transactie triggert.
+  let autosaveTimer = null;
+  function planAutosave(){
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(() => {
+      db.opleidingHandleidingen[rubriek.key] = { secties: opslagSecties() };
+      flushPendingVerwijderdeFotoIds();
+      DB.save(db);
+    }, 1200);
+  }
+
+  // Werkt enkel de "Voorbeeld"-kolom bij (zelfde opbouw als de echte, read-only handleidingweergave
+  // &mdash; zie db.opleidingHandleidingen-render bij de "handleiding"-subtab), zonder render_() (en
+  // dus zonder de bewerk-kolom/Quill-editors) aan te raken.
+  function renderVoorbeeld(){
+    const voorbeeldWrap = modalBody.querySelector("#handleidingVoorbeeld");
+    if (!voorbeeldWrap) return;
+    const secties = opslagSecties();
+    voorbeeldWrap.innerHTML = secties.length ? secties.map(s => `
+      <div class="handleiding-sectie">
+        ${s.kop ? `<div class="handleiding-sectie-kop">${escapeHtml(s.kop)}</div>` : ""}
+        <div class="verslag-tekst">${renderSectieTekst(s.tekst)}</div>
+        ${fotosGalerijHtml(s.fotos, "margin-top:14px")}
+      </div>
+    `).join("") : `<div class="muted" style="font-size:13px">Nog geen handleiding ingevuld.</div>`;
+    wireFotosGalerij(voorbeeldWrap);
+  }
+
+  function wijzigingVerwerkt(){
+    renderVoorbeeld();
+    planAutosave();
+  }
 
   function render_(){
     const sectiesHtml = state.secties.map((s, i) => `
@@ -4570,23 +4621,38 @@ function openHandleidingEditForm(rubriek, session){
     `).join("");
     modalBody.innerHTML = `
       <div class="modal-head"><h2>Handleiding bewerken &mdash; ${escapeHtml(rubriek.titel)}</h2><button class="modal-close" id="mClose">&times;</button></div>
-      ${state.secties.length > 1 ? `
-      <div class="row" style="margin-bottom:10px">
-        <div></div>
-        <div style="display:flex;gap:8px">
-          <button type="button" class="btn btn-ghost btn-sm" id="allesOpenBtn">Alles openen</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="allesDichtBtn">Alles sluiten</button>
+      <div class="handleiding-editor-toggle">
+        <button type="button" class="btn btn-ghost btn-sm${state.modus === "bewerken" ? " is-actief" : ""}" id="modusBewerkenBtn">Bewerken</button>
+        <button type="button" class="btn btn-ghost btn-sm${state.modus === "voorbeeld" ? " is-actief" : ""}" id="modusVoorbeeldBtn">Voorbeeld</button>
+      </div>
+      <div class="handleiding-editor-layout handleiding-editor-toon-${state.modus}">
+        <div class="handleiding-editor-col-bewerken">
+          ${state.secties.length > 1 ? `
+          <div class="row" style="margin-bottom:10px">
+            <div></div>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="btn btn-ghost btn-sm" id="allesOpenBtn">Alles openen</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="allesDichtBtn">Alles sluiten</button>
+            </div>
+          </div>` : ""}
+          <div id="sectiesWrap">${sectiesHtml}</div>
+          <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
+          <button class="btn btn-gold" id="saveHandleiding" style="width:100%;justify-content:center">Opslaan</button>
         </div>
-      </div>` : ""}
-      <div id="sectiesWrap">${sectiesHtml}</div>
-      <button class="btn btn-ghost btn-sm" id="addSecBtn" style="margin:8px 0 18px">+ Sectie toevoegen</button>
-      <button class="btn btn-gold" id="saveHandleiding" style="width:100%;justify-content:center">Opslaan</button>
+        <div class="handleiding-editor-col-voorbeeld">
+          <div class="hint" style="text-transform:uppercase;font-weight:700;margin-bottom:10px">Voorbeeld</div>
+          <div id="handleidingVoorbeeld"></div>
+        </div>
+      </div>
     `;
     wireEvents();
+    renderVoorbeeld();
   }
 
   function wireEvents(){
     modalBody.querySelector("#mClose").addEventListener("click", closeModal);
+    modalBody.querySelector("#modusBewerkenBtn").addEventListener("click", () => { state.modus = "bewerken"; render_(); });
+    modalBody.querySelector("#modusVoorbeeldBtn").addEventListener("click", () => { state.modus = "voorbeeld"; render_(); });
     modalBody.querySelectorAll(".sec-header").forEach(h => h.addEventListener("click", () => {
       const i = +h.dataset.i;
       const wasOpen = state.secties[i].open;
@@ -4612,22 +4678,22 @@ function openHandleidingEditForm(rubriek, session){
       [state.secties[i + 1], state.secties[i]] = [state.secties[i], state.secties[i + 1]];
       render_();
     }));
-    modalBody.querySelectorAll(".sec-kop").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].kop = e.target.value; }));
+    modalBody.querySelectorAll(".sec-kop").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].kop = e.target.value; wijzigingVerwerkt(); }));
     const quillWrap = modalBody.querySelector(".sec-quill");
     if (quillWrap){
       const qi = +quillWrap.dataset.i;
-      const gewired = wireSectieQuillEditor(quillWrap, state.secties[qi].tekst, (html) => { state.secties[qi].tekst = html; });
+      const gewired = wireSectieQuillEditor(quillWrap, state.secties[qi].tekst, (html) => { state.secties[qi].tekst = html; wijzigingVerwerkt(); });
       if (!gewired){
         quillWrap.style.display = "none";
         const fallback = modalBody.querySelector(".sec-tekst-fallback");
         if (fallback){
           fallback.style.display = "";
-          fallback.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].tekst = e.target.value; });
+          fallback.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].tekst = e.target.value; wijzigingVerwerkt(); });
           wireOpmaakToolbars(modalBody, ".sec-tekst-fallback");
         }
       }
     }
-    modalBody.querySelectorAll(".sec-fotos-wrap").forEach(wrap => maakFotoWidget(wrap, state.secties[+wrap.dataset.i].fotos, session));
+    modalBody.querySelectorAll(".sec-fotos-wrap").forEach(wrap => maakFotoWidget(wrap, state.secties[+wrap.dataset.i].fotos, session, wijzigingVerwerkt));
     modalBody.querySelectorAll(".loc-remove").forEach(btn => btn.addEventListener("click", (e) => { e.stopPropagation(); state.secties.splice(+btn.dataset.i, 1); render_(); }));
     modalBody.querySelector("#addSecBtn").addEventListener("click", () => {
       state.secties.forEach(s => s.open = false);
@@ -4635,8 +4701,8 @@ function openHandleidingEditForm(rubriek, session){
       render_();
     });
     modalBody.querySelector("#saveHandleiding").addEventListener("click", () => {
-      const secties = state.secties.map(s => ({ kop: s.kop.trim(), tekst: sectieTekstTrim(s.tekst), fotos: s.fotos || [] })).filter(s => s.kop || s.tekst || s.fotos.length);
-      db.opleidingHandleidingen[rubriek.key] = { secties };
+      clearTimeout(autosaveTimer);
+      db.opleidingHandleidingen[rubriek.key] = { secties: opslagSecties() };
       flushPendingVerwijderdeFotoIds();
       closeModal();
       DB.save(db);
