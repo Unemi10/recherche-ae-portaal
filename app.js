@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r42";
+const APP_BUILD = "2026-12-10-r44";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -961,7 +961,7 @@ function aanvullingenSectieHtml(doc, session, dossierEenheid){
             <span class="aanv-del" data-id="${a.id}" style="font-size:11px;color:var(--red);cursor:pointer;font-weight:600">Verwijderen</span>
           </div>` : ""}
         </div>
-        <div class="verslag-tekst">${renderOpgemaakteTekst(a.tekst)}</div>
+        <div class="verslag-tekst">${renderSectieTekst(a.tekst)}</div>
         ${fotosGalerijHtml(a.foto_s, "margin-top:10px")}
       </div>`).join("")}
   `;
@@ -1618,6 +1618,68 @@ function kiesEnVoegAfbeeldingToe(quill){
   });
   input.click();
 }
+// Geeft een afbeelding binnen een Quill-editor een eigen slepbaar hoekje om haar grootte aan te
+// passen: de browser-eigen CSS "resize"-eigenschap bleek in de praktijk geen (bruikbaar)
+// sleephoekje te tonen op een <img> binnen een contenteditable-regio, dus dit bouwt dat zelf na met
+// een klein overlay-bolletje. Het bolletje wordt NAAST de afbeelding geplaatst (als broer/zus in
+// .ql-container, niet in de contenteditable .ql-editor zelf) zodat het nooit per ongeluk mee
+// opgeslagen tekstinhoud wordt, en automatisch mee verdwijnt zodra de editor zelf uit de DOM
+// gehaald wordt (bv. bij het sluiten van de modal of een nieuwe render_()) &mdash; er is dus niets
+// om zelf op te ruimen. Roept onChange(html) aan het einde van een sleepbeweging op, zodat de
+// nieuwe breedte (die als inline style op de afbeelding staat, en dus mee gesaneerd/opgeslagen
+// wordt via de bestaande "style"-uitzondering in sanitizeSectieHtml) ook effectief bewaard wordt
+// &mdash; zonder dit zou Quill's eigen "text-change"-event niet vanzelf afgaan, want de aanpassing
+// gebeurt rechtstreeks op de DOM, niet via Quill's eigen API.
+function maakAfbeeldingResizebaar(quill, onChange){
+  let actief = null;
+  let handle = null;
+  function verwijderHandle(){
+    if (handle){ handle.remove(); handle = null; }
+    if (actief){ actief.classList.remove("sectie-img-actief"); actief = null; }
+  }
+  function positioneerHandle(){
+    if (!actief || !handle || !document.contains(actief)) return verwijderHandle();
+    handle.style.left = (actief.offsetLeft + actief.offsetWidth - 7) + "px";
+    handle.style.top = (actief.offsetTop + actief.offsetHeight - 7) + "px";
+  }
+  function toonHandle(img){
+    verwijderHandle();
+    actief = img;
+    actief.classList.add("sectie-img-actief");
+    handle = document.createElement("span");
+    handle.className = "sectie-img-resize-handle";
+    handle.setAttribute("contenteditable", "false");
+    quill.container.appendChild(handle);
+    positioneerHandle();
+    handle.addEventListener("mousedown", startSlepen);
+  }
+  function startSlepen(e){
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startBreedte = actief.getBoundingClientRect().width;
+    function onMove(ev){
+      const nieuweBreedte = Math.max(40, Math.round(startBreedte + (ev.clientX - startX)));
+      actief.style.width = nieuweBreedte + "px";
+      actief.style.height = "auto";
+      positioneerHandle();
+    }
+    function onUp(){
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      // Tijdelijk de selectie-klasse weghalen zodat die niet mee in de opgeslagen HTML terechtkomt
+      // (de klasse dient enkel om het gouden kadertje te tonen zolang de afbeelding geselecteerd is).
+      actief.classList.remove("sectie-img-actief");
+      onChange(quill.root.innerHTML);
+      actief.classList.add("sectie-img-actief");
+    }
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }
+  quill.root.addEventListener("click", (e) => {
+    if (e.target.tagName === "IMG") toonHandle(e.target); else verwijderHandle();
+  });
+}
 // Zet (indien beschikbaar) een Quill-editor op de meegegeven container, vooringevuld met de huidige
 // sectie-tekst (oude platte-tekst-met-markup wordt hierbij automatisch omgezet naar HTML via de
 // bestaande renderOpgemaakteTekst-parser, zodat niets verloren gaat). Roept bij elke wijziging
@@ -1630,7 +1692,34 @@ function wireSectieQuillEditor(container, tekst, onChange){
   if (seedHtml) quill.clipboard.dangerouslyPasteHTML(seedHtml);
   quill.getModule("toolbar").addHandler("image", () => kiesEnVoegAfbeeldingToe(quill));
   quill.on("text-change", () => onChange(quill.root.innerHTML));
+  maakAfbeeldingResizebaar(quill, onChange);
   return true;
+}
+// Zelfde Quill-editor, maar dan voor een gewoon, enkelvoudig tekstveld (bio, samenvatting,
+// signalement, notities, bevindingen, reden, ...) in plaats van een herhaalbare sectie. In
+// tegenstelling tot de secties-formulieren (die hun eigen state bijhouden en bij elke wijziging
+// volledig herrenderen) lezen deze formulieren hun tekstveld vaak gewoon rechtstreeks uit via
+// textarea.value op het moment van opslaan, of houden ze via een eigen "input"-listener hun state
+// bij. Om dat overal te laten blijven werken zonder elk van die formulieren zelf aan te passen,
+// blijft de oorspronkelijke (verborgen) textarea gewoon bestaan: bij elke wijziging in Quill wordt
+// haar .value bijgewerkt EN een "input"-event erop gestuurd, zodat zowel het rechtstreeks
+// uitlezen bij opslaan als een bestaande "input"-listener precies blijven werken als voorheen.
+// Valt terug op de textarea zelf (met de oude opmaakbalk) als Quill niet beschikbaar is.
+function wireVeldQuillEditor(container, quillSelector, textareaSelector){
+  const wrap = container.querySelector(quillSelector);
+  const textarea = container.querySelector(textareaSelector);
+  if (!wrap || !textarea) return false;
+  const gewired = wireSectieQuillEditor(wrap, textarea.value, (html) => {
+    textarea.value = html;
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  if (gewired){
+    textarea.style.display = "none";
+  } else {
+    wrap.style.display = "none";
+    maakOpmaakToolbar(textarea);
+  }
+  return gewired;
 }
 
 // ============================================================
@@ -1998,7 +2087,7 @@ function openSpecialisatiesBeheerForm(session){
           </div>
         `).join("") : `<div class="muted" style="font-size:13px">Nog geen specialisaties aangemaakt.</div>`}
       </div>
-      <div class="field"><label>Nieuwe specialisatie</label><input id="fNieuweSpec" placeholder="Bv. Digitale recherche"></div>
+      <div class="field"><label>Nieuwe specialisatie</label><input id="fNieuweSpec"></div>
       <div style="display:flex;gap:10px"><button class="btn btn-gold" id="addSpecBtn">Toevoegen</button></div>
     `, true);
     document.getElementById("mClose").addEventListener("click", closeModal);
@@ -2210,7 +2299,7 @@ function openNieuweOpleidingForm(groep){
   const specBeheerLabel = "Specialisaties beheren";
   openModal(`
     <div class="modal-head"><h2>Nieuwe opleiding</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div class="field"><label>Titel</label><input id="fTitel" placeholder="Bv. Opleiding ondervraging minderjarigen"></div>
+    <div class="field"><label>Titel</label><input id="fTitel"></div>
     <div class="field">
       <label>Onderdelen</label>
       <label style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fExamen" checked> Theoretisch examen (meerkeuzevragen, zelf in te vullen na aanmaken)</label>
@@ -3658,7 +3747,7 @@ function openLedenProfiel(m, session){
     <div class="hint" style="margin-bottom:8px">Persoonlijke gegevens</div>
     <div class="card" style="margin-bottom:16px">
       ${liveM.verjaardag ? `<div style="margin-bottom:${liveM.bio ? "10px" : "0"}"><div class="muted" style="font-size:11px">Verjaardag</div><div style="font-weight:700">${verjaardagWeergave(liveM.verjaardag)}</div></div>` : ""}
-      ${liveM.bio ? `<div class="verslag-tekst">${renderOpgemaakteTekst(liveM.bio)}</div>` : ""}
+      ${liveM.bio ? `<div class="verslag-tekst">${renderSectieTekst(liveM.bio)}</div>` : ""}
     </div>` : ""}
   `, true, { geenWijzigingen: true });
   wireAvatars(document.getElementById("modal-root"));
@@ -3676,7 +3765,10 @@ function openLedenProfielBewerken(m, session){
     <div class="modal-head"><h2>Profiel bewerken</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="field"><label>Profielfoto</label><div id="profielFotoWrap"></div></div>
     <div class="field"><label>Verjaardag (optioneel)</label><input class="mono" id="fVerjaardag" value="${state.verjaardag}" placeholder="DD/MM" maxlength="5"></div>
-    <div class="field"><label>Korte bio / voorstelling (optioneel)</label><textarea id="fBio" rows="4" style="resize:vertical">${state.bio}</textarea></div>
+    <div class="field"><label>Korte bio / voorstelling (optioneel)</label>
+      <div class="quill-fBio"></div>
+      <textarea id="fBio" rows="4" style="resize:vertical">${state.bio}</textarea>
+    </div>
     <button class="btn btn-gold" id="saveProfiel" style="width:100%;justify-content:center;margin-top:10px">Opslaan</button>
   `, true);
   document.getElementById("mClose").addEventListener("click", closeModal);
@@ -3688,7 +3780,7 @@ function openLedenProfielBewerken(m, session){
     state.verjaardag = e.target.value;
   });
   document.getElementById("fBio").addEventListener("input", (e) => { state.bio = e.target.value; });
-  wireOpmaakToolbars(document.getElementById("modal-root"), "#fBio");
+  wireVeldQuillEditor(document.getElementById("modal-root"), ".quill-fBio", "#fBio");
   document.getElementById("saveProfiel").addEventListener("click", () => {
     if (state.verjaardag && !/^([0-2]\d|3[01])\/(0\d|1[0-2])$/.test(state.verjaardag)){
       alert("De verjaardag is niet geldig (DD/MM).");
@@ -3697,7 +3789,7 @@ function openLedenProfielBewerken(m, session){
     const liveMember = vindLeefMember(memberId);
     if (!liveMember){ alert("Dit lid bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
     liveMember.profielFoto = state.profielFoto;
-    liveMember.bio = state.bio.trim();
+    liveMember.bio = sectieTekstTrim(state.bio);
     liveMember.verjaardag = state.verjaardag.trim();
     logActiviteit(session, session.id === memberId ? "Eigen profiel bijgewerkt" : `Profiel bijgewerkt: "${liveMember.naam}"`);
     flushPendingVerwijderdeFotoIds();
@@ -3862,7 +3954,7 @@ function renderAgenda(session){
           <span class="muted" style="font-size:12px">${datumTijdHtml({ datum: item.datum, tijd: item.tijd })}</span>
         </div>
         <div style="font-weight:700">${escapeHtml(item.titel)}</div>
-        ${item.omschrijving ? `<div class="muted verslag-tekst" style="margin-top:6px;font-size:13px">${renderOpgemaakteTekst(item.omschrijving)}</div>` : ""}
+        ${item.omschrijving ? `<div class="muted verslag-tekst" style="margin-top:6px;font-size:13px">${renderSectieTekst(item.omschrijving)}</div>` : ""}
         <div class="hint" style="margin-top:8px">${item.organisator ? "Organisator: " + item.organisator : ""}${dossierObj ? (item.organisator ? " &middot; " : "") + "Dossier: " + dossierObj.naam : ""}</div>
         ${voorsteldoorHtml}
         ${aanwezigheidHtml}
@@ -4024,7 +4116,10 @@ function openAgendaForm(item){
       <div class="field"><label>Datum</label><input class="mono" id="fDatum" value="${obj.datum}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
       <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${obj.tijd}" placeholder="UU:MM" maxlength="5"></div>
     </div>
-    <div class="field"><label>Omschrijving (optioneel)</label><textarea id="fOmschrijving" rows="4" style="resize:vertical">${escapeHtml(obj.omschrijving)}</textarea></div>
+    <div class="field"><label>Omschrijving (optioneel)</label>
+      <div class="quill-fOmschrijving"></div>
+      <textarea id="fOmschrijving" rows="4" style="resize:vertical">${escapeHtml(obj.omschrijving)}</textarea>
+    </div>
     <div class="field"><label>Organisator (optioneel)</label><input id="fOrganisator" value="${obj.organisator}"></div>
     <div class="field"><label>Gekoppeld dossier (optioneel)</label>
       <select id="fDossier">
@@ -4040,7 +4135,7 @@ function openAgendaForm(item){
   document.getElementById("mClose").addEventListener("click", closeModal);
   document.getElementById("fDatum").addEventListener("input", (e) => { e.target.value = fmtDateInput(e.target.value); markeerVeldGeldigheid(e.target, e.target.value, datumIsGeldig); });
   document.getElementById("fTijd").addEventListener("input", (e) => { e.target.value = fmtTimeInput(e.target.value); markeerVeldGeldigheid(e.target, e.target.value, tijdIsGeldig); });
-  maakOpmaakToolbar(document.getElementById("fOmschrijving"));
+  wireVeldQuillEditor(document.getElementById("modal-root"), ".quill-fOmschrijving", "#fOmschrijving");
   document.getElementById("saveAgenda").addEventListener("click", () => {
     const titel = document.getElementById("fTitel").value.trim();
     if (!titel){ alert("Vul een titel in."); return; }
@@ -4049,7 +4144,7 @@ function openAgendaForm(item){
     const tijd = document.getElementById("fTijd").value.trim();
     if (!datumIsGeldig(datum)){ alert("De datum is niet geldig (DD/MM/JJJJ)."); return; }
     if (!tijdIsGeldig(tijd)){ alert("Het tijdstip is niet geldig (UU:MM)."); return; }
-    const omschrijving = document.getElementById("fOmschrijving").value.trim();
+    const omschrijving = sectieTekstTrim(document.getElementById("fOmschrijving").value);
     const organisator = document.getElementById("fOrganisator").value.trim();
     const dossierId = document.getElementById("fDossier").value || null;
     const scope = document.getElementById("fScope").value;
@@ -4115,7 +4210,7 @@ function mededelingRowHtml(item, session){
       </div>
       ${canBeheer ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm edit-mededeling-btn">Bewerken</button><button class="btn btn-ghost btn-sm delete-mededeling-btn">Verwijderen</button></div>` : ""}
     </div>
-    ${item.tekst ? `<div class="muted verslag-tekst" style="margin-top:10px;font-size:13px">${renderOpgemaakteTekst(item.tekst)}</div>` : ""}
+    ${item.tekst ? `<div class="muted verslag-tekst" style="margin-top:10px;font-size:13px">${renderSectieTekst(item.tekst)}</div>` : ""}
     ${gekoppeld ? `<div style="margin-top:10px"><button class="btn btn-ghost btn-sm open-agendapunt-btn">Bekijk agendapunt: ${escapeHtml(gekoppeld.titel)} &rarr;</button></div>` : ""}
   </div>`);
   const editBtn = row.querySelector(".edit-mededeling-btn");
@@ -4154,7 +4249,10 @@ function openMededelingForm(item){
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Mededeling plaatsen" : "Mededeling bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
     <div class="field"><label>Titel</label><input id="fMedTitel" value="${escapeHtml(obj.titel)}"></div>
-    <div class="field"><label>Tekst</label><textarea id="fMedTekst" rows="5" style="resize:vertical">${escapeHtml(obj.tekst)}</textarea></div>
+    <div class="field"><label>Tekst</label>
+      <div class="quill-fMedTekst"></div>
+      <textarea id="fMedTekst" rows="5" style="resize:vertical">${escapeHtml(obj.tekst)}</textarea>
+    </div>
     <div class="field"><label>Zichtbaar voor</label>
       <select id="fMedScope">${AGENDA_SCOPE_OPTIES.map(o => `<option value="${o.key}" ${(obj.scope || "recherche") === o.key ? "selected" : ""}>${o.label}</option>`).join("")}</select>
     </div>
@@ -4170,11 +4268,11 @@ function openMededelingForm(item){
     </div>
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
-  maakOpmaakToolbar(document.getElementById("fMedTekst"));
+  wireVeldQuillEditor(document.getElementById("modal-root"), ".quill-fMedTekst", "#fMedTekst");
   document.getElementById("saveMededeling").addEventListener("click", () => {
     const titel = document.getElementById("fMedTitel").value.trim();
     if (!titel){ alert("Vul een titel in."); return; }
-    const tekst = document.getElementById("fMedTekst").value.trim();
+    const tekst = sectieTekstTrim(document.getElementById("fMedTekst").value);
     const scope = document.getElementById("fMedScope").value;
     const gekoppeldAgendaId = document.getElementById("fMedAgenda").value || null;
     if (isNew){
@@ -4311,7 +4409,7 @@ function openHandleidingEditForm(rubriek, session){
           ${state.secties.length > 1 ? `<span class="loc-remove" data-i="${i}" style="color:var(--red);font-size:12px;cursor:pointer;font-weight:600">Verwijderen</span>` : ""}
         </div>
         ${s.open ? `
-        <div class="field"><label>Titel (optioneel)</label><input class="sec-kop" data-i="${i}" value="${escapeHtml(s.kop)}" placeholder="Bv. Inleiding, Stap 1, Aandachtspunten&hellip;"></div>
+        <div class="field"><label>Titel (optioneel)</label><input class="sec-kop" data-i="${i}" value="${escapeHtml(s.kop)}"></div>
         <div class="field"><label>Tekst</label>
           <div class="sec-quill" data-i="${i}"></div>
           <textarea class="sec-tekst sec-tekst-fallback" data-i="${i}" rows="6" style="resize:vertical;display:none">${escapeHtml(s.tekst)}</textarea>
@@ -5888,7 +5986,7 @@ function dossierKaartTab(d, session){
       return doc.locaties.filter(l => l.postcode === pc).map(l => `
         <div style="margin-bottom:10px">
           <div class="muted" style="font-size:11px;margin-bottom:3px">${l.datum || ""} ${l.tijd || ""}</div>
-          <div class="verslag-tekst">${renderOpgemaakteTekst(l.tekst) || `<span class="muted">Geen tekst ingevuld.</span>`}</div>
+          <div class="verslag-tekst">${renderSectieTekst(l.tekst) || `<span class="muted">Geen tekst ingevuld.</span>`}</div>
           ${fotosGalerijHtml(l.foto_s, "")}
         </div>`).join("");
     }
@@ -5904,7 +6002,7 @@ function dossierKaartTab(d, session){
       const rowsHtml = (doc.rows || []).filter(r => r.label || r.waarde).map(r => `<div style="font-size:13px;margin-bottom:2px"><strong>${escapeHtml(r.label)}</strong>${r.label && r.waarde ? " &mdash; " : ""}${escapeHtml(r.waarde)}</div>`).join("");
       return `
         <div style="margin-bottom:10px">
-          <div class="verslag-tekst">${renderOpgemaakteTekst(doc.bevindingen) || `<span class="muted">Geen bevindingen ingevuld.</span>`}</div>
+          <div class="verslag-tekst">${renderSectieTekst(doc.bevindingen) || `<span class="muted">Geen bevindingen ingevuld.</span>`}</div>
           ${fotosGalerijHtml(doc.foto_s, "")}
           ${rowsHtml ? `<div style="margin-top:8px">${rowsHtml}</div>` : ""}
         </div>`;
@@ -5913,7 +6011,7 @@ function dossierKaartTab(d, session){
       const rowsHtml = (doc.rows || []).filter(r => r.label || r.waarde).map(r => `<div style="font-size:13px;margin-bottom:2px"><strong>${escapeHtml(r.label)}</strong>${r.label && r.waarde ? " &mdash; " : ""}${escapeHtml(r.waarde)}</div>`).join("");
       return `
         <div style="margin-bottom:10px">
-          ${doc.reden ? `<div class="verslag-tekst">${renderOpgemaakteTekst(doc.reden)}</div>` : ""}
+          ${doc.reden ? `<div class="verslag-tekst">${renderSectieTekst(doc.reden)}</div>` : ""}
           ${rowsHtml ? `<div style="margin-top:8px">${rowsHtml}</div>` : ""}
         </div>`;
     }
@@ -6065,7 +6163,7 @@ function dossierOverzichtTijdlijn(d, session){
       <div><div class="hint" style="text-transform:uppercase;font-weight:700">Verantwoordelijke</div><div style="margin-top:4px">${d.verantwoordelijke}</div></div>
       <div><div class="hint" style="text-transform:uppercase;font-weight:700">Datum geopend</div><div style="margin-top:4px">${d.datumGeopend}</div></div>
     </div>
-    <div class="card" style="margin-bottom:20px"><div class="section-title">Samenvatting</div><div class="muted verslag-tekst">${renderOpgemaakteTekst(d.samenvatting)}</div></div>
+    <div class="card" style="margin-bottom:20px"><div class="section-title">Samenvatting</div><div class="muted verslag-tekst">${renderSectieTekst(d.samenvatting)}</div></div>
     <div id="actiesEmbed"></div>
     <div style="display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap">
       <div style="flex:2;min-width:300px">
@@ -6235,7 +6333,10 @@ function openOverzichtForm(d){
     </div>
     <div class="field"><label>Verantwoordelijke</label><input id="fVerantw" value="${obj.verantwoordelijke}"></div>
     <div class="field"><label>Datum geopend</label><input class="mono" id="fDatum" value="${obj.datumGeopend}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
-    <div class="field"><label>Samenvatting</label><textarea id="fSamenv" rows="4" style="resize:vertical">${obj.samenvatting}</textarea></div>
+    <div class="field"><label>Samenvatting</label>
+      <div class="quill-fSamenv"></div>
+      <textarea id="fSamenv" rows="4" style="resize:vertical">${obj.samenvatting}</textarea>
+    </div>
     <div class="field">
       <label style="font-size:13px;font-weight:400;text-transform:none;letter-spacing:0"><input type="checkbox" id="fOpsporing" ${obj.opsporing ? "checked" : ""}> Actieve opsporing &mdash; dossier krijgt een OPSPORING-badge en staat bovenaan de lijst</label>
     </div>
@@ -6246,7 +6347,7 @@ function openOverzichtForm(d){
   `);
   document.getElementById("mClose").addEventListener("click", closeModal);
   document.getElementById("fDatum").addEventListener("input", (e) => { e.target.value = fmtDateInput(e.target.value); markeerVeldGeldigheid(e.target, e.target.value, datumIsGeldig); });
-  maakOpmaakToolbar(document.getElementById("fSamenv"));
+  wireVeldQuillEditor(document.getElementById("modal-root"), ".quill-fSamenv", "#fSamenv");
   document.getElementById("saveOverzicht").addEventListener("click", () => {
     const naam = document.getElementById("fNaam").value.trim();
     if (!naam){ alert("Vul een naam in."); return; }
@@ -6254,7 +6355,7 @@ function openOverzichtForm(d){
     const status = document.getElementById("fStatus").value;
     const verantwoordelijke = document.getElementById("fVerantw").value.trim();
     const datumGeopend = document.getElementById("fDatum").value.trim();
-    const samenvatting = document.getElementById("fSamenv").value.trim();
+    const samenvatting = sectieTekstTrim(document.getElementById("fSamenv").value);
     const opsporing = document.getElementById("fOpsporing").checked;
     const eenheid = document.getElementById("fEenheid").value;
     if (!datumIsGeldig(datumGeopend)){ alert("Datum geopend is geen geldige datum (DD/MM/JJJJ)."); return; }
@@ -6322,7 +6423,7 @@ function bijstandExtraHtml(doc){
   const blok = (label, tekst, fotoIds) => (tekst || (fotoIds && fotoIds.length)) ? `
     <div class="pv-loc">
       <div class="lbl">${label}</div>
-      ${tekst ? `<div class="verslag-tekst" style="margin-top:8px">${renderOpgemaakteTekst(tekst)}</div>` : ""}
+      ${tekst ? `<div class="verslag-tekst" style="margin-top:8px">${renderSectieTekst(tekst)}</div>` : ""}
       ${fotosGalerijHtml(fotoIds, "margin-top:10px")}
     </div>` : "";
   return [
@@ -6818,7 +6919,7 @@ function dossierBetrokkenen(d, session){
             ${canEdit ? `<button class="btn btn-ghost btn-sm edit-b">Bewerken</button><button class="btn btn-danger btn-sm del-b">Verwijderen</button>` : ""}
           </div>
         </div>
-        ${b.signalement ? `<div class="muted verslag-tekst" style="font-size:12px;margin-top:8px">${renderOpgemaakteTekst(b.signalement)}</div>` : ""}
+        ${b.signalement ? `<div class="muted verslag-tekst" style="font-size:12px;margin-top:8px">${renderSectieTekst(b.signalement)}</div>` : ""}
         ${fotosGalerijHtml(b.fotos)}
       </div>
     </div>`);
@@ -6866,7 +6967,10 @@ function openBetrokkeneForm(d, betrokkene){
     <div class="field"><label>Tag</label>
       <select id="fTag">${tagOptions.map(o => `<option value="${o.tag}|${o.cls}" ${b.tag === o.tag ? "selected" : ""}>${o.tag}</option>`).join("")}</select>
     </div>
-    <div class="field"><label>Signalement / extra informatie</label><textarea id="fSignalement" rows="3" style="resize:vertical" placeholder="Bv. lengte, bouw, kenmerken, laatst gezien...">${b.signalement || ""}</textarea></div>
+    <div class="field"><label>Signalement / extra informatie</label>
+      <div class="quill-fSignalement"></div>
+      <textarea id="fSignalement" rows="3" style="resize:vertical">${b.signalement || ""}</textarea>
+    </div>
     <div class="field"><label>Foto's (optioneel)</label>
       <div id="bFotosWrap" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
     </div>
@@ -6877,12 +6981,12 @@ function openBetrokkeneForm(d, betrokkene){
   `);
   maakFotoWidget(document.getElementById("bFotosWrap"), state.fotos, getSession());
   document.getElementById("mClose").addEventListener("click", closeModal);
-  maakOpmaakToolbar(document.getElementById("fSignalement"));
+  wireVeldQuillEditor(document.getElementById("modal-root"), ".quill-fSignalement", "#fSignalement");
   document.getElementById("saveB").addEventListener("click", () => {
     const naam = document.getElementById("fNaam").value.trim();
     const detail = document.getElementById("fDetail").value.trim();
     const [tag, tagClass] = document.getElementById("fTag").value.split("|");
-    const signalement = document.getElementById("fSignalement").value.trim();
+    const signalement = sectieTekstTrim(document.getElementById("fSignalement").value);
     const fotos = state.fotos;
     if (!naam){ alert("Vul een naam in."); return; }
     if (isNew){
@@ -6938,7 +7042,7 @@ function dossierVoertuigen(d, session){
             ${canEdit ? `<button class="btn btn-ghost btn-sm edit-v">Bewerken</button><button class="btn btn-danger btn-sm del-v">Verwijderen</button>` : ""}
           </div>
         </div>
-        ${v.notities ? `<div class="muted verslag-tekst" style="font-size:12px;margin-top:8px">${renderOpgemaakteTekst(v.notities)}</div>` : ""}
+        ${v.notities ? `<div class="muted verslag-tekst" style="font-size:12px;margin-top:8px">${renderSectieTekst(v.notities)}</div>` : ""}
         ${fotosGalerijHtml(v.fotos)}
       </div>
     </div>`);
@@ -6975,10 +7079,10 @@ function openVoertuigForm(d, voertuig){
   const betrokkeneOpties = d.betrokkenen.map(b => b.naam);
   openModal(`
     <div class="modal-head"><h2>${isNew ? "Voertuig toevoegen" : "Voertuig bewerken"}</h2><button class="modal-close" id="mClose">&times;</button></div>
-    <div class="field"><label>Kenteken</label><input id="fKenteken" class="mono" value="${v.kenteken}" placeholder="Bv. 1-ABC-123"></div>
+    <div class="field"><label>Kenteken</label><input id="fKenteken" class="mono" value="${v.kenteken}"></div>
     <div class="row2">
-      <div class="field"><label>Merk / model</label><input id="fMerkModel" value="${v.merkModel}" placeholder="Bv. BMW 3-reeks"></div>
-      <div class="field"><label>Kleur</label><input id="fKleur" value="${v.kleur}" placeholder="Bv. Zwart"></div>
+      <div class="field"><label>Merk / model</label><input id="fMerkModel" value="${v.merkModel}"></div>
+      <div class="field"><label>Kleur</label><input id="fKleur" value="${v.kleur}"></div>
     </div>
     <div class="field"><label>Betrokkene (optioneel)</label>
       <select id="fBetrokkene">
@@ -6986,7 +7090,10 @@ function openVoertuigForm(d, voertuig){
         ${betrokkeneOpties.map(n => `<option value="${n}" ${v.betrokkeneNaam === n ? "selected" : ""}>${n}</option>`).join("")}
       </select>
     </div>
-    <div class="field"><label>Notities (optioneel)</label><textarea id="fNotities" rows="3" style="resize:vertical" placeholder="Bv. waar/wanneer gezien, bijzonderheden...">${v.notities || ""}</textarea></div>
+    <div class="field"><label>Notities (optioneel)</label>
+      <div class="quill-fNotities"></div>
+      <textarea id="fNotities" rows="3" style="resize:vertical">${v.notities || ""}</textarea>
+    </div>
     <div class="field"><label>Foto's (optioneel)</label>
       <div id="vFotosWrap" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
     </div>
@@ -6997,13 +7104,13 @@ function openVoertuigForm(d, voertuig){
   `);
   maakFotoWidget(document.getElementById("vFotosWrap"), state.fotos, getSession());
   document.getElementById("mClose").addEventListener("click", closeModal);
-  maakOpmaakToolbar(document.getElementById("fNotities"));
+  wireVeldQuillEditor(document.getElementById("modal-root"), ".quill-fNotities", "#fNotities");
   document.getElementById("saveV").addEventListener("click", () => {
     const kenteken = document.getElementById("fKenteken").value.trim();
     const merkModel = document.getElementById("fMerkModel").value.trim();
     const kleur = document.getElementById("fKleur").value.trim();
     const betrokkeneNaam = document.getElementById("fBetrokkene").value;
-    const notities = document.getElementById("fNotities").value.trim();
+    const notities = sectieTekstTrim(document.getElementById("fNotities").value);
     const fotos = state.fotos;
     if (!kenteken && !merkModel) return;
     if (isNew){
@@ -7115,7 +7222,7 @@ function openDocDetail(doc, dossierObj, session){
             <div class="lbl">Tijdstippen</div>
             <div style="margin-top:8px">${tijHtml || `<span class="muted" style="font-size:12px">Geen tijdstippen genoteerd.</span>`}</div>
           </div>
-          ${doc.bevindingen ? `<div class="pv-loc"><div class="lbl">Bevindingen</div><div class="verslag-tekst" style="margin-top:8px">${renderOpgemaakteTekst(doc.bevindingen)}</div></div>` : ""}
+          ${doc.bevindingen ? `<div class="pv-loc"><div class="lbl">Bevindingen</div><div class="verslag-tekst" style="margin-top:8px">${renderSectieTekst(doc.bevindingen)}</div></div>` : ""}
           ${rowsHtml}
           ${fotosHtml}
           ${aanvullingenHtml}
@@ -7153,7 +7260,7 @@ function openDocDetail(doc, dossierObj, session){
       <div class="pv-loc">
         <div class="lbl">Locatie ${i + 1} &middot; postcode ${l.postcode}</div>
         <div style="font-size:11px;color:#8a90a3;margin-bottom:10px">${l.datum} &middot; ${l.tijd}</div>
-        <div class="verslag-tekst" style="margin-bottom:${(l.foto_s && l.foto_s.length) ? "12px" : "0"}">${renderOpgemaakteTekst(l.tekst)}</div>
+        <div class="verslag-tekst" style="margin-bottom:${(l.foto_s && l.foto_s.length) ? "12px" : "0"}">${renderSectieTekst(l.tekst)}</div>
         ${fotosGalerijHtml(l.foto_s, "")}
       </div>`).join("");
     const aanvullingenHtml = aanvullingenSectieHtml(doc, session, dossierObj.eenheid);
@@ -7326,7 +7433,7 @@ function openDocDetail(doc, dossierObj, session){
         </div>
         <div class="pv-body">
           ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
-          ${doc.inhoud ? `<div class="verslag-tekst" style="margin-bottom:${rows.length || aanvullingen.length ? "14px" : "0"}">${renderOpgemaakteTekst(doc.inhoud)}</div>` : ""}
+          ${doc.inhoud ? `<div class="verslag-tekst" style="margin-bottom:${rows.length || aanvullingen.length ? "14px" : "0"}">${renderSectieTekst(doc.inhoud)}</div>` : ""}
           ${tableHtml}
           ${fotosGalerijHtml(doc.foto_s, "margin-top:10px")}
           ${bijstandExtraHtml(doc)}
@@ -7439,7 +7546,7 @@ function docExportHtml(doc, dossierObj){
             <div class="lbl">Tijdstippen</div>
             <div style="margin-top:8px">${tijHtml || `<span class="muted" style="font-size:12px">Geen tijdstippen genoteerd.</span>`}</div>
           </div>
-          ${doc.bevindingen ? `<div class="pv-loc"><div class="lbl">Bevindingen</div><div class="verslag-tekst" style="margin-top:8px">${renderOpgemaakteTekst(doc.bevindingen)}</div></div>` : ""}
+          ${doc.bevindingen ? `<div class="pv-loc"><div class="lbl">Bevindingen</div><div class="verslag-tekst" style="margin-top:8px">${renderSectieTekst(doc.bevindingen)}</div></div>` : ""}
           ${rowsHtml}
           ${aanvullingenSectieHtml(doc)}
         </div>
@@ -7451,7 +7558,7 @@ function docExportHtml(doc, dossierObj){
       <div class="pv-loc">
         <div class="lbl">Locatie ${i + 1} &middot; postcode ${l.postcode}</div>
         <div style="font-size:11px;color:#8a90a3;margin-bottom:10px">${l.datum} &middot; ${l.tijd}</div>
-        <div class="verslag-tekst">${renderOpgemaakteTekst(l.tekst)}</div>
+        <div class="verslag-tekst">${renderSectieTekst(l.tekst)}</div>
       </div>`).join("");
     return `
       <div class="pv-doc export-doc">
@@ -7511,7 +7618,7 @@ function docExportHtml(doc, dossierObj){
       ${aanvullingen.map(a => `
         <div class="pv-loc">
           <div style="font-size:11px;color:#8a90a3;margin-bottom:6px">${a.datum} &middot; ${a.tijd || ""} ${a.auteur ? "&middot; " + a.auteur : ""}</div>
-          <div class="verslag-tekst">${renderOpgemaakteTekst(a.tekst)}</div>
+          <div class="verslag-tekst">${renderSectieTekst(a.tekst)}</div>
           ${fotosGalerijHtml(a.foto_s, "margin-top:10px")}
         </div>`).join("")}
     ` : "";
@@ -7526,7 +7633,7 @@ function docExportHtml(doc, dossierObj){
         </div>
         <div class="pv-body">
           ${doc.titel ? `<div style="font-size:14px;font-weight:700;margin-bottom:10px">${escapeHtml(doc.titel)}</div>` : ""}
-          ${doc.inhoud ? `<div class="verslag-tekst" style="margin-bottom:${rows.length || aanvullingen.length ? "14px" : "0"}">${renderOpgemaakteTekst(doc.inhoud)}</div>` : ""}
+          ${doc.inhoud ? `<div class="verslag-tekst" style="margin-bottom:${rows.length || aanvullingen.length ? "14px" : "0"}">${renderSectieTekst(doc.inhoud)}</div>` : ""}
           ${tableHtml}
           ${fotosGalerijHtml(doc.foto_s, "margin-top:10px")}
           ${bijstandExtraHtml(doc)}
@@ -7646,7 +7753,7 @@ function genereerDossierExportHtml(d, session){
       </tbody>
     </table>
     <div class="section-title">Samenvatting</div>
-    <div class="muted verslag-tekst" style="margin-bottom:22px">${renderOpgemaakteTekst(d.samenvatting || "")}</div>
+    <div class="muted verslag-tekst" style="margin-bottom:22px">${renderSectieTekst(d.samenvatting || "")}</div>
     <div class="section-title">Betrokkenen</div>
     <div style="margin-bottom:22px">${betrokkenenHtml}</div>
     <div class="section-title">Voertuigen</div>
@@ -7744,9 +7851,9 @@ const VERSLAG_DOC_TYPES = ["OBN-verslag", "CSI-verslag", "GO-verslag"];
 // resultaat/de vaststellingen van de actie zelf. GO-verslag dient ook als terugvaloptie voor een
 // eventueel ouder/onbekend tussenkomst-type.
 const TUSSENKOMST_ROWS_INFO = {
-  "CSI-verslag": { label: "Sporen", hint: "Label / omschrijving per aangetroffen spoor", placeholderLabel: "Bv. Spoor 1", placeholderWaarde: "Bv. Vingerafdruk op deurklink slaapkamer", tijPlaceholder: "Bv. Ter plaatse, Aantreffen sporen, Einde tussenkomst" },
-  "GO-verslag": { label: "Inbeslagname", hint: "Label / omschrijving per in beslag genomen goed", placeholderLabel: "Bv. Inbeslagname 1", placeholderWaarde: "Bv. 500g vermoedelijke cocaïne, aangetroffen in slaapkamer", tijPlaceholder: "Bv. Betreden woning, Arrestatie, Boeien, Fouilleren" },
-  "Actie-verslag": { label: "Resultaat", hint: "Label / omschrijving per vaststelling of resultaat van de actie", placeholderLabel: "Bv. Aanhouding 1", placeholderWaarde: "Bv. Verdachte X aangehouden zonder verzet", tijPlaceholder: "Bv. Aankomst, Betreden pand, Arrestatie, Einde actie" }
+  "CSI-verslag": { label: "Sporen", hint: "Label / omschrijving per aangetroffen spoor", placeholderLabel: "", placeholderWaarde: "", tijPlaceholder: "" },
+  "GO-verslag": { label: "Inbeslagname", hint: "Label / omschrijving per in beslag genomen goed", placeholderLabel: "", placeholderWaarde: "", tijPlaceholder: "" },
+  "Actie-verslag": { label: "Resultaat", hint: "Label / omschrijving per vaststelling of resultaat van de actie", placeholderLabel: "", placeholderWaarde: "", tijPlaceholder: "" }
 };
 function tussenkomstRowsInfo(type){
   return TUSSENKOMST_ROWS_INFO[type] || TUSSENKOMST_ROWS_INFO["GO-verslag"];
@@ -7871,7 +7978,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
   function render_(){
     const afkomstigVeld = isAeOpdracht ? `
       <div class="field"><label>Afkomstig van</label>
-        <input id="fAfkomstig" value="${state.afkomstigVan}" placeholder="Bv. PDK, onderzoeksrechter, Recherche-leiding&hellip;">
+        <input id="fAfkomstig" value="${state.afkomstigVan}">
       </div>` : (type === "Opdracht" ? `
       <div class="field"><label>Afkomstig van</label>
         <select id="fAfkomstig">
@@ -7890,7 +7997,7 @@ function openSimpleDocForm(dossierObj, session, type, existingDoc){
         </div>
         ${s.open ? `
         <div class="row2">
-          <div class="field" style="${toontPostcode ? "" : "grid-column:1/-1"}"><label>Kop (optioneel)</label><input class="sec-kop" data-i="${i}" value="${s.kop}" placeholder="Bv. Vaststelling, Verloop, Besluit&hellip;"></div>
+          <div class="field" style="${toontPostcode ? "" : "grid-column:1/-1"}"><label>Kop (optioneel)</label><input class="sec-kop" data-i="${i}" value="${s.kop}"></div>
           ${toontPostcode ? `<div class="field"><label>Postcode (optioneel)</label><input class="sec-postcode" data-i="${i}" value="${s.postcode}" placeholder="Bv. 2000"></div>` : ""}
         </div>
         <div class="field"><label>Tekst</label>
@@ -8065,7 +8172,10 @@ function openVerslagForm(dossierObj, session, type, existingDoc){
           <div class="field"><label>Tijdstip</label><input class="mono loc-tijd" data-i="${i}" value="${l.tijd}" placeholder="UU:MM" maxlength="5"></div>
         </div>
         <div class="field"><label>Postcode</label><input class="loc-postcode" data-i="${i}" value="${l.postcode}" placeholder="Bv. 2000"></div>
-        <div class="field"><label>Vaststellingen</label><textarea class="loc-tekst" data-i="${i}" rows="3" style="resize:vertical">${escapeHtml(l.tekst)}</textarea></div>
+        <div class="field"><label>Vaststellingen</label>
+          <div class="loc-quill" data-i="${i}"></div>
+          <textarea class="loc-tekst loc-tekst-fallback" data-i="${i}" rows="3" style="resize:vertical;display:none">${escapeHtml(l.tekst)}</textarea>
+        </div>
         <div class="field"><label>Foto's van de ploeg</label>
           <div class="loc-fotos-wrap" data-i="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
@@ -8098,8 +8208,20 @@ function openVerslagForm(dossierObj, session, type, existingDoc){
       markeerVeldGeldigheid(e.target, state.locations[i].tijd, tijdIsGeldig);
     }));
     modalBody.querySelectorAll(".loc-postcode").forEach(inp => inp.addEventListener("input", (e) => { state.locations[+e.target.dataset.i].postcode = e.target.value; }));
-    modalBody.querySelectorAll(".loc-tekst").forEach(inp => inp.addEventListener("input", (e) => { state.locations[+e.target.dataset.i].tekst = e.target.value; }));
-    wireOpmaakToolbars(modalBody, ".loc-tekst");
+    // Elke locatie heeft hier haar eigen Quill-editor (in tegenstelling tot de secties-formulieren
+    // hierboven staan alle locaties hier altijd tegelijk open, dus geen enkele-sectie-accordion
+    // waarbij maar één editor tegelijk hoeft te bestaan).
+    modalBody.querySelectorAll(".loc-quill").forEach(wrap => {
+      const i = +wrap.dataset.i;
+      const fallback = modalBody.querySelector(`.loc-tekst-fallback[data-i="${i}"]`);
+      const gewired = wireSectieQuillEditor(wrap, state.locations[i].tekst, (html) => { state.locations[i].tekst = html; });
+      if (!gewired && fallback){
+        wrap.style.display = "none";
+        fallback.style.display = "";
+        fallback.addEventListener("input", (e) => { state.locations[+e.target.dataset.i].tekst = e.target.value; });
+        maakOpmaakToolbar(fallback);
+      }
+    });
     modalBody.querySelectorAll(".loc-fotos-wrap").forEach(wrap => { const i = +wrap.dataset.i; if (!state.locations[i].photos) state.locations[i].photos = []; maakFotoWidget(wrap, state.locations[i].photos, session); });
     modalBody.querySelectorAll(".loc-remove").forEach(btn => btn.addEventListener("click", () => { state.locations.splice(+btn.dataset.i, 1); render_(); }));
     modalBody.querySelector("#addLocBtn").addEventListener("click", () => { state.locations.push({ datum: "", tijd: "", postcode: "", tekst: "", photos: [] }); render_(); });
@@ -8108,7 +8230,7 @@ function openVerslagForm(dossierObj, session, type, existingDoc){
       if (ongeldigeLoc){ alert("Een van de locaties heeft een ongeldige datum (DD/MM/JJJJ) of tijdstip (UU:MM)."); return; }
       const auteur = readAuteur(session);
       const first = state.locations[0] || {};
-      const locaties = state.locations.map(l => ({ datum: l.datum, tijd: l.tijd, postcode: l.postcode, tekst: l.tekst, foto_s: l.photos }));
+      const locaties = state.locations.map(l => ({ datum: l.datum, tijd: l.tijd, postcode: l.postcode, tekst: sectieTekstTrim(l.tekst), foto_s: l.photos }));
       if (isEdit){
         const live = vindLeefDoc(dossierId, existingDocId);
         if (!live){ alert("Dit document bestaat niet meer (intussen verwijderd?). De pagina wordt ververst."); closeModal(); render(); return; }
@@ -8221,7 +8343,10 @@ function openTussenkomstForm(dossierObj, session, type, existingDoc){
       <div class="hint" style="margin:10px 0">Relevante tijdstippen</div>
       <div id="tijWrap">${tijdstippenHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addTijBtn" style="margin:8px 0 18px">+ Tijdstip toevoegen</button>
-      <div class="field"><label>Bevindingen (optioneel)</label><textarea id="fBevindingen" rows="3" style="resize:vertical">${state.bevindingen}</textarea></div>
+      <div class="field"><label>Bevindingen (optioneel)</label>
+        <div class="quill-fBevindingen"></div>
+        <textarea id="fBevindingen" rows="3" style="resize:vertical">${state.bevindingen}</textarea>
+      </div>
       <div class="hint" style="margin:10px 0">${rowsHint}</div>
       <div id="rowsWrap">${rowsHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addRowBtn" style="margin:8px 0 18px">+ ${rowsLabel.replace(/s$/, "")} toevoegen</button>
@@ -8239,7 +8364,7 @@ function openTussenkomstForm(dossierObj, session, type, existingDoc){
     modalBody.querySelector("#fDatum").addEventListener("input", (e) => { state.datum = fmtDateInput(e.target.value); e.target.value = state.datum; markeerVeldGeldigheid(e.target, state.datum, datumIsGeldig); });
     modalBody.querySelector("#fPostcode").addEventListener("input", (e) => { state.postcode = e.target.value; });
     modalBody.querySelector("#fBevindingen").addEventListener("input", (e) => { state.bevindingen = e.target.value; });
-    maakOpmaakToolbar(modalBody.querySelector("#fBevindingen"));
+    wireVeldQuillEditor(modalBody, ".quill-fBevindingen", "#fBevindingen");
     modalBody.querySelectorAll(".tij-label").forEach(inp => inp.addEventListener("input", (e) => { state.tijdstippen[+e.target.dataset.i].label = e.target.value; }));
     modalBody.querySelectorAll(".tij-tijd").forEach(inp => inp.addEventListener("input", (e) => { const i = +e.target.dataset.i; state.tijdstippen[i].tijd = fmtTimeInput(e.target.value); e.target.value = state.tijdstippen[i].tijd; markeerVeldGeldigheid(e.target, state.tijdstippen[i].tijd, tijdIsGeldig); }));
     modalBody.querySelectorAll(".tij-remove").forEach(btn => btn.addEventListener("click", () => { state.tijdstippen.splice(+btn.dataset.i, 1); render_(); }));
@@ -8257,7 +8382,7 @@ function openTussenkomstForm(dossierObj, session, type, existingDoc){
       const auteur = readAuteur(session);
       const datum = state.datum.trim() || "&ndash;";
       const postcode = state.postcode.trim();
-      const bevindingen = state.bevindingen.trim();
+      const bevindingen = sectieTekstTrim(state.bevindingen);
       const tijdstippen = state.tijdstippen.map(t => ({ label: t.label.trim(), tijd: t.tijd.trim() })).filter(t => t.label || t.tijd);
       const rows = state.rows.map(r => ({ label: r.label.trim(), waarde: r.waarde.trim() })).filter(r => r.label || r.waarde);
       // Net als bij een OBN-verslag (eerste locatie) wordt het tijdstip in de chronologie
@@ -8337,8 +8462,11 @@ function openVerhoorForm(dossierObj, session, type, existingDoc){
         <div class="row"><div class="hint" style="text-transform:uppercase;font-weight:700">Sectie ${i + 1}</div>
           ${state.secties.length > 1 ? `<span class="loc-remove" data-i="${i}" style="color:var(--red);font-size:12px;cursor:pointer;font-weight:600">Verwijderen</span>` : ""}
         </div>
-        <div class="field"><label>Kop (optioneel)</label><input class="sec-kop" data-i="${i}" value="${s.kop}" placeholder="Bv. Vraag 1, Verklaring over..."></div>
-        <div class="field"><label>Tekst</label><textarea class="sec-tekst" data-i="${i}" rows="4" style="resize:vertical">${escapeHtml(s.tekst)}</textarea></div>
+        <div class="field"><label>Kop (optioneel)</label><input class="sec-kop" data-i="${i}" value="${s.kop}"></div>
+        <div class="field"><label>Tekst</label>
+          <div class="sec-quill" data-i="${i}"></div>
+          <textarea class="sec-tekst sec-tekst-fallback" data-i="${i}" rows="4" style="resize:vertical;display:none">${escapeHtml(s.tekst)}</textarea>
+        </div>
         <div class="field"><label>Foto's (optioneel)</label>
           <div class="sec-fotos-wrap" data-i="${i}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
@@ -8403,8 +8531,19 @@ function openVerhoorForm(dossierObj, session, type, existingDoc){
     if (advocaatNaamEl) advocaatNaamEl.addEventListener("input", (e) => { state.advocaatNaam = e.target.value; });
     modalBody.querySelector("#fTitel").addEventListener("input", (e) => { state.titel = e.target.value; });
     modalBody.querySelectorAll(".sec-kop").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].kop = e.target.value; }));
-    modalBody.querySelectorAll(".sec-tekst").forEach(inp => inp.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].tekst = e.target.value; }));
-    wireOpmaakToolbars(modalBody, ".sec-tekst");
+    // Alle secties staan hier altijd tegelijk open (geen accordion zoals bij de andere
+    // secties-formulieren), dus elke sectie krijgt hier gewoon haar eigen Quill-editor.
+    modalBody.querySelectorAll(".sec-quill").forEach(wrap => {
+      const i = +wrap.dataset.i;
+      const fallback = modalBody.querySelector(`.sec-tekst-fallback[data-i="${i}"]`);
+      const gewired = wireSectieQuillEditor(wrap, state.secties[i].tekst, (html) => { state.secties[i].tekst = html; });
+      if (!gewired && fallback){
+        wrap.style.display = "none";
+        fallback.style.display = "";
+        fallback.addEventListener("input", (e) => { state.secties[+e.target.dataset.i].tekst = e.target.value; });
+        maakOpmaakToolbar(fallback);
+      }
+    });
     modalBody.querySelectorAll(".sec-fotos-wrap").forEach(wrap => { const i = +wrap.dataset.i; if (!state.secties[i].fotos) state.secties[i].fotos = []; maakFotoWidget(wrap, state.secties[i].fotos, session); });
     modalBody.querySelectorAll(".loc-remove").forEach(btn => btn.addEventListener("click", () => { state.secties.splice(+btn.dataset.i, 1); render_(); }));
     modalBody.querySelector("#addSecBtn").addEventListener("click", () => { state.secties.push({ kop: "", tekst: "", fotos: [] }); render_(); });
@@ -8421,7 +8560,7 @@ function openVerhoorForm(dossierObj, session, type, existingDoc){
       const titel = state.titel.trim() || (ondervraagde ? `Verhoor &ndash; ${ondervraagde}` : "Verhoor-verslag");
       const cautieTijd = state.cautie ? state.cautieTijd.trim() : "";
       const advocaatNaam = state.advocaat ? state.advocaatNaam.trim() : "";
-      const secties = state.secties.map(s => ({ kop: s.kop.trim(), tekst: s.tekst.trim(), fotos: s.fotos || [] })).filter(s => s.kop || s.tekst || s.fotos.length);
+      const secties = state.secties.map(s => ({ kop: s.kop.trim(), tekst: sectieTekstTrim(s.tekst), fotos: s.fotos || [] })).filter(s => s.kop || s.tekst || s.fotos.length);
       const payload = {
         auteur, datum, tijd, eindTijd, ondervraagde, hoedanigheid: state.hoedanigheid,
         cautie: state.cautie, cautieTijd, advocaat: state.advocaat, advocaatNaam, titel,
@@ -8481,8 +8620,7 @@ function openResultatenForm(dossierObj, session, type, existingDoc){
     if (label === "Datum tussenkomst") return "DD/MM/JJJJ";
     if (label === "Tijdstip briefing") return "UU:MM";
     if (label === "Postcode tussenkomst") return "Bv. 9000";
-    if (label === "Aantal verdachten") return "Bv. 2";
-    return "Bv. 0470 12 34 56";
+    return "";
   };
   const state = {
     auteur: (existingDoc && existingDoc.auteur) || session.naam,
@@ -8505,9 +8643,9 @@ function openResultatenForm(dossierObj, session, type, existingDoc){
   function render_(){
     const rowsHtml = state.rows.map((r, i) => `
       <div class="row2" data-i="${i}" style="align-items:flex-end">
-        <div class="field"><label>${i === 0 ? "Label" : ""}</label><input class="row-label" data-i="${i}" value="${r.label}" placeholder="Bv. Nummer / Datum / IMEI"></div>
+        <div class="field"><label>${i === 0 ? "Label" : ""}</label><input class="row-label" data-i="${i}" value="${r.label}"></div>
         <div style="display:flex;gap:8px;align-items:flex-end">
-          <div class="field" style="flex:1"><label>${i === 0 ? "Waarde" : ""}</label><input class="row-waarde" data-i="${i}" value="${r.waarde}" placeholder="${isBijstand ? bijstandWaardePlaceholder(r.label) : "Bv. 0470 12 34 56"}"></div>
+          <div class="field" style="flex:1"><label>${i === 0 ? "Waarde" : ""}</label><input class="row-waarde" data-i="${i}" value="${r.waarde}" placeholder="${isBijstand ? bijstandWaardePlaceholder(r.label) : ""}"></div>
           ${state.rows.length > 1 ? `<span class="row-remove" data-i="${i}" style="color:var(--red);font-size:12px;cursor:pointer;font-weight:600;white-space:nowrap;padding-bottom:12px">Verwijderen</span>` : ""}
         </div>
       </div>
@@ -8520,22 +8658,34 @@ function openResultatenForm(dossierObj, session, type, existingDoc){
         <div class="field"><label>Datum</label><input class="mono" id="fDatum" value="${state.datum}" placeholder="DD/MM/JJJJ" maxlength="10"></div>
         <div class="field"><label>Tijdstip</label><input class="mono" id="fTijd" value="${state.tijd}" placeholder="UU:MM" maxlength="5"></div>
       </div>
-      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${escapeHtml(state.titel)}" placeholder="${isTap ? "Bv. TAP DE SMET Victor" : isBijstand ? "Bv. Bijstand AE &ndash; inval postcode 2000" : "Bv. Resultaten &ndash; Proximus, Resultaten &ndash; Bank, Resultaten &ndash; Andere"}"></div>
-      ${isBijstand ? "" : `<div class="field"><label>Inhoud / duiding</label><textarea id="fInhoud" rows="3" style="resize:vertical" placeholder="Korte duiding bij de resultaten">${escapeHtml(state.inhoud)}</textarea></div>`}
+      <div class="field"><label>Titel / korte omschrijving</label><input id="fTitel" value="${escapeHtml(state.titel)}"></div>
+      ${isBijstand ? "" : `<div class="field"><label>Inhoud / duiding</label>
+        <div class="quill-fInhoud"></div>
+        <textarea id="fInhoud" rows="3" style="resize:vertical" placeholder="Korte duiding bij de resultaten">${escapeHtml(state.inhoud)}</textarea>
+      </div>`}
       <div class="hint" style="margin:10px 0">${isBijstand ? "Gegevens voor de eenheid &mdash; label / waarde per rij, zodat ze zich kunnen voorbereiden" : "Resultatentabel &mdash; label / waarde per rij (vervangt de externe spreadsheet)"}</div>
       <div id="rowsWrap">${rowsHtml}</div>
       <button class="btn btn-ghost btn-sm" id="addRowBtn" style="margin:8px 0 18px">+ Rij toevoegen</button>
       ${isBijstand ? `
-        <div class="field"><label>Reden / context &amp; omschrijving opdracht</label><textarea id="fReden" rows="4" style="resize:vertical" placeholder="Waarom is bijstand nodig, en wat wordt precies van de eenheid verwacht">${escapeHtml(state.reden)}</textarea></div>
-        <div class="field"><label>Informatie verdachten</label><textarea id="fVerdachten" rows="5" style="resize:vertical">${state.verdachtenInfo}</textarea></div>
+        <div class="field"><label>Reden / context &amp; omschrijving opdracht</label>
+          <div class="quill-fReden"></div>
+          <textarea id="fReden" rows="4" style="resize:vertical" placeholder="Waarom is bijstand nodig, en wat wordt precies van de eenheid verwacht">${escapeHtml(state.reden)}</textarea>
+        </div>
+        <div class="field"><label>Informatie verdachten</label>
+          <div class="quill-fVerdachten"></div>
+          <textarea id="fVerdachten" rows="5" style="resize:vertical">${state.verdachtenInfo}</textarea>
+        </div>
         <div class="field"><label>Foto's bij informatie verdachten (optioneel)</label>
           <div id="verdachtenFotosWrap" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
-        <div class="field"><label>Beschrijving van het pand</label><textarea id="fPand" rows="3" style="resize:vertical" placeholder="Indeling, toegangen, mogelijke vluchtwegen, ...">${state.pand}</textarea></div>
+        <div class="field"><label>Beschrijving van het pand</label>
+          <div class="quill-fPand"></div>
+          <textarea id="fPand" rows="3" style="resize:vertical" placeholder="Indeling, toegangen, mogelijke vluchtwegen, ...">${state.pand}</textarea>
+        </div>
         <div class="field"><label>Foto's bij beschrijving van het pand (optioneel)</label>
           <div id="pandFotosWrap" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
         </div>
-        <div class="field"><label>Dossierbeheerder(s)</label><input id="fDossierbeheerders" value="${state.dossierbeheerders}" placeholder="Bv. Unemi, Jelle"></div>
+        <div class="field"><label>Dossierbeheerder(s)</label><input id="fDossierbeheerders" value="${state.dossierbeheerders}"></div>
       ` : ""}
       <div class="field"><label>Foto's (optioneel)</label>
         <div id="resultatenFotosWrap" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
@@ -8552,10 +8702,10 @@ function openResultatenForm(dossierObj, session, type, existingDoc){
     modalBody.querySelector("#fTijd").addEventListener("input", (e) => { e.target.value = fmtTimeInput(e.target.value); state.tijd = e.target.value; markeerVeldGeldigheid(e.target, state.tijd, tijdIsGeldig); });
     if (isAdmin(session)) modalBody.querySelector("#fAuteur").addEventListener("input", (e) => { state.auteur = e.target.value; });
     if (modalBody.querySelector("#fTitel")) modalBody.querySelector("#fTitel").addEventListener("input", (e) => { state.titel = e.target.value; });
-    if (modalBody.querySelector("#fInhoud")){ modalBody.querySelector("#fInhoud").addEventListener("input", (e) => { state.inhoud = e.target.value; }); maakOpmaakToolbar(modalBody.querySelector("#fInhoud")); }
-    if (modalBody.querySelector("#fReden")){ modalBody.querySelector("#fReden").addEventListener("input", (e) => { state.reden = e.target.value; }); maakOpmaakToolbar(modalBody.querySelector("#fReden")); }
-    if (modalBody.querySelector("#fVerdachten")){ modalBody.querySelector("#fVerdachten").addEventListener("input", (e) => { state.verdachtenInfo = e.target.value; }); maakOpmaakToolbar(modalBody.querySelector("#fVerdachten")); }
-    if (modalBody.querySelector("#fPand")){ modalBody.querySelector("#fPand").addEventListener("input", (e) => { state.pand = e.target.value; }); maakOpmaakToolbar(modalBody.querySelector("#fPand")); }
+    if (modalBody.querySelector("#fInhoud")){ modalBody.querySelector("#fInhoud").addEventListener("input", (e) => { state.inhoud = e.target.value; }); wireVeldQuillEditor(modalBody, ".quill-fInhoud", "#fInhoud"); }
+    if (modalBody.querySelector("#fReden")){ modalBody.querySelector("#fReden").addEventListener("input", (e) => { state.reden = e.target.value; }); wireVeldQuillEditor(modalBody, ".quill-fReden", "#fReden"); }
+    if (modalBody.querySelector("#fVerdachten")){ modalBody.querySelector("#fVerdachten").addEventListener("input", (e) => { state.verdachtenInfo = e.target.value; }); wireVeldQuillEditor(modalBody, ".quill-fVerdachten", "#fVerdachten"); }
+    if (modalBody.querySelector("#fPand")){ modalBody.querySelector("#fPand").addEventListener("input", (e) => { state.pand = e.target.value; }); wireVeldQuillEditor(modalBody, ".quill-fPand", "#fPand"); }
     if (modalBody.querySelector("#fDossierbeheerders")) modalBody.querySelector("#fDossierbeheerders").addEventListener("input", (e) => { state.dossierbeheerders = e.target.value; });
     if (modalBody.querySelector("#fLink")) modalBody.querySelector("#fLink").addEventListener("input", (e) => { state.externLink = e.target.value; });
     modalBody.querySelectorAll(".row-label").forEach(inp => inp.addEventListener("input", (e) => { state.rows[+e.target.dataset.i].label = e.target.value; }));
@@ -8587,14 +8737,14 @@ function openResultatenForm(dossierObj, session, type, existingDoc){
       const datum = datumWaarde.trim() || "&ndash;";
       const tijd = tijdWaarde.trim();
       const titel = modalBody.querySelector("#fTitel").value.trim();
-      const inhoud = isBijstand ? "" : modalBody.querySelector("#fInhoud").value.trim();
+      const inhoud = isBijstand ? "" : sectieTekstTrim(modalBody.querySelector("#fInhoud").value);
       const externLink = modalBody.querySelector("#fLink").value.trim();
       const rows = state.rows.map(r => ({ label: r.label.trim(), waarde: r.waarde.trim() })).filter(r => r.label || r.waarde);
       const bijstandExtra = isBijstand ? {
-        reden: modalBody.querySelector("#fReden").value.trim(),
-        verdachtenInfo: modalBody.querySelector("#fVerdachten").value.trim(),
+        reden: sectieTekstTrim(modalBody.querySelector("#fReden").value),
+        verdachtenInfo: sectieTekstTrim(modalBody.querySelector("#fVerdachten").value),
         verdachtenFotos: state.verdachtenFotos || [],
-        pand: modalBody.querySelector("#fPand").value.trim(),
+        pand: sectieTekstTrim(modalBody.querySelector("#fPand").value),
         pandFotos: state.pandFotos || [],
         dossierbeheerders: modalBody.querySelector("#fDossierbeheerders").value.trim()
       } : {};
@@ -8653,7 +8803,10 @@ function openAanvullingForm(doc, dossierObj, session, existingAanvulling){
         <div class="field"><label>Datum</label><input class="mono" id="fADatum" placeholder="DD/MM/JJJJ" maxlength="10"></div>
         <div class="field"><label>Tijdstip</label><input class="mono" id="fATijd" placeholder="UU:MM" maxlength="5"></div>
       </div>
-      <div class="field"><label>Aanvullende informatie</label><textarea id="fATekst" rows="4" style="resize:vertical" placeholder="Bv. een statusupdate of nieuwe informatie bij dit document"></textarea></div>
+      <div class="field"><label>Aanvullende informatie</label>
+        <div class="quill-fATekst"></div>
+        <textarea id="fATekst" rows="4" style="resize:vertical"></textarea>
+      </div>
       <div class="field"><label>Foto's (optioneel)</label>
         <div id="aanvFotosWrap" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"></div>
       </div>
@@ -8668,7 +8821,7 @@ function openAanvullingForm(doc, dossierObj, session, existingAanvulling){
     fADatum.addEventListener("input", (e) => { e.target.value = fmtDateInput(e.target.value); state.datum = e.target.value; markeerVeldGeldigheid(e.target, state.datum, datumIsGeldig); });
     fATijd.addEventListener("input", (e) => { e.target.value = fmtTimeInput(e.target.value); state.tijd = e.target.value; markeerVeldGeldigheid(e.target, state.tijd, tijdIsGeldig); });
     fATekst.addEventListener("input", (e) => { state.tekst = e.target.value; });
-    maakOpmaakToolbar(fATekst);
+    wireVeldQuillEditor(modalBody, ".quill-fATekst", "#fATekst");
     if (!state.foto_s) state.foto_s = [];
     maakFotoWidget(modalBody.querySelector("#aanvFotosWrap"), state.foto_s, session);
     modalBody.querySelector("#saveAanvulling").addEventListener("click", () => {
@@ -8678,7 +8831,7 @@ function openAanvullingForm(doc, dossierObj, session, existingAanvulling){
     if (!tijdIsGeldig(tijdWaarde)){ alert("Het tijdstip is niet geldig (UU:MM)."); return; }
     const datum = datumWaarde.trim() || "&ndash;";
     const tijd = tijdWaarde.trim();
-    const tekst = (modalBody.querySelector("#fATekst").value || "").trim();
+    const tekst = sectieTekstTrim(modalBody.querySelector("#fATekst").value);
     if (!tekst){ alert("Vul een tekst in."); return; }
     // Het document (en het dossier erboven) hier opnieuw opzoeken aan de hand van hun ID, in
     // plaats van de "doc"/"dossierObj" te gebruiken die bij het openen van dit formulier werden
@@ -9256,7 +9409,7 @@ function openMemberForm(member, viewerSession){
     ${statusOnly ? `<div class="hint" style="margin-bottom:14px">${escapeHtml(m.naam)} &mdash; je mag enkel de status van dit lid wijzigen.</div>` : ""}
     ${!statusOnly ? `
     <div class="field"><label>Naam</label><input id="fNaam" value="${escapeHtml(m.naam)}"></div>
-    <div class="field"><label>Discord ID (optioneel)</label><input id="fDiscordId" class="mono" value="${m.discordId || ""}" placeholder="Bv. 412345678901234567"></div>` : ""}
+    <div class="field"><label>Discord ID (optioneel)</label><input id="fDiscordId" class="mono" value="${m.discordId || ""}"></div>` : ""}
     <div class="field"><label>Status</label>
       <select id="fStatus">
         <option value="Actief" ${(m.status || "Actief") === "Actief" ? "selected" : ""}>Actief</option>
