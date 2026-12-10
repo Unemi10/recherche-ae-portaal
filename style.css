@@ -259,6 +259,23 @@ button{font-family:inherit}
 .handleiding-sectie-kop{font-weight:700; font-size:16px; margin-bottom:10px; color:var(--gold)}
 .row2{display:grid; grid-template-columns:1fr 1fr; gap:14px}
 
+/* ---------- handleiding-editor: bewerken + live voorbeeld naast elkaar (Fase 3) ---------- */
+/* Bewerken/Voorbeeld-knoppenbalk, enkel zichtbaar op smalle schermen (zie media query onderaan) —
+   op een breed scherm staan beide kolommen toch al naast elkaar, dus is de toggle daar overbodig. */
+.handleiding-editor-toggle{display:none; gap:8px; margin-bottom:14px}
+.handleiding-editor-toggle .btn.is-actief{background:var(--gold); color:var(--gold-dark); border-color:var(--gold)}
+.handleiding-editor-layout{display:grid; grid-template-columns:1fr 1fr; gap:28px; align-items:start}
+.handleiding-editor-col-voorbeeld{border-left:1px solid var(--border2); padding-left:28px; max-height:70vh; overflow:auto}
+@media (max-width: 760px){
+  .handleiding-editor-toggle{display:flex}
+  .handleiding-editor-layout{grid-template-columns:1fr; gap:0}
+  .handleiding-editor-col-voorbeeld{border-left:none; padding-left:0; max-height:none}
+  /* Op smal scherm toont de toggle-knop hierboven telkens maar één kolom — de andere blijft wel
+     bestaan (Quill-instanties en autosave-handlers draaien gewoon door), ze wordt enkel verborgen. */
+  .handleiding-editor-toon-bewerken .handleiding-editor-col-voorbeeld{display:none}
+  .handleiding-editor-toon-voorbeeld .handleiding-editor-col-bewerken{display:none}
+}
+
 /* ---------- modal ---------- */
 .modal-backdrop{
   position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center;
