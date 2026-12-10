@@ -251,6 +251,13 @@ button{font-family:inherit}
 .verslag-tekst strong{color:inherit; font-weight:700}
 .verslag-tekst em{font-style:italic}
 .verslag-tekst u{text-decoration:underline}
+/* Een via Quill ingevoegde afbeelding kan in de editor versleept zijn naar een vaste pixelbreedte
+   (zie maakAfbeeldingResizebaar), die rechtstreeks als inline style in de opgeslagen HTML
+   terechtkomt. Zonder deze regel duwt zo'n afbeelding de read-only weergave (.verslag-tekst, overal
+   waar renderSectieTekst() getoond wordt) breder dan haar kaart, met horizontale scroll tot gevolg.
+   max-width wint hier altijd van een inline width (ongeacht specificiteit — dat is hoe het
+   breedte-berekeningsalgoritme van CSS werkt), dus dit volstaat zonder !important. */
+.verslag-tekst img{max-width:100%; height:auto; border-radius:8px}
 /* Secties van een handleiding (opleidingscentrum) binnen het donkere thema &mdash; zelfde
    sectie-opbouw als een verslag (kop + opgemaakte tekst + foto's), maar zonder de witte
    "proces-verbaal"-stijl (.pv-loc/.lbl) die enkel voor binnen .pv-doc bedoeld is. */
