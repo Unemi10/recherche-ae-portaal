@@ -305,6 +305,17 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .pv-loc table.simple tr:first-child td{border-top:none}
 .photothumb{width:52px; height:52px; border-radius:7px; background:#141b2e; border:1px dashed var(--border2); display:flex; align-items:center; justify-content:center; color:var(--muted2); cursor:pointer}
 .locblock{border:1px solid var(--border2); border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:12px; background:var(--panel2); margin-bottom:12px}
+/* Inklapbare sectie (zie aanwezigenFieldHtml-achtige secties-opbouw in openSimpleDocForm en
+   openHandleidingEditForm): .is-open krijgt een gouden rand als duidelijke markering van de actief
+   openstaande sectie, zoals gevraagd. .sec-header is de klikbare titelbalk; .sec-move-btn de
+   omhoog/omlaag-knopjes om een sectie te herordenen. */
+.locblock.is-open{border-color:var(--gold)}
+.sec-header{display:flex; align-items:center; gap:10px; cursor:pointer; user-select:none}
+.sec-toggle-icon{display:inline-block; font-size:11px; color:var(--muted); transition:transform .15s ease; flex-shrink:0}
+.locblock.is-open .sec-toggle-icon{transform:rotate(90deg); color:var(--gold)}
+.sec-move-btn{color:var(--muted); font-size:13px; cursor:pointer; padding:2px 5px; border-radius:5px; flex-shrink:0}
+.sec-move-btn:hover{color:var(--gold); background:#1a2234}
+.sec-move-btn.is-disabled{opacity:.25; pointer-events:none}
 .muted{color:var(--muted)}
 .section-title{font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 16px}
 /* Dienst-header boven een ledengroep (Recherche / Arrestatie Eenheid): logo + duidelijk grotere
