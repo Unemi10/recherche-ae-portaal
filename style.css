@@ -13,6 +13,12 @@ html,body{margin:0;padding:0}
 body{
   background:var(--bg); color:var(--text); font-family:Inter,system-ui,-apple-system,sans-serif;
   min-height:100vh;
+  /* Veiligheidsnet: als ergens één element toch breder uitvalt dan het scherm (bv. één lang,
+     niet-afbreekbaar woord/token in vrije tekst, zie .verslag-tekst hieronder), mag dat nooit de
+     hele pagina horizontaal laten scrollen. Elementen die zelf bewust horizontaal scrollen (tabellen,
+     chip-rijen: overal al met hun eigen overflow-x:auto) blijven hierdoor gewoon werken, want die
+     scrollen intern, binnen hun eigen kader. */
+  overflow-x:hidden;
 }
 a{color:var(--gold); text-decoration:none}
 a:hover{color:#e8c988}
@@ -245,7 +251,10 @@ button{font-family:inherit}
 .opmaak-btn:hover{border-color:var(--gold); color:var(--gold)}
 
 /* ---------- weergave van opgemaakte verslagtekst (detailweergave, export) ---------- */
-.verslag-tekst{font-size:13px; line-height:1.7}
+/* overflow-wrap/word-break: een lang, spatieloos token (bv. een geplakte lange code of link zonder
+   spaties) mag nooit de volledige paragraaf (en zo de hele pagina) breder duwen dan het scherm —
+   dat was de eigenlijke oorzaak van de horizontale scroll in de handleiding-weergave. */
+.verslag-tekst{font-size:13px; line-height:1.7; overflow-wrap:break-word; word-break:break-word}
 .verslag-tekst ul{margin:6px 0 6px 20px; padding:0}
 .verslag-tekst li{margin-bottom:4px}
 .verslag-tekst strong{color:inherit; font-weight:700}
