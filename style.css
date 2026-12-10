@@ -318,37 +318,62 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .sec-move-btn.is-disabled{opacity:.25; pointer-events:none}
 /* ---------- Quill (rijke tekst voor sectie-editors, Fase 2) ----------
    Quill's "snow"-thema gaat standaard uit van een lichte achtergrond; deze overschrijvingen passen
-   het aan het donkere thema van het portaal aan. .sec-quill is de editor-container tijdens het
-   bewerken; .sectie-rijke-tekst (gebruikt via renderSectieTekst) is de alleen-lezen weergave en
+   het aan het donkere thema van het portaal aan. .sec-quill/.loc-quill/[class^="quill-f"] zijn alle
+   mogelijke editor-containers tijdens het bewerken (sectie-arrays, en de losse enkelvoudige
+   tekstvelden zoals bio/samenvatting/signalement/... die telkens hun eigen "quill-fX"-klasse
+   krijgen); .sectie-rijke-tekst (gebruikt via renderSectieTekst) is de alleen-lezen weergave en
    hergebruikt bewust dezelfde .ql-editor-klasse, zodat koppen/lijsten/citaten er ook daar hetzelfde
    uitzien als in de editor, zonder los CSS te moeten herschrijven. */
-.sec-quill .ql-toolbar.ql-snow{background:#141b2e; border:1px solid var(--border2); border-bottom:none; border-radius:8px 8px 0 0}
-.sec-quill .ql-container.ql-snow{background:#141b2e; border:1px solid var(--border2); border-radius:0 0 8px 8px; font-family:inherit; font-size:13px}
-.sec-quill .ql-editor{color:var(--text); min-height:120px}
-.sec-quill .ql-editor.ql-blank::before{color:var(--muted2); font-style:normal}
-.sec-quill .ql-snow .ql-stroke{stroke:var(--muted)}
-.sec-quill .ql-snow .ql-fill, .sec-quill .ql-snow .ql-stroke.ql-fill{fill:var(--muted)}
-.sec-quill .ql-snow .ql-picker{color:var(--muted)}
-.sec-quill .ql-snow .ql-picker-options{background:#141b2e; border:1px solid var(--border2)}
-.sec-quill .ql-toolbar.ql-snow button:hover .ql-stroke, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-stroke{stroke:var(--gold)}
-.sec-quill .ql-toolbar.ql-snow button:hover .ql-fill, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-fill{fill:var(--gold)}
-.sec-quill .ql-toolbar.ql-snow button:hover, .sec-quill .ql-toolbar.ql-snow button.ql-active{color:var(--gold)}
-/* Quill centreert het "link invoegen"-popupje standaard rond de tekstselectie, zonder rekening te
-   houden met de randen van zijn eigen container &mdash; bij een selectie dicht bij de linkerrand
-   van de (smalle) sectie-editor schiet het daardoor gedeeltelijk buiten de modal. left:50% met
-   een transform forceert het popupje om altijd gecentreerd te blijven binnen de editor zelf, wat
-   dit altijd voorkomt, ongeacht waar de selectie precies staat. !important is hier nodig omdat
-   Quill zelf een inline left/top-stijl zet. */
-.sec-quill{position:relative}
-.sec-quill .ql-snow .ql-tooltip{background:#141b2e; border:1px solid var(--border2); color:var(--text); box-shadow:0 6px 18px rgba(0,0,0,.4); left:50% !important; transform:translateX(-50%); max-width:calc(100% - 16px)}
-.sec-quill .ql-snow .ql-tooltip input[type=text]{background:#0c1220; border:1px solid var(--border2); color:var(--text)}
-/* Grootte van een ingevoegde afbeelding aanpassen: de standaard CSS "resize"-eigenschap geeft de
-   browser zijn eigen sleephoekje rechtsonder de afbeelding, zodra ze aangeklikt/geselecteerd is
-   &mdash; geen extra module nodig. De ingestelde breedte/hoogte komt als inline style op de
-   afbeelding te staan en wordt zo ook mee opgeslagen (zie de "style"-uitzondering in
-   sanitizeSectieHtml hierboven). Enkel in de editor zelf: in de alleen-lezen weergave
-   (.sectie-rijke-tekst) zou een sleephoekje niets betekenen, dus die blijft hier bewust buiten. */
-.sec-quill .ql-editor img{display:inline-block; max-width:100%; resize:both; overflow:hidden}
+.sec-quill .ql-toolbar.ql-snow, .loc-quill .ql-toolbar.ql-snow, [class^="quill-f"] .ql-toolbar.ql-snow{background:#141b2e; border:1px solid var(--border2); border-bottom:none; border-radius:8px 8px 0 0}
+.sec-quill .ql-container.ql-snow, .loc-quill .ql-container.ql-snow, [class^="quill-f"] .ql-container.ql-snow{background:#141b2e; border:1px solid var(--border2); border-radius:0 0 8px 8px; font-family:inherit; font-size:13px}
+.sec-quill .ql-editor, .loc-quill .ql-editor, [class^="quill-f"] .ql-editor{color:var(--text); min-height:120px}
+.sec-quill .ql-editor.ql-blank::before, .loc-quill .ql-editor.ql-blank::before, [class^="quill-f"] .ql-editor.ql-blank::before{color:var(--muted2); font-style:normal}
+.sec-quill .ql-snow .ql-stroke, .loc-quill .ql-snow .ql-stroke, [class^="quill-f"] .ql-snow .ql-stroke{stroke:var(--muted)}
+.sec-quill .ql-snow .ql-fill, .sec-quill .ql-snow .ql-stroke.ql-fill, .loc-quill .ql-snow .ql-fill, .loc-quill .ql-snow .ql-stroke.ql-fill, [class^="quill-f"] .ql-snow .ql-fill, [class^="quill-f"] .ql-snow .ql-stroke.ql-fill{fill:var(--muted)}
+.sec-quill .ql-snow .ql-picker, .loc-quill .ql-snow .ql-picker, [class^="quill-f"] .ql-snow .ql-picker{color:var(--muted)}
+.sec-quill .ql-snow .ql-picker-options, .loc-quill .ql-snow .ql-picker-options, [class^="quill-f"] .ql-snow .ql-picker-options{background:#141b2e; border:1px solid var(--border2)}
+.sec-quill .ql-toolbar.ql-snow button:hover .ql-stroke, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-stroke, .loc-quill .ql-toolbar.ql-snow button:hover .ql-stroke, .loc-quill .ql-toolbar.ql-snow button.ql-active .ql-stroke, [class^="quill-f"] .ql-toolbar.ql-snow button:hover .ql-stroke, [class^="quill-f"] .ql-toolbar.ql-snow button.ql-active .ql-stroke{stroke:var(--gold)}
+.sec-quill .ql-toolbar.ql-snow button:hover .ql-fill, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-fill, .loc-quill .ql-toolbar.ql-snow button:hover .ql-fill, .loc-quill .ql-toolbar.ql-snow button.ql-active .ql-fill, [class^="quill-f"] .ql-toolbar.ql-snow button:hover .ql-fill, [class^="quill-f"] .ql-toolbar.ql-snow button.ql-active .ql-fill{fill:var(--gold)}
+.sec-quill .ql-toolbar.ql-snow button:hover, .sec-quill .ql-toolbar.ql-snow button.ql-active, .loc-quill .ql-toolbar.ql-snow button:hover, .loc-quill .ql-toolbar.ql-snow button.ql-active, [class^="quill-f"] .ql-toolbar.ql-snow button:hover, [class^="quill-f"] .ql-toolbar.ql-snow button.ql-active{color:var(--gold)}
+/* Quill positioneert het "link invoegen"-popupje standaard via een eigen inline left/top,
+   berekend t.o.v. de tekstselectie &mdash; zonder rekening te houden met de randen van de modal of
+   het browservenster. Bij een smalle sectie-editor, of een editor dicht bij de rand van de modal,
+   schiet dat popupje daardoor gedeeltelijk buiten beeld. In plaats van het opnieuw t.o.v. de editor
+   te centreren (wat nog steeds buiten de modal kan vallen als de editor zelf dicht bij de rand
+   staat), wordt het popupje hier losgekoppeld van Quill's eigen positionering en gewoon altijd
+   precies in het midden van het browservenster getoond: position:fixed + top/left 50% met een
+   transform. Zo is het altijd volledig zichtbaar, ongeacht waar de cursor/selectie zich bevindt of
+   hoe smal de editor is. !important overschrijft zowel Quill's inline left/top-stijl als de
+   kleuren uit quill.snow.css zelf (die anders, bij gelijke CSS-specificiteit, als laatst geladen
+   bestand zouden kunnen winnen). */
+.sec-quill .ql-snow .ql-tooltip, .loc-quill .ql-snow .ql-tooltip, [class^="quill-f"] .ql-snow .ql-tooltip{
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translate(-50%, -50%) !important;
+  max-width: min(420px, calc(100vw - 32px)) !important;
+  z-index: 10000 !important;
+  background: #141b2e !important;
+  border: 1px solid var(--border2) !important;
+  color: var(--text) !important;
+  box-shadow: 0 10px 30px rgba(0,0,0,.5) !important;
+}
+.sec-quill .ql-snow .ql-tooltip input[type=text], .loc-quill .ql-snow .ql-tooltip input[type=text], [class^="quill-f"] .ql-snow .ql-tooltip input[type=text]{background:#0c1220 !important; border:1px solid var(--border2) !important; color:var(--text) !important}
+.sec-quill .ql-snow .ql-tooltip a, .loc-quill .ql-snow .ql-tooltip a, [class^="quill-f"] .ql-snow .ql-tooltip a{color:var(--gold) !important}
+/* Grootte van een ingevoegde afbeelding aanpassen: de browser-eigen CSS "resize"-eigenschap bleek in
+   de praktijk geen (bruikbaar) sleephoekje te tonen op een afbeelding binnen een contenteditable
+   Quill-editor, dus dat wordt hier vervangen door een eigen klein slepbaar hoekje (zie
+   maakAfbeeldingResizebaar in app.js): bij een klik op een afbeelding verschijnt er een goudkleurig
+   bolletje rechtsonder die afbeelding; daaraan slepen past de breedte aan (hoogte volgt automatisch
+   mee, de verhouding blijft dus behouden). .ql-container moet position:relative hebben zodat dat
+   bolletje er precies t.o.v. de afbeelding op geplakt kan worden. Enkel in de editor zelf: in de
+   alleen-lezen weergave (.sectie-rijke-tekst) is er toch niets om aan te slepen. */
+.sec-quill .ql-container, .loc-quill .ql-container, [class^="quill-f"] .ql-container{position:relative}
+.sec-quill .ql-editor img, .loc-quill .ql-editor img, [class^="quill-f"] .ql-editor img{display:inline-block; max-width:100%; cursor:pointer}
+.sec-quill .ql-editor img.sectie-img-actief, .loc-quill .ql-editor img.sectie-img-actief, [class^="quill-f"] .ql-editor img.sectie-img-actief{outline:2px solid var(--gold); outline-offset:1px}
+.sectie-img-resize-handle{position:absolute; width:14px; height:14px; border-radius:50%; background:var(--gold); border:2px solid #141b2e; box-shadow:0 1px 4px rgba(0,0,0,.5); cursor:nwse-resize; z-index:5}
 /* Bewust GEEN vaste kleur (bv. var(--text)) op koppen/citaten: deze rijke tekst wordt zowel op het
    donkere thema getoond (handleiding, kaart-popup) als binnen het witte "proces-verbaal"-papier
    van een documentweergave (.pv-doc, zie hierboven &mdash; licht op wit stond er zo goed als
