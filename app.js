@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r53";
+const APP_BUILD = "2026-12-10-r54";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -10222,9 +10222,18 @@ function beheerCodes(session){
         </div>
       </div>
       <div id="codeOpzoekenResult"></div>
+    </div>
+    <div style="margin-top:28px;padding-top:20px;border-top:1px solid var(--border2)">
+      <div style="margin-bottom:10px">
+        <strong>Volledige controle op weescodes</strong>
+        <div class="hint" style="margin-top:4px">Voor een code waar je geen vermoeden van hebt: dit leest eenmalig de volledige codes-collectie in om ze te vergelijken met ieders officiële code &mdash; maar toont NOOIT een geldige/officiële code, enkel codes die daar niet (meer) mee overeenkomen.</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="weescodesScanBtn">Alle weescodes opsporen</button>
+      <div id="weescodesResult" style="margin-top:12px"></div>
     </div>` : ""}
   </div>`);
   if (viewerIsAdmin) wireCodeOpzoeken(wrap, session);
+  if (viewerIsAdmin) wireWeescodesScan(wrap, session);
   if (!leden.length) return wrap;
   const resultEl = wrap.querySelector("#codeBeheerResult");
   const toonVoorLid = (memberId) => {
@@ -10349,6 +10358,64 @@ function wireCodeOpzoeken(wrap, session){
   };
   btn.addEventListener("click", zoekOp);
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") zoekOp(); });
+}
+// Hoort bij beheerCodes/wireCodeOpzoeken hierboven: in tegenstelling tot die twee (telkens een
+// gerichte get() op een gekende sleutel) leest dit WEL de volledige toegangscodesRef- én
+// ledencodesRef-collecties in &mdash; nodig om een code op te sporen waar je zelf geen vermoeden van
+// hebt. Om het "nooit alle codes tonen"-principe toch zoveel mogelijk te respecteren, wordt hier
+// nergens een geldige/officiële code getoond: elk document uit toegangscodesRef wordt enkel
+// vergeleken met de officiële code van dat lid (uit ledencodesRef) en meteen weer weggegooid zodra
+// die overeenkomt &mdash; enkel een mismatch (de code zelf dus) komt effectief op het scherm.
+function wireWeescodesScan(wrap, session){
+  const btn = wrap.querySelector("#weescodesScanBtn");
+  const resultEl = wrap.querySelector("#weescodesResult");
+  btn.addEventListener("click", () => {
+    btn.disabled = true;
+    resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Bezig met controleren (dit kan even duren)&hellip;</div>`;
+    Promise.all([toegangscodesRef.get(), ledencodesRef.get()]).then(([codesSnap, ledenCodesSnap]) => {
+      btn.disabled = false;
+      const officieleCodePerLid = {};
+      ledenCodesSnap.forEach(doc => { officieleCodePerLid[doc.id] = doc.data().code; });
+      const weesCodes = [];
+      codesSnap.forEach(doc => {
+        const code = doc.id;
+        const memberId = doc.data().memberId;
+        if (officieleCodePerLid[String(memberId)] !== code) weesCodes.push({ code, memberId });
+      });
+      resultEl.innerHTML = "";
+      if (!weesCodes.length){
+        resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Geen weescodes gevonden &mdash; alles klopt.</div>`;
+        return;
+      }
+      resultEl.appendChild(el(`<div class="hint" style="margin-bottom:8px">${weesCodes.length} weescode(s) gevonden:</div>`));
+      weesCodes.forEach(({ code, memberId }) => {
+        const m = db.members.find(x => x.id === memberId);
+        const naamLid = m ? m.naam : "een lid dat niet meer bestaat";
+        const row = el(`
+          <div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>Hoort bij <strong>${escapeHtml(naamLid)}</strong>: <code style="filter:blur(4px);cursor:pointer;transition:filter .15s" title="Klik om te tonen">${escapeHtml(code)}</code></div>
+            <button class="btn btn-danger btn-sm">Intrekken</button>
+          </div>`);
+        row.querySelector("code").addEventListener("click", (e) => { e.target.style.filter = "none"; });
+        row.querySelector("button").addEventListener("click", () => {
+          row.querySelector("button").disabled = true;
+          toegangscodesRef.doc(code).delete().then(() => {
+            logActiviteit(session, `Weescode "${code}" ingetrokken (opsporing)${m ? ` (${naamLid})` : ""}`);
+            DB.save(db);
+            row.remove();
+          }).catch(err => {
+            console.error("Intrekken weescode mislukt:", err);
+            row.querySelector("button").disabled = false;
+          });
+        });
+        resultEl.appendChild(row);
+      });
+    }).catch(err => {
+      btn.disabled = false;
+      console.error("Opsporen weescodes mislukt:", err);
+      resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Controleren mislukt. Probeer opnieuw.</div>`;
+    });
+  });
 }
 
 /* ============================================================
