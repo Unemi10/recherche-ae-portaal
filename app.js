@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r52";
+const APP_BUILD = "2026-12-10-r53";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -10196,6 +10196,15 @@ function beheerOpslag(session){
 // toegangscodesRef/ledencodesRef-collecties (zie bovenaan dit bestand). In plaats daarvan kiest
 // de kijker een lid uit de al-geladen (niet-geheime) ledenlijst, en wordt enkel de code van dát
 // ene lid gericht opgevraagd via get() op een gekende sleutel.
+//
+// Daarnaast (enkel voor admins, zie "Code opzoeken" onderaan): een gerichte opzoeking OP EEN
+// INGETYPTE CODE, bedoeld om een "weesdocument" terug te vinden &mdash; een toegangscode die ooit
+// manueel of via een oudere versie van deze app werd aangemaakt en intussen niet meer de
+// "officiële", in ledencodesRef bijgehouden code van dat lid is (bv. blijft iemand nog altijd
+// kunnen inloggen met een code die je dacht ingetrokken te hebben). Ook dit blijft een gerichte
+// get() op exact de ingetypte code &mdash; nooit een list()/query() over alle codes &mdash; dus het
+// "nooit alles tonen"-principe hierboven blijft overeind: je kan enkel bevestigen of een code die
+// je zelf al kent/vermoedt bestaat, niet alle bestaande codes opvragen.
 function beheerCodes(session){
   const viewerIsAdmin = isAdmin(session);
   const leden = zichtbareLeden().slice().sort((a, b) => (a.volgorde ?? 0) - (b.volgorde ?? 0));
@@ -10203,7 +10212,19 @@ function beheerCodes(session){
     <div class="hint" style="margin-bottom:16px">Om een toegangscode te beschermen toont dit scherm nooit alle codes tegelijk &mdash; kies hieronder een lid om enkel diens code te bekijken of te beheren.</div>
     ${leden.length ? `<div class="field"><label>Lid</label><select id="fCodeMember">${leden.map(m => `<option value="${m.id}">${escapeHtml(m.naam)}${m.heeftCode ? " — heeft al een code" : ""}</option>`).join("")}</select></div>` : `<div class="muted">Geen leden gevonden.</div>`}
     <div id="codeBeheerResult" style="margin-top:14px"></div>
+    ${viewerIsAdmin ? `
+    <div style="margin-top:28px;padding-top:20px;border-top:1px solid var(--border2)">
+      <div class="field">
+        <label>Code opzoeken (bv. om een vermoede weescode te controleren)</label>
+        <div style="display:flex;gap:8px">
+          <input id="fCodeOpzoeken" placeholder="bv. TEST" maxlength="20" style="flex:1">
+          <button class="btn btn-ghost btn-sm" id="codeOpzoekenBtn">Opzoeken</button>
+        </div>
+      </div>
+      <div id="codeOpzoekenResult"></div>
+    </div>` : ""}
   </div>`);
+  if (viewerIsAdmin) wireCodeOpzoeken(wrap, session);
   if (!leden.length) return wrap;
   const resultEl = wrap.querySelector("#codeBeheerResult");
   const toonVoorLid = (memberId) => {
@@ -10262,6 +10283,72 @@ function beheerCodes(session){
   wrap.querySelector("#fCodeMember").addEventListener("change", (e) => toonVoorLid(+e.target.value));
   toonVoorLid(leden[0].id);
   return wrap;
+}
+// Hoort bij beheerCodes hierboven: gerichte get() op exact de ingetypte code (nooit een list() over
+// alle codes), bedoeld om een weesdocument terug te vinden &mdash; een toegangscode die nog bestaat
+// in toegangscodesRef maar niet (meer) de "officiële" code van dat lid is volgens ledencodesRef (bv.
+// na een manuele Firestore-wijziging, of een code die op een andere manier dan via deze app werd
+// aangemaakt). Enkel voor admins; de knop/het veld staan er sowieso al enkel voor hen (zie beheerCodes).
+function wireCodeOpzoeken(wrap, session){
+  const input = wrap.querySelector("#fCodeOpzoeken");
+  const btn = wrap.querySelector("#codeOpzoekenBtn");
+  const resultEl = wrap.querySelector("#codeOpzoekenResult");
+  const zoekOp = () => {
+    const code = input.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!code){ resultEl.innerHTML = ""; return; }
+    btn.disabled = true;
+    resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Zoeken&hellip;</div>`;
+    toegangscodesRef.doc(code).get().then(snap => {
+      btn.disabled = false;
+      if (!snap.exists){
+        resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Deze code bestaat niet (meer).</div>`;
+        return;
+      }
+      const memberId = snap.data().memberId;
+      const m = db.members.find(x => x.id === memberId);
+      const naamLid = m ? m.naam : null;
+      ledencodesRef.doc(String(memberId)).get().then(ledSnap => {
+        const officieleCode = ledSnap.exists ? ledSnap.data().code : null;
+        const isOfficieel = officieleCode === code;
+        resultEl.innerHTML = "";
+        resultEl.appendChild(el(`
+          <div class="card" style="padding:14px">
+            <div style="margin-bottom:10px">Code <strong>${escapeHtml(code)}</strong> hoort bij
+              ${naamLid ? `<strong>${escapeHtml(naamLid)}</strong>` : `een lid dat niet meer bestaat`}${
+                isOfficieel
+                  ? " — dit is diens huidige, officiële code."
+                  : " — <strong>dit is GEEN officiële code meer</strong> (een los weesdocument, naast een eventuele echte code van dit lid)."
+              }
+            </div>
+            <button class="btn btn-danger btn-sm" id="codeOpzoekenIntrekBtn">Intrekken</button>
+          </div>`));
+        resultEl.querySelector("#codeOpzoekenIntrekBtn").addEventListener("click", () => {
+          resultEl.querySelector("#codeOpzoekenIntrekBtn").disabled = true;
+          const batch = firebase.firestore().batch();
+          batch.delete(toegangscodesRef.doc(code));
+          if (isOfficieel) batch.delete(ledencodesRef.doc(String(memberId)));
+          batch.commit().then(() => {
+            if (isOfficieel && m) m.heeftCode = false;
+            logActiviteit(session, `Toegangscode "${code}" ingetrokken${naamLid ? ` (${naamLid}${isOfficieel ? "" : ", weesdocument"})` : " (weesdocument, lid niet meer gevonden)"}`);
+            DB.save(db);
+            resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Ingetrokken.</div>`;
+          }).catch(err => {
+            console.error("Intrekken (opzoeken) mislukt:", err);
+            resultEl.querySelector("#codeOpzoekenIntrekBtn").disabled = false;
+          });
+        });
+      }).catch(err => {
+        console.error("Controleren officiële code mislukt:", err);
+        resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Opzoeken mislukt. Probeer opnieuw.</div>`;
+      });
+    }).catch(err => {
+      btn.disabled = false;
+      console.error("Opzoeken toegangscode mislukt:", err);
+      resultEl.innerHTML = `<div class="muted" style="padding:10px 0">Opzoeken mislukt. Probeer opnieuw.</div>`;
+    });
+  };
+  btn.addEventListener("click", zoekOp);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") zoekOp(); });
 }
 
 /* ============================================================
