@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r44";
+const APP_BUILD = "2026-12-10-r45";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -1540,10 +1540,12 @@ function wireOpmaakToolbars(container, selector){
 function tekstIsHtml(tekst){
   return /<[a-z][\s\S]*>/i.test(tekst || "");
 }
-// Enkel de URI-schema's die we echt nodig hebben: gewone links, mailto, en de base64 data-URL's die
-// de afbeeldingen-tussen-de-tekst-functie hieronder gebruikt (zie kiesEnVoegAfbeeldingToe). Alles
-// andere (bv. javascript:) wordt door DOMPurify sowieso al geweerd, maar dit sluit het nog explicieter uit.
-const SECTIE_HTML_URI_REGEX = /^(?:(?:https?|mailto):|data:image\/(?:png|jpe?g|gif|webp);base64,|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+// Enkel de URI-schema's die we echt nodig hebben: gewone links, mailto, "fotoref:" (de lichte
+// foto-ID-verwijzing die ingevoegde afbeeldingen voortaan gebruiken i.p.v. hun volledige base64,
+// zie kiesEnVoegAfbeeldingToe) en, voor oudere/nog niet opnieuw-opgeslagen secties, de base64
+// data-URL's van vóór die wijziging. Alles andere (bv. javascript:) wordt door DOMPurify sowieso
+// al geweerd, maar dit sluit het nog explicieter uit.
+const SECTIE_HTML_URI_REGEX = /^(?:(?:https?|mailto|fotoref):|data:image\/(?:png|jpe?g|gif|webp);base64,|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 function sanitizeSectieHtml(html){
   if (typeof DOMPurify === "undefined") return escapeHtml(html);
   return DOMPurify.sanitize(html || "", {
@@ -1601,6 +1603,12 @@ const SECTIE_QUILL_TOOLBAR = [
 // JPEG kent geen transparantie en zou dit anders altijd met een zwarte achtergrond invullen.
 // Ondersteunt de browser toevallig geen WEBP-encodering, dan valt toDataURL() vanzelf terug op
 // PNG (ook met transparantie, enkel iets groter in bestandsgrootte).
+// De gecomprimeerde afbeelding wordt, net als een gewone foto-bijlage, apart opgeslagen in de
+// recherche_fotos-collectie in plaats van als base64 rechtstreeks in de sectie-tekst &mdash; anders
+// zou een document met een paar ingevoegde afbeeldingen al snel tegen Firestore's limiet van 1 MiB
+// per document kunnen aanlopen. In de HTML komt enkel een lichte "fotoref://<id>"-verwijzing te
+// staan; hydrateerFotoRef/wireFotoRefHydratatie vullen die overal waar ze getoond wordt weer aan
+// met het echte beeld (zie hierboven).
 function kiesEnVoegAfbeeldingToe(quill){
   const input = document.createElement("input");
   input.type = "file";
@@ -1611,10 +1619,13 @@ function kiesEnVoegAfbeeldingToe(quill){
     const kanTransparantZijn = /^image\/(png|gif|webp)$/.test(file.type);
     const formaat = kanTransparantZijn ? "image/webp" : "image/jpeg";
     comprimeerFoto(file, 900, 0.75, formaat).then(dataUrl => {
-      const bereik = quill.getSelection(true) || { index: quill.getLength() };
-      quill.insertEmbed(bereik.index, "image", dataUrl, "user");
-      quill.setSelection(bereik.index + 1);
-    }).catch(err => alert("Kon de afbeelding niet verwerken: " + err.message));
+      return uploadFotoDataUrl(dataUrl, getSession()).then(id => {
+        fotoCache[id] = dataUrl; // meteen gecached, zodat de hydratatie hieronder geen extra laadbeurt nodig heeft
+        const bereik = quill.getSelection(true) || { index: quill.getLength() };
+        quill.insertEmbed(bereik.index, "image", "fotoref://" + id, "user");
+        quill.setSelection(bereik.index + 1);
+      });
+    }).catch(err => alert("Kon de afbeelding niet verwerken of opslaan: " + err.message));
   });
   input.click();
 }
@@ -1670,7 +1681,12 @@ function maakAfbeeldingResizebaar(quill, onChange){
       // Tijdelijk de selectie-klasse weghalen zodat die niet mee in de opgeslagen HTML terechtkomt
       // (de klasse dient enkel om het gouden kadertje te tonen zolang de afbeelding geselecteerd is).
       actief.classList.remove("sectie-img-actief");
-      onChange(quill.root.innerHTML);
+      // dehydrateerFotoRefsVoorOpslag is hier nodig (en niet pas bij de eerstvolgende "text-change"
+      // zoals in wireSectieQuillEditor): een sleepbeweging past enkel de inline style van de
+      // afbeelding aan via de DOM, zonder dat Quill zelf daarbij een "text-change" afvuurt, dus
+      // zonder deze aanroep zou hier anders de volle, gehydrateerde (en dus weer zware) HTML
+      // bewaard worden in plaats van de lichte "fotoref://"-verwijzing.
+      onChange(dehydrateerFotoRefsVoorOpslag(quill.root.innerHTML));
       actief.classList.add("sectie-img-actief");
     }
     document.addEventListener("mousemove", onMove);
@@ -1691,7 +1707,7 @@ function wireSectieQuillEditor(container, tekst, onChange){
   const seedHtml = tekst ? (tekstIsHtml(tekst) ? sanitizeSectieHtml(tekst) : renderOpgemaakteTekst(tekst)) : "";
   if (seedHtml) quill.clipboard.dangerouslyPasteHTML(seedHtml);
   quill.getModule("toolbar").addHandler("image", () => kiesEnVoegAfbeeldingToe(quill));
-  quill.on("text-change", () => onChange(quill.root.innerHTML));
+  quill.on("text-change", () => onChange(dehydrateerFotoRefsVoorOpslag(quill.root.innerHTML)));
   maakAfbeeldingResizebaar(quill, onChange);
   return true;
 }
@@ -1811,27 +1827,47 @@ function verwijderFoto(id){
   delete fotoCache[id];
   fotosCollectionRef.doc(id).delete().catch(err => console.error("Foto verwijderen uit database mislukt:", err));
 }
+// Haalt alle "fotoref://<id>"-verwijzingen (ingevoegde Quill-afbeeldingen, zie
+// kiesEnVoegAfbeeldingToe) uit een stuk sectie-HTML. Die afbeeldingen zitten niet in een eigen
+// fotos/foto_s-reeks (zoals gewone bijlagen), maar verweven in de tekst zelf, dus fotoIdsVanDoc/
+// fotoIdsVanDossier hieronder moeten de tekstvelden hier apart op doorzoeken om ze bij het
+// verwijderen van een document/dossier ook effectief uit recherche_fotos te halen i.p.v. weeskopie
+// te laten.
+function fotoRefIdsInTekst(tekst){
+  if (!tekst) return [];
+  const ids = [];
+  const re = /fotoref:\/\/([a-z0-9]+)/g;
+  let m;
+  while ((m = re.exec(tekst))) ids.push(m[1]);
+  return ids;
+}
 // Verzamelt alle foto-ID's die ergens in één document hangen (hoofdfoto's, per sectie/locatie,
-// aanvullingen, de verdachten/pand-foto's van een Bijstandsaanvraag), zodat ze bij het verwijderen
-// van dat document ook effectief uit recherche_fotos gehaald kunnen worden in plaats van weeskopie
-// te worden.
+// aanvullingen, de verdachten/pand-foto's van een Bijstandsaanvraag, en nu ook alle inline
+// Quill-afbeeldingen in de tekstvelden), zodat ze bij het verwijderen van dat document ook
+// effectief uit recherche_fotos gehaald kunnen worden in plaats van weeskopie te worden.
 function fotoIdsVanDoc(doc){
   const ids = [];
   if (doc.foto_s) ids.push(...doc.foto_s);
-  if (doc.secties) doc.secties.forEach(s => { if (s.fotos) ids.push(...s.fotos); });
-  if (doc.locaties) doc.locaties.forEach(l => { if (l.foto_s) ids.push(...l.foto_s); });
-  if (doc.aanvullingen) doc.aanvullingen.forEach(a => { if (a.foto_s) ids.push(...a.foto_s); });
+  if (doc.secties) doc.secties.forEach(s => { if (s.fotos) ids.push(...s.fotos); ids.push(...fotoRefIdsInTekst(s.tekst)); });
+  if (doc.locaties) doc.locaties.forEach(l => { if (l.foto_s) ids.push(...l.foto_s); ids.push(...fotoRefIdsInTekst(l.tekst)); });
+  if (doc.aanvullingen) doc.aanvullingen.forEach(a => { if (a.foto_s) ids.push(...a.foto_s); ids.push(...fotoRefIdsInTekst(a.tekst)); });
   if (doc.verdachtenFotos) ids.push(...doc.verdachtenFotos);
   if (doc.pandFotos) ids.push(...doc.pandFotos);
+  ids.push(...fotoRefIdsInTekst(doc.bevindingen));
+  ids.push(...fotoRefIdsInTekst(doc.inhoud));
+  ids.push(...fotoRefIdsInTekst(doc.reden));
+  ids.push(...fotoRefIdsInTekst(doc.verdachtenInfo));
+  ids.push(...fotoRefIdsInTekst(doc.pand));
   return ids;
 }
 // Idem, maar dan alle foto-ID's van een volledig dossier (betrokkenen, voertuigen, en alle
 // documenten erin) &mdash; gebruikt bij het volledig verwijderen van een dossier.
 function fotoIdsVanDossier(d){
   const ids = [];
-  (d.betrokkenen || []).forEach(b => { if (b.fotos) ids.push(...b.fotos); });
-  (d.voertuigen || []).forEach(v => { if (v.fotos) ids.push(...v.fotos); });
+  (d.betrokkenen || []).forEach(b => { if (b.fotos) ids.push(...b.fotos); ids.push(...fotoRefIdsInTekst(b.signalement)); });
+  (d.voertuigen || []).forEach(v => { if (v.fotos) ids.push(...v.fotos); ids.push(...fotoRefIdsInTekst(v.notities)); });
   (d.documenten || []).forEach(doc => ids.push(...fotoIdsVanDoc(doc)));
+  ids.push(...fotoRefIdsInTekst(d.samenvatting));
   return ids;
 }
 // Foto-ID's die tijdens het bewerken van een open formulier via het kruisje verwijderd zijn, maar
@@ -1862,6 +1898,77 @@ function laadFoto(id, onGeladen, onNietGevonden){
     console.error("Foto laden mislukt:", err);
     if (onNietGevonden) onNietGevonden();
   });
+}
+// Ingevoegde Quill-afbeeldingen (zie kiesEnVoegAfbeeldingToe) worden NIET meer als zware base64
+// rechtstreeks in de sectie-HTML bewaard &mdash; dat zou bij genoeg afbeeldingen de Firestore-limiet
+// van 1 MiB per document kunnen overschrijden. In de plaats daarvan staat in de HTML enkel een
+// lichte verwijzing ("fotoref://<id>") naar het effectieve beeld, dat net als een gewone
+// foto-bijlage apart in de recherche_fotos-collectie zit. Deze twee functies vullen zo'n
+// verwijzing, waar ze ook in de DOM opduikt (in een Quill-editor bij het openen van een bestaand
+// document, of in de alleen-lezen documentweergave), aan met het echte beeld.
+function hydrateerFotoRef(img){
+  const ref = img.getAttribute("src");
+  const id = ref && ref.indexOf("fotoref://") === 0 ? ref.slice("fotoref://".length) : null;
+  if (!id || img.dataset.fotorefGeladen) return;
+  img.dataset.fotorefGeladen = "1";
+  img.dataset.fotoref = id; // blijft bewaard ook nadat src hieronder naar de echte (zware) data wijst,
+  // zodat dehydrateerFotoRefsVoorOpslag (zie wireSectieQuillEditor) de lichte verwijzing altijd kan
+  // herstellen vóór opslag, ongeacht wat er intussen in de live DOM staat.
+  img.removeAttribute("src"); // geen "gebroken afbeelding"-icoontje tonen terwijl we laden
+  laadFoto(id,
+    (dataUrl) => { img.src = dataUrl; },
+    () => { img.alt = "Afbeelding niet gevonden of verwijderd"; }
+  );
+}
+// Keert de hydratatie hierboven om: herstelt bij elke <img data-fotoref="ID"> de lichte
+// "fotoref://ID"-verwijzing in haar src, ongeacht wat daar op dat moment staat (bv. de volle
+// base64-preview die hydrateerFotoRef erin gezet heeft zodat je tijdens het bewerken gewoon ziet
+// wat je hebt ingevoegd). Zonder deze stap zou een "text-change" die na het hydrateren afgaat (bv.
+// omdat je nog verder typt in een bestaand, al geopend document) de volledige afbeelding opnieuw
+// rechtstreeks in de bewaarde tekst meenemen &mdash; precies het probleem dat dit hele mechanisme
+// net moest oplossen. Wordt in wireSectieQuillEditor bij elke "text-change" toegepast, vóór
+// onChange(...) de tekst doorgeeft om te bewaren.
+function dehydrateerFotoRefsVoorOpslag(html){
+  if (!html || html.indexOf("data-fotoref=") === -1) return html;
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  div.querySelectorAll("img[data-fotoref]").forEach(img => {
+    img.setAttribute("src", "fotoref://" + img.getAttribute("data-fotoref"));
+    img.removeAttribute("data-fotoref");
+    // "data-fotoref-geladen" dient enkel als vlag binnen hydrateerFotoRef om een afbeelding niet
+    // dubbel te laden binnen dezelfde paginaweergave &mdash; zou die vlag mee opgeslagen worden, dan
+    // zou een volgende, verse weergave van dit document (nieuwe pagina, nieuwe DOM-knopen) deze
+    // afbeelding ten onrechte als "al geladen" overslaan en dus nooit meer hydrateren.
+    img.removeAttribute("data-fotoref-geladen");
+  });
+  return div.innerHTML;
+}
+// Eén globale waarnemer voor de volledige pagina (i.p.v. bij elk van de tientallen
+// render()/render_()-functies in deze app apart te moeten hydrateren, wat snel een vergeten plek
+// zou opleveren): vult automatisch elke "fotoref://"-afbeelding aan zodra ze ergens in de DOM
+// verschijnt, in zowel #app als #modal-root (vandaar dat op document.body geluisterd wordt).
+function wireFotoRefHydratatie(){
+  const scan = (root) => { if (root.querySelectorAll) root.querySelectorAll('img[src^="fotoref://"]').forEach(hydrateerFotoRef); };
+  scan(document.body);
+  new MutationObserver((mutaties) => {
+    mutaties.forEach(m => m.addedNodes.forEach(node => {
+      if (node.nodeType !== 1) return;
+      if (node.matches && node.matches('img[src^="fotoref://"]')) hydrateerFotoRef(node);
+      scan(node);
+    }));
+  }).observe(document.body, { childList: true, subtree: true });
+}
+// Een export-/afdrukpagina (zie exporteerDossierAlsPdf/exporteerDocumentAlsPdf verderop) is een
+// volledig los browservenster (window.open), dat buiten het bereik van de MutationObserver
+// hierboven valt &mdash; zonder deze stap zouden ingevoegde Quill-afbeeldingen daar dus als gebroken
+// afbeelding verschijnen. Vervangt daarom elke "fotoref://<id>"-verwijzing in een stuk export-HTML
+// rechtstreeks door haar echte base64-data (na die, indien nodig, eerst uit recherche_fotos
+// opgehaald te hebben), zodat de exportpagina volledig op zichzelf staat.
+function vervangFotoRefsVoorExport(html){
+  const ids = [...new Set(fotoRefIdsInTekst(html))];
+  if (!ids.length) return Promise.resolve(html);
+  return Promise.all(ids.map(id => new Promise(resolve => laadFoto(id, resolve, resolve))))
+    .then(() => html.replace(/fotoref:\/\/([a-z0-9]+)/g, (orig, id) => fotoCache[id] || orig));
 }
 function openFotoLightbox(dataUrl){
   const overlay = document.createElement("div");
@@ -7765,15 +7872,21 @@ function genereerDossierExportHtml(d, session){
 </html>`;
 }
 function exporteerDossierAlsPdf(d, session){
-  const html = genereerDossierExportHtml(d, session);
+  // window.open() gebeurt bewust meteen, synchroon binnen de kliklus-afhandeling &mdash; wacht je
+  // hier eerst op (asynchroon) foto's ophalen, dan ziet de browser dit niet meer als een rechtstreeks
+  // gevolg van de gebruikersklik en blokkeert hij het nieuwe venster als pop-up.
   const win = window.open("", "_blank");
   if (!win){
     alert("Kon geen nieuw venster openen. Controleer of pop-ups toegelaten zijn voor deze site.");
     return;
   }
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+  win.document.write("<p style=\"font-family:sans-serif;padding:40px;color:#444\">Document wordt voorbereid&hellip;</p>");
+  const html = genereerDossierExportHtml(d, session);
+  vervangFotoRefsVoorExport(html).then(finaleHtml => {
+    win.document.open();
+    win.document.write(finaleHtml);
+    win.document.close();
+  });
 }
 // Bouwt een zelfstandige afdruk-/exportpagina voor &eacute;&eacute;n enkel document (bv. een
 // Bijstandsaanvraag), zodat dit apart doorgestuurd kan worden &mdash; bv. naar de leiding van een
@@ -7831,15 +7944,20 @@ function genereerDocumentExportHtml(doc, dossierObj){
 </html>`;
 }
 function exporteerDocumentAlsPdf(doc, dossierObj){
-  const html = genereerDocumentExportHtml(doc, dossierObj);
+  // Zie exporteerDossierAlsPdf hierboven: window.open() gebeurt bewust meteen/synchroon, vóór het
+  // (asynchrone) ophalen van eventuele ingevoegde afbeeldingen, om pop-upblokkering te vermijden.
   const win = window.open("", "_blank");
   if (!win){
     alert("Kon geen nieuw venster openen. Controleer of pop-ups toegelaten zijn voor deze site.");
     return;
   }
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
+  win.document.write("<p style=\"font-family:sans-serif;padding:40px;color:#444\">Document wordt voorbereid&hellip;</p>");
+  const html = genereerDocumentExportHtml(doc, dossierObj);
+  vervangFotoRefsVoorExport(html).then(finaleHtml => {
+    win.document.open();
+    win.document.write(finaleHtml);
+    win.document.close();
+  });
 }
 
 /* ---------------- document toevoegen: type kiezen ---------------- */
@@ -10049,6 +10167,7 @@ function render(){
 
 render();
 startDbSyncMetAuth();
+wireFotoRefHydratatie();
 // Vangt meteen een tab die al een tijdje in een inactieve achtergrond-subtab openstond (dus geen
 // visibilitychange zou triggeren vóór de eerste opslag) — zie APP_BUILD hierboven.
 controleerAppVersie();
