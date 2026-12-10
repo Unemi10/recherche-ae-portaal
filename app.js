@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r46";
+const APP_BUILD = "2026-12-10-r47";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -1606,6 +1606,22 @@ const SECTIE_QUILL_TOOLBAR = [
   ["blockquote", "link", "image"],
   ["clean"]
 ];
+// Quill's ingebouwde "image"-opmaak controleert zelf, bij elke insertEmbed(), of de meegegeven src
+// een toegelaten URL-schema heeft (standaard enkel http/https/data) &mdash; alles daarbuiten vervangt
+// Quill STILZWIJGEND (geen enkele foutmelding, nergens) door een lege/ongeldige afbeelding. Onze
+// eigen "fotoref://<id>"-verwijzing (zie hieronder/hierboven) viel daar dus buiten: de upload zelf
+// lukte wel, maar de afbeelding verscheen nooit in de editor. Hier wordt dat schema alsnog expliciet
+// toegelaten, één keer bij het laden van de app, voor elke Quill-editor in deze pagina.
+if (typeof Quill !== "undefined"){
+  const QuillAfbeeldingFormat = Quill.import("formats/image");
+  if (QuillAfbeeldingFormat && typeof QuillAfbeeldingFormat.sanitize === "function"){
+    const origineleAfbeeldingSanitize = QuillAfbeeldingFormat.sanitize;
+    QuillAfbeeldingFormat.sanitize = function(url){
+      if (typeof url === "string" && url.indexOf("fotoref://") === 0) return url;
+      return origineleAfbeeldingSanitize.call(this, url);
+    };
+  }
+}
 // Opent een bestandskiezer, comprimeert de gekozen foto (zelfde functie als de gewone
 // foto-bijlagen) en voegt ze als afbeelding rechtstreeks tussen de tekst in, op de cursorpositie.
 // Bestandstypes die een doorzichtige achtergrond kunnen hebben (PNG/GIF/WEBP, bv. een logo)
