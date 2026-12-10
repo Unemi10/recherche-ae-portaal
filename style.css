@@ -316,6 +316,32 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .sec-move-btn{color:var(--muted); font-size:13px; cursor:pointer; padding:2px 5px; border-radius:5px; flex-shrink:0}
 .sec-move-btn:hover{color:var(--gold); background:#1a2234}
 .sec-move-btn.is-disabled{opacity:.25; pointer-events:none}
+/* ---------- Quill (rijke tekst voor sectie-editors, Fase 2) ----------
+   Quill's "snow"-thema gaat standaard uit van een lichte achtergrond; deze overschrijvingen passen
+   het aan het donkere thema van het portaal aan. .sec-quill is de editor-container tijdens het
+   bewerken; .sectie-rijke-tekst (gebruikt via renderSectieTekst) is de alleen-lezen weergave en
+   hergebruikt bewust dezelfde .ql-editor-klasse, zodat koppen/lijsten/citaten er ook daar hetzelfde
+   uitzien als in de editor, zonder los CSS te moeten herschrijven. */
+.sec-quill .ql-toolbar.ql-snow{background:#141b2e; border:1px solid var(--border2); border-bottom:none; border-radius:8px 8px 0 0}
+.sec-quill .ql-container.ql-snow{background:#141b2e; border:1px solid var(--border2); border-radius:0 0 8px 8px; font-family:inherit; font-size:13px}
+.sec-quill .ql-editor{color:var(--text); min-height:120px}
+.sec-quill .ql-editor.ql-blank::before{color:var(--muted2); font-style:normal}
+.sec-quill .ql-snow .ql-stroke{stroke:var(--muted)}
+.sec-quill .ql-snow .ql-fill, .sec-quill .ql-snow .ql-stroke.ql-fill{fill:var(--muted)}
+.sec-quill .ql-snow .ql-picker{color:var(--muted)}
+.sec-quill .ql-snow .ql-picker-options{background:#141b2e; border:1px solid var(--border2)}
+.sec-quill .ql-toolbar.ql-snow button:hover .ql-stroke, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-stroke{stroke:var(--gold)}
+.sec-quill .ql-toolbar.ql-snow button:hover .ql-fill, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-fill{fill:var(--gold)}
+.sec-quill .ql-toolbar.ql-snow button:hover, .sec-quill .ql-toolbar.ql-snow button.ql-active{color:var(--gold)}
+.sec-quill .ql-snow .ql-tooltip{background:#141b2e; border:1px solid var(--border2); color:var(--text); box-shadow:0 6px 18px rgba(0,0,0,.4)}
+.sec-quill .ql-snow .ql-tooltip input[type=text]{background:#0c1220; border:1px solid var(--border2); color:var(--text)}
+.ql-editor.sectie-rijke-tekst{padding:0; color:inherit}
+.ql-editor.sectie-rijke-tekst h2, .ql-editor.sectie-rijke-tekst h3, .ql-editor.sectie-rijke-tekst h4{color:var(--text); margin:12px 0 6px}
+.ql-editor.sectie-rijke-tekst h2:first-child, .ql-editor.sectie-rijke-tekst h3:first-child, .ql-editor.sectie-rijke-tekst h4:first-child{margin-top:0}
+.ql-editor.sectie-rijke-tekst blockquote{border-left:3px solid var(--gold); padding-left:12px; margin:8px 0; color:var(--muted)}
+.ql-editor.sectie-rijke-tekst a{color:var(--gold)}
+.ql-editor.sectie-rijke-tekst img{max-width:100%; border-radius:8px; margin:8px 0}
+.ql-editor.sectie-rijke-tekst ul, .ql-editor.sectie-rijke-tekst ol{margin:6px 0 6px 20px; padding:0}
 .muted{color:var(--muted)}
 .section-title{font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 16px}
 /* Dienst-header boven een ledengroep (Recherche / Arrestatie Eenheid): logo + duidelijk grotere
