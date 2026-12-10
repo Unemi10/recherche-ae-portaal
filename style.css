@@ -255,6 +255,11 @@ button{font-family:inherit}
    spaties) mag nooit de volledige paragraaf (en zo de hele pagina) breder duwen dan het scherm —
    dat was de eigenlijke oorzaak van de horizontale scroll in de handleiding-weergave. */
 .verslag-tekst{font-size:13px; line-height:1.7; overflow-wrap:break-word; word-break:break-word}
+/* De echte, bevestigde oorzaak van de horizontale scrollbar: text-align:justify (Quill's
+   "uitvullen") duwde de regel net over de rand van de kaart. "Justify" is intussen uit de
+   uitlijnknoppen van de editor gehaald (zie SECTIE_QUILL_TOOLBAR in app.js), maar reeds opgeslagen
+   tekst met de ql-align-justify-klasse moet hier ook alsnog teruggezet worden naar links uitgelijnd. */
+.verslag-tekst .ql-align-justify{text-align:left}
 .verslag-tekst ul{margin:6px 0 6px 20px; padding:0}
 .verslag-tekst li{margin-bottom:4px}
 .verslag-tekst strong{color:inherit; font-weight:700}
