@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r50";
+const APP_BUILD = "2026-12-10-r51";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -1598,10 +1598,18 @@ function sectieTekstTrim(tekst){
 // regel staat: die centreert/verschuift gewoon mee met de uitlijning van die regel, zonder dat
 // daar aparte knoppen voor nodig zijn. Dit is Quill's eigen ingebouwde "align"-opmaak (via de
 // ql-align-*-klassen uit quill.snow.css, dat al globaal ingeladen is), dus geen extra registratie nodig.
+// Let op: "justify" (uitvullen) zit hier bewust NIET bij { align: [...] } &mdash; uitgevulde tekst
+// (ql-align-justify) bleek in de read-only weergave (.verslag-tekst) een horizontale scrollbar te
+// veroorzaken (een gekend soort renderbug bij text-align:justify, waarschijnlijk door
+// sub-pixel-afronding bij het spreiden van de woordspaties net tegen de kaartrand aan). Linksuitlijnen
+// in plaats van uitvullen heeft dat euvel niet en blijft prima leesbaar, dus die derde keuze is
+// simpelweg geschrapt i.p.v. een fragiele CSS-workaround erbovenop te stapelen. Reeds opgeslagen
+// ql-align-justify-inhoud (van vóór deze wijziging) wordt in style.css alsnog teruggezet naar
+// links uitgelijnd, zodat de scrollbar ook daar meteen verdwijnt.
 const SECTIE_QUILL_TOOLBAR = [
   [{ header: [2, 3, 4, false] }],
   ["bold", "italic", "underline"],
-  [{ align: [] }],
+  [{ align: ["", "center", "right"] }],
   [{ list: "ordered" }, { list: "bullet" }],
   ["blockquote", "link", "image"],
   ["clean"]
