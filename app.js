@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r45";
+const APP_BUILD = "2026-12-10-r46";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -725,12 +725,18 @@ const DB = {
       const schoonD = JSON.parse(JSON.stringify(d));
       const vorige = dossiersBijLaatsteSync[d.id];
       if (vorige && JSON.stringify(vorige) === JSON.stringify(schoonD)) return; // ongewijzigd
+      // Vóór het opslaan al nagaan welke foto's (bijlage of inline Quill-afbeelding) uit dit
+      // dossier verdwenen zijn t.o.v. de laatst-gekende staat, zodat die ook effectief uit
+      // recherche_fotos gehaald worden i.p.v. weeskopie te blijven &mdash; dit vangt elke
+      // verwijdering op, ongeacht via welk formulier/veld ze gebeurde.
+      verwijderWeesFotoIds(vorige, schoonD);
       saveDossierDoc(d.id, schoonD);
     });
     Object.keys(dossiersBijLaatsteSync).forEach(id => {
       if (huidigeIds.has(id)) return;
       // Dossier is lokaal verwijderd (zie bv. "Dossier volledig verwijderen") -> ook in Firestore
-      // opruimen.
+      // opruimen. (De foto's van dit dossier zelf worden al bij dat verwijderen opgeruimd, zie
+      // fotoIdsVanDossier(liveObj).forEach(verwijderFoto) verderop in de code.)
       dossiersRef.doc(id).delete().then(() => { delete dossiersBijLaatsteSync[id]; delete dossiersVersies[id]; })
         .catch(err => console.error("Verwijderen dossier mislukt:", err));
     });
@@ -1570,9 +1576,13 @@ function renderSectieTekst(tekst){
 // Verwijdert opmaaktags om te beoordelen of een Quill-sectie "leeg" is (bv. enkel "<p><br></p>" nadat
 // alle tekst weer gewist werd) &mdash; zonder dit zou zo'n sectie bij het opslaan als "niet-leeg"
 // beschouwd worden (de ruwe HTML-string is immers niet leeg) en als een spookstuk blijven hangen.
+// Een afbeelding telt hierbij OOK als "niet-leeg", ook als er verder geen zichtbare tekst bij
+// staat &mdash; anders zou een sectie die enkel uit een ingevoegde foto bestaat (geen enkel
+// tekstteken) hier als leeg beschouwd en dus stilzwijgend gewist worden bij het opslaan.
 function sectieTekstTrim(tekst){
   if (!tekst) return "";
   if (tekstIsHtml(tekst)){
+    if (/<img[\s/>]/i.test(tekst)) return tekst.trim();
     const kaal = tekst.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
     return kaal ? tekst.trim() : "";
   }
@@ -1869,6 +1879,22 @@ function fotoIdsVanDossier(d){
   (d.documenten || []).forEach(doc => ids.push(...fotoIdsVanDoc(doc)));
   ids.push(...fotoRefIdsInTekst(d.samenvatting));
   return ids;
+}
+// Vergelijkt de vorige (laatst-gesynchroniseerde) met de nieuwe versie van een dossier en
+// verwijdert elke foto &mdash; losse bijlage &oacute;f inline Quill-afbeelding &mdash; die in de
+// vorige versie nog voorkwam maar in de nieuwe niet meer. Dat dekt zowel het expliciet verwijderen
+// van een bijlage als het verwijderen van een inline afbeelding uit een tekstvak, of het volledig
+// verwijderen van zo'n tekstvak/sectie, zonder dat elke plek in de app waar dat kan gebeuren dit
+// zelf apart moet bijhouden: dit draait centraal bij elke effectieve dossier-opslag (zie DB.save
+// hieronder). Fire-and-forget, net als verwijderFoto zelf: lukt een verwijdering toevallig niet
+// (bv. kort internetprobleem), dan blijft het hooguit een weeskopie die de "Opslag"-beheerpagina
+// nog altijd kan opruimen &mdash; geen dataverlies voor de gebruiker.
+function verwijderWeesFotoIds(oudDossier, nieuwDossier){
+  if (!oudDossier) return;
+  const oud = fotoIdsVanDossier(oudDossier);
+  if (!oud.length) return;
+  const nieuw = new Set(fotoIdsVanDossier(nieuwDossier));
+  oud.filter(id => !nieuw.has(id)).forEach(verwijderFoto);
 }
 // Foto-ID's die tijdens het bewerken van een open formulier via het kruisje verwijderd zijn, maar
 // pas effectief uit de database gehaald worden als het formulier ook echt opgeslagen wordt (anders
@@ -9974,15 +10000,25 @@ function alleGebruikteFotoIds(){
   (db.dossiers || []).forEach(d => fotoIdsVanDossier(d).forEach(id => ids.add(id)));
   // Een handleiding (zie openHandleidingEditForm) kan net als een verslag foto's per sectie
   // bevatten &mdash; die moeten hier ook meetellen als "in gebruik", anders zou de opruimfunctie
-  // ze als weeskopie beschouwen en definitief verwijderen.
+  // ze als weeskopie beschouwen en definitief verwijderen. Sinds de Quill-opmaak kan dat zowel een
+  // losse bijlage (s.fotos) als een inline afbeelding middenin s.tekst zijn (zie
+  // fotoRefIdsInTekst) &mdash; allebei moeten hier meetellen.
   Object.values(db.opleidingHandleidingen || {}).forEach(h => {
-    (h.secties || []).forEach(s => { if (s.fotos) s.fotos.forEach(id => ids.add(id)); });
+    (h.secties || []).forEach(s => {
+      if (s.fotos) s.fotos.forEach(id => ids.add(id));
+      fotoRefIdsInTekst(s.tekst).forEach(id => ids.add(id));
+    });
   });
   // Profielfoto's (zie avatarHtml/openLedenProfielBewerken) gebruiken diezelfde fotos-verzameling,
   // maar stonden hier nog niet bij &mdash; zonder dit zou de opruimfunctie elke profielfoto als
   // weeskopie beschouwen en bij "Definitief verwijderen" permanent wissen, terwijl die nog gewoon
-  // op een profiel staat (zie ook de migratie-fix hieronder voor reeds zo verdwenen foto's).
-  (db.members || []).forEach(m => { if (m.profielFoto) ids.add(m.profielFoto); });
+  // op een profiel staat (zie ook de migratie-fix hieronder voor reeds zo verdwenen foto's). Een
+  // profielbio kan ondertussen ook een inline afbeelding bevatten.
+  (db.members || []).forEach(m => { if (m.profielFoto) ids.add(m.profielFoto); fotoRefIdsInTekst(m.bio).forEach(id => ids.add(id)); });
+  // Agendapunten en mededelingen zijn geen dossier-inhoud, maar hun tekst/omschrijving kan sinds
+  // de Quill-opmaak evengoed een inline afbeelding bevatten.
+  (db.agenda || []).forEach(a => fotoRefIdsInTekst(a.omschrijving).forEach(id => ids.add(id)));
+  (db.mededelingen || []).forEach(m => fotoRefIdsInTekst(m.tekst).forEach(id => ids.add(id)));
   return ids;
 }
 // Beheer-tabblad (enkel admin): spoort foto's op die nog in de recherche_fotos-verzameling staan
