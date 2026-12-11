@@ -77,6 +77,11 @@
   .toast.toon{opacity:1;}
   .verslag-out{white-space:pre-wrap; font-size:13px; line-height:1.6; background:#0f0f0f; border:1px solid var(--border); border-radius:8px; padding:12px; max-height:50vh; overflow:auto;}
   .err{color:var(--danger); font-size:13px; margin-top:8px; min-height:16px;}
+  .a-item{border-bottom:1px solid var(--border2); padding:10px 0;}
+  .a-item:last-child{border-bottom:none;}
+  .a-item summary{cursor:pointer; font-size:13.5px; font-weight:600;}
+  .a-item .a-datum{color:var(--muted); font-size:11.5px; font-weight:400; margin-left:8px;}
+  .a-item .a-tekst{white-space:pre-wrap; font-size:13px; line-height:1.5; margin-top:8px;}
   a{color:var(--gold);}
   datalist{display:none;}
 </style>
@@ -123,17 +128,11 @@
       <div class="werk-overzicht">
         <h1>Overzicht</h1>
         <div class="card" style="padding:10px 14px;">
-          <div class="row">
-            <select id="oFilterPeriode">
-              <option value="vandaag">Vandaag</option>
-              <option value="7d">Laatste 7 dagen</option>
-              <option value="alle">Alles</option>
-            </select>
-            <select id="oFilterStatus">
-              <option value="open">Nog te verwerken</option>
-              <option value="alle">Alles (incl. verwerkt)</option>
-            </select>
-          </div>
+          <select id="oFilterPeriode">
+            <option value="vandaag">Vandaag</option>
+            <option value="7d">Laatste 7 dagen</option>
+            <option value="alle">Alles</option>
+          </select>
         </div>
         <div class="card" id="oLijst"><p class="muted">Laden...</p></div>
       </div>
@@ -154,6 +153,20 @@
       </div>
       <p class="muted" style="margin-top:8px;">De AI-knop plakt er een korte instructie bij &mdash; plak het resultaat nadien in eender welke AI-chat (bv. hier bij Claude) om er een lopend verslag van te laten maken.</p>
       <button class="btn btn-block" id="vMarkeerBtn" style="margin-top:10px;">Markeer als verwerkt</button>
+    </div>
+
+    <div class="card">
+      <label for="vArchiefTekst" style="margin-top:0;">Kreeg je het verslag terug van de AI? Plak het hier en bewaar het.</label>
+      <textarea id="vArchiefTekst" style="min-height:110px;" placeholder="Plak hier de herschreven tekst die je van de AI kreeg..."></textarea>
+      <p class="muted" id="vArchiefVoor" style="margin:6px 0 0;"></p>
+      <div class="err" id="vArchiefErr"></div>
+      <button class="btn btn-gold btn-block" id="vArchiveerBtn" style="margin-top:10px;">Opslaan in archief</button>
+    </div>
+
+    <div class="card">
+      <h1 style="font-size:15px;">Verslagarchief</h1>
+      <input id="aZoek" type="text" placeholder="Zoek op naam..." style="margin-bottom:10px;">
+      <div id="aLijst"><p class="muted">Laden...</p></div>
     </div>
   </div>
 
