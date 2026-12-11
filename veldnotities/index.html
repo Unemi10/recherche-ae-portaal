@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Veldnotities</title>
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#0c1118">
+<meta name="theme-color" content="#0b0f18">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Veldnotities">
+<link rel="stylesheet" href="../kleuren-gedeeld.css">
 <script>
   // Thema vóór de eerste render toepassen, zodat de pagina niet eerst kort in het verkeerde thema oplicht.
   (function(){
@@ -21,15 +22,10 @@
 </script>
 <style>
   :root{
-    /* Zelfde kleurenpalet als het recherche-ae-portaal (style.css), zodat beide tools er als
-       familie uitzien — enkel de rollen zijn hernoemd naar hoe Veldnotities ze al gebruikte:
-       bg2=invoerveld (portaal: --field), surface=kaart (portaal: --panel), surface-2=knop/hover
-       (portaal: --panel2), border-strong=portaal --border2. */
-    --bg:#0b0f18; --bg2:#212b3c; --surface:#121a28; --surface-2:#192334;
-    --border:#283244; --border-strong:#39445a;
-    --text:#e7ecf6; --muted:#8d97ac; --muted-soft:#5b6579;
-    --gold:#d8b36a; --gold-strong:#e8c988; --gold-dark:#1a1306;
-    --danger:#e05f5f; --ok:#5fd38a;
+    /* De eigenlijke kleuren (bg/bg2/surface/surface-2/border/tekst/goud/danger/ok) komen voortaan
+       uit het gedeelde kleuren-gedeeld.css hierboven ingeladen — dat is nu de enige bron voor het
+       donkere thema, gedeeld met het recherche-ae-portaal. Hier blijft enkel wat Veldnotities-eigen
+       is: de afgeleide glow/wash-tinten (rgba, dus geen var() mogelijk) en de afronding/type-schaal. */
     --danger-glow:rgba(224,95,95,.18); --danger-wash:rgba(224,95,95,.1); --ok-glow:rgba(95,211,138,.18);
     --r-sm:7px; --r-md:11px; --r-lg:16px;
 
