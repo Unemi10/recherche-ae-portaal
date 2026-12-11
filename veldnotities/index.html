@@ -361,7 +361,7 @@
 
     <details class="card" id="pBulkKaart">
       <summary><svg class="icon sum-ic" width="16" height="16"><use href="#ic-chevron"/></svg>Meerdere tegelijk importeren</summary>
-      <p class="muted" style="margin:10px 0 8px;">Eén per lijn: <code>roepnummer;naam;reeks</code> (reeks = 1, 2, 3 of reeksloos). Een roepnummer dat al bestaat, wordt overschreven.</p>
+      <p class="muted" style="margin:10px 0 8px;">Eén per lijn: <code>roepnummer;naam;reeks</code> (reeks = 1, 2, 3 of reeksloos). Bestaat het roepnummer al, dan wordt die regel overschreven; bestaat enkel de naam al (bv. bij een promotie met nieuw roepnummer), dan wordt dat personeelslid bijgewerkt in plaats van verdubbeld.</p>
       <textarea id="pBulkTekst" style="min-height:140px; font-size:var(--fs-xs); font-family:ui-monospace,Menlo,Consolas,monospace;" placeholder="500;Dex;1&#10;507;Timothy;2&#10;402;Belgamods;reeksloos"></textarea>
       <div class="err" id="pBulkErr"></div>
       <button class="btn btn-block" id="pBulkBtn" style="margin-top:10px;">Importeren</button>
