@@ -90,11 +90,11 @@
   .card-invoer{border-left:2px solid var(--gold);}
   label{display:block; font-size:var(--fs-xs); color:var(--muted); margin:14px 0 6px; font-weight:600;}
   label:first-child{margin-top:0;}
-  input[type=text], input[type=number], textarea, select{
+  input[type=text], input[type=number], input[type=password], textarea, select{
     width:100%; padding:11px 12px; border-radius:var(--r-md); border:1px solid var(--border); background:var(--bg2); color:var(--text);
     transition:border-color .12s ease, background-color .2s ease;
   }
-  input[type=text]:focus, input[type=number]:focus, textarea:focus, select:focus{border-color:var(--gold-strong);}
+  input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, textarea:focus, select:focus{border-color:var(--gold-strong);}
   input::placeholder, textarea::placeholder{color:var(--muted-soft);}
   textarea{min-height:90px; resize:vertical;}
   .row{display:flex; gap:10px;}
@@ -186,8 +186,6 @@
   /* ---------- Toegangsscherm ---------- */
   .gate{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;
     background:radial-gradient(640px 420px at 50% 18%, rgba(210,166,63,.12), transparent 65%), var(--bg);}
-  .gate .merk-groot{display:flex; flex-direction:column; align-items:center; gap:10px; margin-bottom:22px;}
-  .gate .merk-groot .icon{width:40px; height:40px; color:var(--gold);}
   .gate .card{width:100%; max-width:360px;}
   .gate h1{font-size:var(--fs-lg); margin:0 0 4px; text-align:center; font-weight:800;}
   .gate .sub{text-align:center;}
@@ -240,14 +238,11 @@
 </div>
 
 <div id="gate" class="gate">
-  <div class="merk-groot">
-    <svg class="icon" width="40" height="40"><use href="#ic-shield"/></svg>
-  </div>
   <div class="card">
     <h1>Veldnotities</h1>
     <p class="sub">Persoonlijk kladblok &mdash; enkel voor jou.</p>
     <label for="gCode">Toegangscode</label>
-    <input id="gCode" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Code">
+    <input id="gCode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Code">
     <div class="err" id="gErr"></div>
     <button class="btn btn-gold btn-block" id="gBtn" style="margin-top:12px;">Ontgrendelen</button>
   </div>
