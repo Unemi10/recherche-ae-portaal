@@ -102,6 +102,7 @@
   }
   input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, textarea:focus, select:focus{border-color:var(--gold-strong);}
   input::placeholder, textarea::placeholder{color:var(--muted-soft);}
+  #iScore::placeholder{font-size:var(--fs-xs);}
   textarea{min-height:90px; resize:vertical;}
   .row{display:flex; gap:10px;}
   .row > *{flex:1;}
@@ -278,7 +279,7 @@
         <div class="kop"><h1>Snelinvoer</h1></div>
         <p class="sub">Vul in wat je nu weet. Alles blijft bewerkbaar &mdash; dit is een kladversie.</p>
         <div class="card card-invoer">
-          <label for="iNaam">Naam collega</label>
+          <label for="iNaam">Naam of roepnummer</label>
           <input id="iNaam" type="text" list="naamSuggesties" placeholder="Bv. Jansen" autocomplete="off">
           <datalist id="naamSuggesties"></datalist>
 
@@ -327,7 +328,7 @@
     </div>
 
     <div class="card">
-      <label for="vArchiefTekst" style="margin-top:0;">Kreeg je het verslag terug van de AI? Plak het hier en bewaar het.</label>
+      <label for="vArchiefTekst" style="margin-top:0;">Plak/typ hier je verslag en bewaar het.</label>
       <textarea id="vArchiefTekst" style="min-height:110px;" placeholder="Plak hier de herschreven tekst die je van de AI kreeg..."></textarea>
       <p class="muted" id="vArchiefVoor" style="margin:6px 0 0;"></p>
       <div class="err" id="vArchiefErr"></div>
@@ -343,7 +344,7 @@
 
   <div id="scherm-personeel" style="display:none;">
     <div class="kop"><h1>Personeelslijst</h1></div>
-    <p class="sub">Roepnummer, naam en reeks per personeelslid. Dit vult de suggesties aan bij "Naam collega" &mdash; je kan altijd ook iets typen dat hier niet in staat.</p>
+    <p class="sub">Roepnummer, naam en reeks per personeelslid. Dit vult de suggesties aan bij "Naam of roepnummer" &mdash; je kan altijd ook iets typen dat hier niet in staat.</p>
     <div class="card card-invoer">
       <div class="p-row">
         <input id="pRoepnummer" type="text" inputmode="numeric" placeholder="Roepnr.">
