@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r17";
+const APP_BUILD = "2026-12-11-r18";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -23,6 +23,7 @@ const firebaseConfig = {
 // "Observatie") zodat er later, zonder migratie, alsnog andere soorten bij kunnen als dat ooit nodig is.
 
 const LS_KEY = "vn_ontgrendeld";
+const THEMA_KEY = "vn_thema";
 
 let db = null, toegangRef = null, notitiesRef = null, personeelRef = null, archiefRef = null;
 let firebaseFout = false;
@@ -105,6 +106,50 @@ function zorgDatAangemeldBent(){
   return aangemeldPromise;
 }
 
+function initThema(){
+  $("themaBtn").addEventListener("click", () => {
+    const licht = document.documentElement.getAttribute("data-thema") === "licht";
+    if (licht){
+      document.documentElement.removeAttribute("data-thema");
+      localStorage.setItem(THEMA_KEY, "donker");
+    } else {
+      document.documentElement.setAttribute("data-thema", "licht");
+      localStorage.setItem(THEMA_KEY, "licht");
+    }
+  });
+}
+
+function initUitloggen(){
+  $("uitlogBtn").addEventListener("click", () => {
+    if (!confirm("Uitloggen? Je moet dan opnieuw de toegangscode intypen.")) return;
+    localStorage.removeItem(LS_KEY);
+    location.reload();
+  });
+}
+
+// Klein statuslampje in de topbalk: groen = verbonden, amber = bezig/onbekend, rood = probleem
+// (geen internet, of Firebase/Firestore niet bereikbaar).
+function zetStatus(status){
+  const dot = $("statusDot");
+  dot.classList.remove("status-ok", "status-fout", "status-bezig");
+  if (status === "ok"){
+    dot.classList.add("status-ok");
+    dot.title = "Verbonden.";
+  } else if (status === "fout"){
+    dot.classList.add("status-fout");
+    dot.title = "Geen verbinding — wijzigingen worden niet gesynchroniseerd.";
+  } else {
+    dot.classList.add("status-bezig");
+    dot.title = "Verbinding wordt gecontroleerd...";
+  }
+}
+
+function initStatusDot(){
+  if (!navigator.onLine) zetStatus("fout");
+  window.addEventListener("online", () => zetStatus("bezig"));
+  window.addEventListener("offline", () => zetStatus("fout"));
+}
+
 function initGate(){
   zorgDatAangemeldBent(); // alvast starten, nog voor de gebruiker iets intypt
   if (localStorage.getItem(LS_KEY) === "1"){
@@ -164,10 +209,12 @@ function startAuthEnSync(){
       notities = [];
       snap.forEach((doc) => notities.push(Object.assign({ id: doc.id }, doc.data())));
       notitiesKlaar = true;
+      zetStatus("ok");
       vulNaamSuggesties();
       if (huidigTab === "werk") renderOverzicht();
     }, (err) => {
       console.error("Live-synchronisatie van notities mislukt:", err);
+      zetStatus("fout");
       toast("Synchroniseren mislukt — controleer je verbinding.");
     });
     personeelRef.onSnapshot((doc) => {
@@ -188,6 +235,7 @@ function startAuthEnSync(){
     });
   }).catch((err) => {
     console.error("Anonieme aanmelding bij Firebase mislukt:", err);
+    zetStatus("fout");
     toast("Verbinden met Firebase mislukt.");
   });
 }
@@ -785,5 +833,10 @@ function renderPersoneelLijst(){
 
 /* ---------------- Start ---------------- */
 
-document.addEventListener("DOMContentLoaded", initGate);
+document.addEventListener("DOMContentLoaded", () => {
+  initThema();
+  initUitloggen();
+  initStatusDot();
+  initGate();
+});
 console.log("Veldnotities build:", APP_BUILD);
