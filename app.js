@@ -13,7 +13,7 @@
 // alles overschrijven met zijn verouderde geheugen, zonder dat iemand het doorheeft (dit is wat
 // op 8/12/2026 is gebeurd). controleerAppVersie() hieronder vergelijkt deze waarde periodiek met
 // wat er echt online staat, en blokkeert opslaan zodra ze niet meer overeenkomen.
-const APP_BUILD = "2026-12-10-r56";
+const APP_BUILD = "2026-12-11-r57";
 let nieuweVersieBeschikbaar = false;
 
 function controleerAppVersie(){
@@ -38,6 +38,33 @@ function toonVersieBanner(){
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) controleerAppVersie(); });
 setInterval(controleerAppVersie, 5 * 60 * 1000);
+
+// Klein statuslampje in .topnav (zie index.html): groen = verbonden, amber = bezig/onbekend,
+// rood = probleem (geen internet, of Firestore niet bereikbaar). Zie dbFout hieronder voor de
+// Firestore-kant; navigator.onLine/online/offline hieronder voor de netwerkkant.
+function zetStatus(status){
+  const dot = document.getElementById("statusDot");
+  if (!dot) return;
+  dot.classList.remove("status-ok", "status-fout", "status-bezig");
+  if (status === "ok"){
+    dot.classList.add("status-ok");
+    dot.title = "Verbonden.";
+  } else if (status === "fout"){
+    dot.classList.add("status-fout");
+    dot.title = "Geen verbinding — wijzigingen worden niet gesynchroniseerd.";
+  } else {
+    dot.classList.add("status-bezig");
+    dot.title = "Verbinding wordt gecontroleerd...";
+  }
+  const balk = document.getElementById("offlineBalk");
+  if (balk) balk.style.display = status === "fout" ? "block" : "none";
+}
+function initStatusDot(){
+  if (!navigator.onLine) zetStatus("fout");
+  window.addEventListener("online", () => zetStatus("bezig"));
+  window.addEventListener("offline", () => zetStatus("fout"));
+}
+initStatusDot();
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -784,6 +811,7 @@ function startDbSyncMetAuth(){
   if (typeof firebase.auth !== "function"){
     console.error("Firebase Auth-script niet geladen.");
     dbFout = true;
+    zetStatus("fout");
     render();
     return;
   }
@@ -792,6 +820,7 @@ function startDbSyncMetAuth(){
   }).catch((err) => {
     console.error("Anonieme aanmelding bij Firebase mislukt:", err);
     dbFout = true;
+    zetStatus("fout");
     render();
   });
 }
@@ -839,6 +868,7 @@ function startDbSync(){
 
   firestoreDocRef.onSnapshot((snap) => {
     dbFout = false;
+    zetStatus("ok");
     if (!snap.exists){
       // Eerste keer ooit: nog geen data in Firestore. Basisgegevens aanmaken, met de dossiers apart
       // in hun eigen collectie (zie dossiersRef hierboven) in plaats van in het hoofddocument.
@@ -857,6 +887,7 @@ function startDbSync(){
   }, (err) => {
     console.error("Firestore-verbinding verloren:", err);
     dbFout = true;
+    zetStatus("fout");
     render();
   });
 
@@ -884,6 +915,7 @@ function startDbSync(){
   }, (err) => {
     console.error("Dossiers-synchronisatie verloren:", err);
     dbFout = true;
+    zetStatus("fout");
     render();
   });
 }
