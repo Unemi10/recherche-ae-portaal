@@ -14,6 +14,22 @@
   body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--text); overflow-x:hidden;}
   input,textarea,select,button{font-family:inherit; font-size:16px;}
   .wrap{max-width:640px; margin:0 auto; padding:16px 16px 90px;}
+  .wrap.wrap-breed{max-width:980px;}
+  .werk-layout{display:block;}
+  .werk-invoer, .werk-overzicht{min-width:0;}
+  @media (min-width:760px){
+    .werk-layout{display:grid; grid-template-columns:340px 1fr; gap:24px; align-items:start;}
+  }
+  .p-row{display:flex; gap:8px;}
+  .p-row .p-nr{flex:0 0 90px;}
+  .p-row .p-reeks{flex:0 0 110px;}
+  .p-row .p-naam{flex:1;}
+  .p-item{display:flex; justify-content:space-between; align-items:center; gap:8px; border-bottom:1px solid var(--border2); padding:9px 0;}
+  .p-item:last-child{border-bottom:none;}
+  .p-item-info{font-size:13.5px;}
+  .p-item-nr{color:var(--gold); font-weight:700; margin-right:6px;}
+  .p-item-reeks{color:var(--muted); font-size:12px; margin-left:6px;}
+  .p-item-acties{display:flex; gap:6px; flex:0 0 auto;}
   h1{font-size:18px; margin:0 0 4px;}
   .sub{color:var(--muted); font-size:13px; margin:0 0 18px;}
   .card{background:var(--card); border:1px solid var(--border2); border-radius:12px; padding:16px; margin-bottom:14px;}
@@ -75,47 +91,50 @@
   </div>
 </div>
 
-<div id="app" class="wrap" style="display:none;">
+<div id="app" class="wrap wrap-breed" style="display:none;">
 
-  <div id="scherm-invoer">
-    <h1>Snelinvoer</h1>
-    <p class="sub">Vul in wat je nu weet. Alles blijft bewerkbaar &mdash; dit is een kladversie.</p>
-    <div class="card">
-      <label for="iNaam">Naam collega</label>
-      <input id="iNaam" type="text" list="naamSuggesties" placeholder="Bv. Jansen" autocomplete="off">
-      <datalist id="naamSuggesties"></datalist>
+  <div id="scherm-werk">
+    <div class="werk-layout">
+      <div class="werk-invoer">
+        <h1>Snelinvoer</h1>
+        <p class="sub">Vul in wat je nu weet. Alles blijft bewerkbaar &mdash; dit is een kladversie.</p>
+        <div class="card">
+          <label for="iNaam">Naam collega</label>
+          <input id="iNaam" type="text" list="naamSuggesties" placeholder="Bv. Jansen" autocomplete="off">
+          <datalist id="naamSuggesties"></datalist>
 
-      <label for="iScore">Observatiescore (0-10)</label>
-      <input id="iScore" type="number" min="0" max="10" step="1" placeholder="optioneel">
+          <label for="iScore">Observatiescore (0-10)</label>
+          <input id="iScore" type="number" min="0" max="10" step="1" placeholder="optioneel">
 
-      <label for="iTekst">Notitie</label>
-      <textarea id="iTekst" placeholder="Wat is er gebeurd? Kort en bondig mag." autocomplete="off"></textarea>
+          <label for="iTekst">Notitie</label>
+          <textarea id="iTekst" placeholder="Wat is er gebeurd? Kort en bondig mag." autocomplete="off"></textarea>
 
-      <label for="iTijd">Tijdstip</label>
-      <input id="iTijd" type="text" inputmode="numeric" autocomplete="off" placeholder="DD/MM/JJJJ om HH:MM">
+          <label for="iTijd">Tijdstip</label>
+          <input id="iTijd" type="text" inputmode="numeric" autocomplete="off" placeholder="DD/MM/JJJJ om HH:MM">
 
-      <div class="err" id="iErr"></div>
-      <button class="btn btn-gold btn-block" id="iBtn" style="margin-top:14px;">Opslaan &amp; volgende</button>
-    </div>
-    <p class="muted">Na opslaan blijft dit scherm open zodat je meteen door kan met de volgende collega.</p>
-  </div>
+          <div class="err" id="iErr"></div>
+          <button class="btn btn-gold btn-block" id="iBtn" style="margin-top:14px;">Opslaan &amp; volgende</button>
+        </div>
+      </div>
 
-  <div id="scherm-overzicht" style="display:none;">
-    <h1>Overzicht</h1>
-    <div class="card" style="padding:10px 14px;">
-      <div class="row">
-        <select id="oFilterPeriode">
-          <option value="vandaag">Vandaag</option>
-          <option value="7d">Laatste 7 dagen</option>
-          <option value="alle">Alles</option>
-        </select>
-        <select id="oFilterStatus">
-          <option value="open">Nog te verwerken</option>
-          <option value="alle">Alles (incl. verwerkt)</option>
-        </select>
+      <div class="werk-overzicht">
+        <h1>Overzicht</h1>
+        <div class="card" style="padding:10px 14px;">
+          <div class="row">
+            <select id="oFilterPeriode">
+              <option value="vandaag">Vandaag</option>
+              <option value="7d">Laatste 7 dagen</option>
+              <option value="alle">Alles</option>
+            </select>
+            <select id="oFilterStatus">
+              <option value="open">Nog te verwerken</option>
+              <option value="alle">Alles (incl. verwerkt)</option>
+            </select>
+          </div>
+        </div>
+        <div class="card" id="oLijst"><p class="muted">Laden...</p></div>
       </div>
     </div>
-    <div class="card" id="oLijst"><p class="muted">Laden...</p></div>
   </div>
 
   <div id="scherm-verslag" style="display:none;">
@@ -137,19 +156,27 @@
 
   <div id="scherm-personeel" style="display:none;">
     <h1>Personeelslijst</h1>
-    <p class="sub">Eén naam per lijn. Dit vult de suggesties aan bij "Naam collega" &mdash; je kan altijd ook een naam typen die hier niet in staat.</p>
+    <p class="sub">Roepnummer, naam en reeks per personeelslid. Dit vult de suggesties aan bij "Naam collega" &mdash; je kan altijd ook iets typen dat hier niet in staat.</p>
     <div class="card">
-      <textarea id="pNamen" style="min-height:260px; font-size:13px;" placeholder="Jansen&#10;Peeters&#10;..."></textarea>
+      <div class="p-row">
+        <input id="pRoepnummer" class="p-nr" type="text" inputmode="numeric" placeholder="Roepnr.">
+        <input id="pNaamVeld" class="p-naam" type="text" placeholder="Naam">
+        <select id="pReeks" class="p-reeks">
+          <option value="1">Reeks 1</option>
+          <option value="2">Reeks 2</option>
+          <option value="3">Reeks 3</option>
+        </select>
+      </div>
       <div class="err" id="pErr"></div>
-      <button class="btn btn-gold btn-block" id="pBtn" style="margin-top:12px;">Opslaan</button>
+      <button class="btn btn-gold btn-block" id="pBtn" style="margin-top:12px;">Toevoegen</button>
     </div>
+    <div class="card" id="pLijst"><p class="muted">Laden...</p></div>
   </div>
 
 </div>
 
 <div class="tabs" id="tabs" style="display:none;">
-  <div class="tab actief" data-tab="invoer"><span class="ic">&#9998;</span>Invoeren</div>
-  <div class="tab" data-tab="overzicht"><span class="ic">&#128203;</span>Overzicht</div>
+  <div class="tab actief" data-tab="werk"><span class="ic">&#9998;</span>Werkscherm</div>
   <div class="tab" data-tab="verslag"><span class="ic">&#128196;</span>Verslag</div>
   <div class="tab" data-tab="personeel"><span class="ic">&#128101;</span>Personeel</div>
 </div>
