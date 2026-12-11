@@ -7,7 +7,7 @@
      - veldnotities_notities       -> de kladnotities zelf
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r1";
+const APP_BUILD = "2026-12-11-r2";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -86,7 +86,24 @@ function fmtKort(d){
 
 /* ---------------- Toegang (eenvoudige, eenmalige code — geen ledenbeheer) ---------------- */
 
+// Meldt de browser onzichtbaar anoniem aan bij Firebase (los van de eigen toegangscode hieronder) —
+// dit is nodig omdat de Firestore-rules "request.auth != null" vereisen, ook al om het document met
+// de toegangscode zelf te mogen lezen. Wordt maar één keer echt uitgevoerd; latere aanroepen krijgen
+// dezelfde (reeds opgeloste of lopende) belofte terug.
+let aangemeldPromise = null;
+function zorgDatAangemeldBent(){
+  if (!aangemeldPromise){
+    aangemeldPromise = firebase.auth().signInAnonymously().catch((err) => {
+      console.error("Anonieme aanmelding bij Firebase mislukt:", err);
+      aangemeldPromise = null; // bij een volgende poging opnieuw proberen i.p.v. de mislukking te onthouden
+      throw err;
+    });
+  }
+  return aangemeldPromise;
+}
+
 function initGate(){
+  zorgDatAangemeldBent(); // alvast starten, nog voor de gebruiker iets intypt
   if (localStorage.getItem(LS_KEY) === "1"){
     ontgrendelApp();
     return;
@@ -101,7 +118,7 @@ function probeerOntgrendelen(){
   if (!ingevoerd){ $("gErr").textContent = "Vul een code in."; return; }
   $("gBtn").disabled = true;
   $("gErr").textContent = "";
-  toegangRef.get().then((snap) => {
+  zorgDatAangemeldBent().then(() => toegangRef.get()).then((snap) => {
     $("gBtn").disabled = false;
     if (!snap.exists){
       $("gErr").textContent = "Nog geen toegangscode ingesteld (zie installatie-uitleg).";
@@ -136,7 +153,7 @@ function ontgrendelApp(){
 
 function startAuthEnSync(){
   if (firebaseFout) return;
-  firebase.auth().signInAnonymously().then(() => {
+  zorgDatAangemeldBent().then(() => {
     notitiesRef.onSnapshot((snap) => {
       notities = [];
       snap.forEach((doc) => notities.push(Object.assign({ id: doc.id }, doc.data())));
