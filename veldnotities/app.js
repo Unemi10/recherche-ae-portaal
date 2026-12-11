@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r11";
+const APP_BUILD = "2026-12-11-r12";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -24,7 +24,7 @@ const firebaseConfig = {
 
 const LS_KEY = "vn_ontgrendeld";
 
-let db = null, toegangRef = null, notitiesRef = null, personeelRef = null;
+let db = null, toegangRef = null, notitiesRef = null, personeelRef = null, archiefRef = null;
 let firebaseFout = false;
 
 try {
@@ -33,6 +33,7 @@ try {
   toegangRef = db.collection("veldnotities_toegang").doc("code");
   notitiesRef = db.collection("veldnotities_notities");
   personeelRef = db.collection("veldnotities_personeel").doc("lijst");
+  archiefRef = db.collection("veldnotities_archief");
 } catch (err) {
   console.error("Firebase kon niet initialiseren:", err);
   firebaseFout = true;
@@ -41,6 +42,8 @@ try {
 let notities = [];       // live cache, elk item { id, ...data }
 let notitiesKlaar = false;
 let personeelPersonen = []; // handmatig bijgehouden lijst van { roepnummer, naam, reeks } (zie Personeel-tab)
+let archiefItems = [];   // bewaarde, door AI herschreven verslagen — { id, namen:[...], tekst, aangemaakt }
+let archiefKlaar = false;
 let bewerkId = null;     // als niet-null: snelinvoer-formulier bewerkt dit bestaande document i.p.v. een nieuw aan te maken
 let bewerkPersoonIndex = null; // als niet-null: personeelsformulier bewerkt dit bestaande item i.p.v. een nieuw item toe te voegen
 let huidigTab = "werk";
@@ -173,6 +176,15 @@ function startAuthEnSync(){
     }, (err) => {
       console.error("Live-synchronisatie van personeelslijst mislukt:", err);
     });
+    archiefRef.onSnapshot((snap) => {
+      archiefItems = [];
+      snap.forEach((doc) => archiefItems.push(Object.assign({ id: doc.id }, doc.data())));
+      archiefItems.sort((a, b) => tijdVanArchiefitem(b) - tijdVanArchiefitem(a));
+      archiefKlaar = true;
+      renderArchief();
+    }, (err) => {
+      console.error("Live-synchronisatie van verslagarchief mislukt:", err);
+    });
   }).catch((err) => {
     console.error("Anonieme aanmelding bij Firebase mislukt:", err);
     toast("Verbinden met Firebase mislukt.");
@@ -304,15 +316,13 @@ function bewerkNotitie(id){
 
 function initOverzichtScherm(){
   $("oFilterPeriode").addEventListener("change", renderOverzicht);
-  $("oFilterStatus").addEventListener("change", renderOverzicht);
 }
 
 function gefilterdeNotities(){
   const periode = $("oFilterPeriode").value;
-  const status = $("oFilterStatus").value;
   const nu = new Date();
   return notities.filter((n) => {
-    if (status === "open" && n.verwerkt) return false;
+    if (n.verwerkt) return false; // verwerkte notities horen voortaan in het Verslagarchief, niet hier
     if (periode === "alle") return true;
     const t = n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : new Date(0);
     if (periode === "vandaag"){
@@ -435,9 +445,12 @@ function initVerslagScherm(){
   $("vKopieerBtn").addEventListener("click", kopieerVerslag);
   $("vKopieerAiBtn").addEventListener("click", kopieerVoorAi);
   $("vMarkeerBtn").addEventListener("click", markeerVerslagVerwerkt);
+  $("vArchiveerBtn").addEventListener("click", archiveerVerslag);
+  $("aZoek").addEventListener("input", renderArchief);
 }
 
 let vLaatsteIds = [];
+let vLaatsteNamen = [];
 
 // Neemt altijd ALLE nog openstaande notities van iedereen mee (geen persoon-selectie meer) —
 // gegroepeerd per collega, met per collega een gemiddelde score als voetnoot. De "Markeer als
@@ -477,9 +490,11 @@ function genereerVerslag(){
   });
 
   vLaatsteIds = ids;
+  vLaatsteNamen = namen;
   $("vTekst").textContent = tekst.trim();
   $("vResultaat").style.display = "block";
   $("vMarkeerBtn").disabled = ids.length === 0;
+  $("vArchiefVoor").textContent = namen.length ? `Wordt bewaard onder: ${namen.join(", ")}` : "";
 }
 
 function regelVoorNotitie(n){
@@ -534,6 +549,56 @@ function markeerVerslagVerwerkt(){
     console.error("Markeren als verwerkt mislukt:", err);
     toast("Markeren mislukt.");
   });
+}
+
+/* ---------------- Verslagarchief ---------------- */
+
+function archiveerVerslag(){
+  if (firebaseFout){ toast("Firebase niet beschikbaar."); return; }
+  const tekst = $("vArchiefTekst").value.trim();
+  if (!tekst){ $("vArchiefErr").textContent = "Plak eerst de tekst die je van de AI kreeg."; return; }
+  $("vArchiefErr").textContent = "";
+  $("vArchiveerBtn").disabled = true;
+
+  archiefRef.add({
+    namen: vLaatsteNamen,
+    tekst,
+    aangemaakt: firebase.firestore.FieldValue.serverTimestamp()
+  }).then(() => {
+    $("vArchiveerBtn").disabled = false;
+    $("vArchiefTekst").value = "";
+    toast("Opgeslagen in archief.");
+  }).catch((err) => {
+    $("vArchiveerBtn").disabled = false;
+    console.error("Archiveren mislukt:", err);
+    $("vArchiefErr").textContent = `Opslaan mislukt: ${err && err.message ? err.message : "controleer je internetverbinding."}`;
+  });
+}
+
+function tijdVanArchiefitem(item){
+  return (item.aangemaakt && item.aangemaakt.toDate) ? item.aangemaakt.toDate().getTime() : 0;
+}
+
+function renderArchief(){
+  const wrap = $("aLijst");
+  if (!archiefKlaar){ wrap.innerHTML = `<p class="muted">Laden...</p>`; return; }
+  if (!archiefItems.length){ wrap.innerHTML = `<p class="muted">Nog geen verslagen gearchiveerd.</p>`; return; }
+
+  const zoekterm = $("aZoek").value.trim().toLowerCase();
+  const gefilterd = zoekterm
+    ? archiefItems.filter((it) => (it.namen || []).some((n) => n.toLowerCase().includes(zoekterm)))
+    : archiefItems;
+  if (!gefilterd.length){ wrap.innerHTML = `<p class="muted">Geen gearchiveerd verslag gevonden voor "${escapeHtml(zoekterm)}".</p>`; return; }
+
+  wrap.innerHTML = gefilterd.map((it) => {
+    const d = it.aangemaakt && it.aangemaakt.toDate ? it.aangemaakt.toDate() : null;
+    const namenTekst = (it.namen && it.namen.length) ? it.namen.join(", ") : "(onbekend)";
+    return `
+    <details class="a-item">
+      <summary>${escapeHtml(namenTekst)}<span class="a-datum">${d ? fmtKort(d) : ""}</span></summary>
+      <div class="a-tekst">${escapeHtml(it.tekst)}</div>
+    </details>`;
+  }).join("");
 }
 
 /* ---------------- Personeel ---------------- */
