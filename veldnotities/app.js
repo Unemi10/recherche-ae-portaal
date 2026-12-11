@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { namen: [...] }  (handmatig bijgehouden lijst, zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r5";
+const APP_BUILD = "2026-12-11-r6";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -62,16 +62,21 @@ function escapeHtml(str){
 
 function normCode(c){ return String(c || "").trim().toUpperCase(); }
 
-function toLocalInputValue(d){
+// Europees datumformaat ("DD/MM/JJJJ om HH:MM") voor het tijdstip-veld bij Snelinvoer — bewust
+// een eigen tekstveld i.p.v. een native datetime-picker, zodat de weergave niet afhangt van de
+// taal/regio-instellingen van de browser/telefoon.
+function fmtEuropees(d){
   const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} om ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
-function fromLocalInputValue(str){
-  if (!str) return new Date();
-  const [datum, tijd] = str.split("T");
-  const [j, m, d] = datum.split("-").map(Number);
-  const [u, mi] = (tijd || "00:00").split(":").map(Number);
-  return new Date(j, m - 1, d, u, mi, 0, 0);
+function parseEuropees(str){
+  const m = String(str || "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+om\s+(\d{1,2}):(\d{2})$/i);
+  if (!m) return null;
+  const dag = Number(m[1]), maand = Number(m[2]), jaar = Number(m[3]), uur = Number(m[4]), minuut = Number(m[5]);
+  if (maand < 1 || maand > 12 || dag < 1 || dag > 31 || uur > 23 || minuut > 59) return null;
+  const d = new Date(jaar, maand - 1, dag, uur, minuut, 0, 0);
+  if (d.getDate() !== dag || d.getMonth() !== maand - 1 || d.getFullYear() !== jaar) return null; // bv. 31/02 bestaat niet
+  return d;
 }
 function fmtKort(d){
   const pad = (n) => String(n).padStart(2, "0");
@@ -155,7 +160,6 @@ function startAuthEnSync(){
       notitiesKlaar = true;
       vulNaamSuggesties();
       if (huidigTab === "overzicht") renderOverzicht();
-      if (huidigTab === "verslag") vulPersoonSelect();
     }, (err) => {
       console.error("Live-synchronisatie van notities mislukt:", err);
       toast("Synchroniseren mislukt — controleer je verbinding.");
@@ -188,7 +192,6 @@ function schakelTab(naam){
   $("scherm-verslag").style.display = naam === "verslag" ? "block" : "none";
   $("scherm-personeel").style.display = naam === "personeel" ? "block" : "none";
   if (naam === "overzicht") renderOverzicht();
-  if (naam === "verslag") vulPersoonSelect();
   if (naam === "personeel" && !personeelBewerkt) vulPersoneelTextarea();
 }
 
@@ -199,7 +202,7 @@ function initInvoerScherm(){
   $("iBtn").addEventListener("click", opslaanNotitie);
 }
 function zetTijdNaarNu(){
-  $("iTijd").value = toLocalInputValue(new Date());
+  $("iTijd").value = fmtEuropees(new Date());
 }
 function vulNaamSuggesties(){
   const gebruikt = notities.map((n) => n.naam).filter(Boolean);
@@ -212,7 +215,7 @@ function leesInvoerformulier(){
   const scoreRaw = $("iScore").value;
   const score = (scoreRaw !== "") ? Math.max(0, Math.min(10, Number(scoreRaw))) : null;
   const tekst = $("iTekst").value.trim();
-  const tijdstip = fromLocalInputValue($("iTijd").value);
+  const tijdstip = parseEuropees($("iTijd").value);
   return { naam, categorie: "Observatie", score, tekst, tijdstip };
 }
 
@@ -221,6 +224,7 @@ function opslaanNotitie(){
   const data = leesInvoerformulier();
   if (!data.naam){ $("iErr").textContent = "Vul een naam in."; return; }
   if (!data.tekst){ $("iErr").textContent = "Vul een notitie in."; return; }
+  if (!data.tijdstip){ $("iErr").textContent = "Ongeldig tijdstip — gebruik het formaat DD/MM/JJJJ om HH:MM."; return; }
   $("iErr").textContent = "";
   $("iBtn").disabled = true;
 
@@ -271,7 +275,7 @@ function bewerkNotitie(id){
   $("iNaam").value = n.naam || "";
   $("iScore").value = (n.score === null || n.score === undefined) ? "" : n.score;
   $("iTekst").value = n.tekst || "";
-  $("iTijd").value = toLocalInputValue(n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : new Date());
+  $("iTijd").value = fmtEuropees(n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : new Date());
   $("iBtn").textContent = "Wijziging opslaan";
   schakelTab("invoer");
   $("iTekst").focus();
@@ -345,7 +349,6 @@ function renderOverzicht(){
           <div class="notitie-tekst">${escapeHtml(n.tekst)}</div>
           <div class="notitie-acties">
             <button class="btn btn-sm" data-actie="bewerk" data-id="${n.id}">Bewerken</button>
-            <button class="btn btn-sm" data-actie="verwerkt" data-id="${n.id}">${n.verwerkt ? "Markeer open" : "Markeer verwerkt"}</button>
             <button class="btn btn-sm btn-danger" data-actie="verwijder" data-id="${n.id}">Verwijderen</button>
           </div>
         </div>`;
@@ -358,7 +361,6 @@ function renderOverzicht(){
       const id = btn.dataset.id;
       const actie = btn.dataset.actie;
       if (actie === "bewerk") bewerkNotitie(id);
-      if (actie === "verwerkt") toggleVerwerkt(id);
       if (actie === "verwijder") verwijderNotitie(id);
     });
   });
@@ -399,14 +401,6 @@ function snelToevoegen(naam, scoreVeld, tekstVeld){
   });
 }
 
-function toggleVerwerkt(id){
-  const n = notities.find((x) => x.id === id);
-  if (!n) return;
-  notitiesRef.doc(id).update({ verwerkt: !n.verwerkt }).catch((err) => {
-    console.error("Status wijzigen mislukt:", err);
-    toast("Wijzigen mislukt.");
-  });
-}
 function verwijderNotitie(id){
   if (!confirm("Deze notitie definitief verwijderen?")) return;
   notitiesRef.doc(id).delete().then(() => toast("Verwijderd.")).catch((err) => {
@@ -424,50 +418,44 @@ function initVerslagScherm(){
   $("vMarkeerBtn").addEventListener("click", markeerVerslagVerwerkt);
 }
 
-function vulPersoonSelect(){
-  const sel = $("vPersoon");
-  const open = notities.filter((n) => !n.verwerkt);
-  const namen = Array.from(new Set(open.map((n) => n.naam).filter(Boolean))).sort((a, b) => a.localeCompare(b, "nl"));
-  const huidige = sel.value;
-  sel.innerHTML = `<option value="__alle__">Alle nog te verwerken notities (${open.length})</option>` +
-    namen.map((n) => {
-      const aantal = open.filter((x) => x.naam === n).length;
-      return `<option value="${escapeHtml(n)}">${escapeHtml(n)} (${aantal})</option>`;
-    }).join("");
-  if (huidige && [...sel.options].some((o) => o.value === huidige)) sel.value = huidige;
-}
-
 let vLaatsteIds = [];
 
+// Neemt altijd ALLE nog openstaande notities van iedereen mee (geen persoon-selectie meer) —
+// gegroepeerd per collega, met per collega een gemiddelde score als voetnoot. De "Markeer als
+// verwerkt"-knop werkt dus ook altijd op alles wat hier ingezameld werd.
 function genereerVerslag(){
-  const keuze = $("vPersoon").value;
   const open = notities.filter((n) => !n.verwerkt);
   const sortT = (n) => (n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate().getTime() : 0);
 
+  if (!open.length){
+    vLaatsteIds = [];
+    $("vTekst").textContent = "Geen openstaande notities.";
+    $("vResultaat").style.display = "block";
+    $("vMarkeerBtn").disabled = true;
+    return;
+  }
+
+  const perPersoon = new Map();
+  open.forEach((n) => {
+    const key = n.naam || "(onbekend)";
+    if (!perPersoon.has(key)) perPersoon.set(key, []);
+    perPersoon.get(key).push(n);
+  });
+  const namen = Array.from(perPersoon.keys()).sort((a, b) => a.localeCompare(b, "nl"));
+
   let tekst = "";
   let ids = [];
-
-  if (keuze === "__alle__"){
-    const perPersoon = new Map();
-    open.forEach((n) => {
-      const key = n.naam || "(onbekend)";
-      if (!perPersoon.has(key)) perPersoon.set(key, []);
-      perPersoon.get(key).push(n);
-    });
-    const namen = Array.from(perPersoon.keys()).sort((a, b) => a.localeCompare(b, "nl"));
-    namen.forEach((naam) => {
-      const items = perPersoon.get(naam).slice().sort((a, b) => sortT(a) - sortT(b));
-      tekst += `${naam}\n${"-".repeat(naam.length)}\n`;
-      items.forEach((n) => { tekst += regelVoorNotitie(n) + "\n"; ids.push(n.id); });
-      tekst += "\n";
-    });
-    if (!open.length) tekst = "Geen openstaande notities.";
-  } else {
-    const items = open.filter((n) => n.naam === keuze).sort((a, b) => sortT(a) - sortT(b));
-    tekst += `${keuze}\n${"-".repeat(keuze.length)}\n`;
+  namen.forEach((naam) => {
+    const items = perPersoon.get(naam).slice().sort((a, b) => sortT(a) - sortT(b));
+    tekst += `${naam}\n${"-".repeat(naam.length)}\n`;
     items.forEach((n) => { tekst += regelVoorNotitie(n) + "\n"; ids.push(n.id); });
-    if (!items.length) tekst = `Geen openstaande notities voor ${keuze}.`;
-  }
+    const scores = items.map((n) => n.score).filter((s) => s !== null && s !== undefined);
+    if (scores.length){
+      const gemiddelde = scores.reduce((a, b) => a + b, 0) / scores.length;
+      tekst += `Gemiddelde score: ${gemiddelde.toFixed(1)}/10\n`;
+    }
+    tekst += "\n";
+  });
 
   vLaatsteIds = ids;
   $("vTekst").textContent = tekst.trim();
@@ -494,9 +482,10 @@ function kopieerVerslag(){
 // doorlopend verslag per collega van te laten maken — zonder dat de tool zelf een AI-API
 // (en de bijhorende kost/opzet) nodig heeft.
 const AI_PROMPT_INSTRUCTIE =
-`Herschrijf onderstaande losse observatienotities tot een professioneel, vlot leesbaar verslag, geschikt om op te nemen in een personeelsdossier.
-- Groepeer per collega (indien er meerdere zijn), in een duidelijke, zakelijke toon.
-- Verwerk de vermelde datums/tijdstippen en scores op een natuurlijke manier in de tekst, zonder ze letterlijk als lijstje te herhalen.
+`Herschrijf onderstaande losse observatienotities tot een professioneel, vlot leesbaar verslag per collega, geschikt om op te nemen in een personeelsdossier.
+- Groepeer per collega (er zijn er mogelijk meerdere), in een duidelijke, zakelijke, doorlopende tekst (geen opsomming van losse punten).
+- Vermeld in de lopende tekst zelf GEEN afzonderlijke datums, tijdstippen of individuele scores — die mogen volledig wegvallen uit de tekst.
+- Elk collega-gedeelte eindigt al met een regel "Gemiddelde score: X/10" (al berekend). Herschrijf die naar "Globale score: X/10" als allerlaatste regel van dat collega-gedeelte; verzin zelf geen ander getal.
 - Verzin geen bijkomende feiten of details die niet in de notities staan; vat enkel samen en formuleer professioneel.
 - Geef als resultaat enkel de verslagtekst, zonder inleidende zin.
 
