@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r23";
+const APP_BUILD = "2026-12-11-r24";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -754,7 +754,13 @@ function importeerPersoneelBulk(){
       fouten.push(`Regel ${idx + 1}: ongeldige reeks "${reeksRaw}" (gebruik 1, 2, 3 of reeksloos).`);
       return;
     }
-    const bestaandeIndex = nieuw.findIndex((p) => p.roepnummer === roepnummer);
+    // Zoek eerst op roepnummer; als dat niet bestaat maar de NAAM wel (bv. bij een promotie met
+    // een nieuw roepnummer), werk dan dat bestaande personeelslid bij i.p.v. een dubbele regel toe
+    // te voegen.
+    let bestaandeIndex = nieuw.findIndex((p) => p.roepnummer === roepnummer);
+    if (bestaandeIndex === -1){
+      bestaandeIndex = nieuw.findIndex((p) => p.naam.toLowerCase() === naam.toLowerCase());
+    }
     if (bestaandeIndex !== -1){
       nieuw[bestaandeIndex] = { roepnummer, naam, reeks };
     } else {
