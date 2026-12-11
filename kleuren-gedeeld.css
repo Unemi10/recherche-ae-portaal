@@ -1,0 +1,16 @@
+/* Gedeeld kleurenpalet tussen het Recherche/AE-portaal en Veldnotities (zelfde Firebase-project,
+   zelfde "huisstijl") — één bron, door beide apps ingeladen, zodat een volgende paletwijziging niet
+   meer apart op twee plaatsen moet gebeuren. Enkel kleuren: layout/type-schaal blijft per app apart,
+   want die verschillen bewust (het portaal is veel groter/complexer dan Veldnotities' kladblok). */
+:root{
+  --bg:#0b0f18; --panel:#121a28; --panel2:#192334; --field:#212b3c; --border:#283244; --border2:#39445a;
+  --text:#e7ecf6; --muted:#8d97ac; --muted2:#5b6579;
+  --gold:#d8b36a; --gold-hover:#e8c988; --gold-dark:#1a1306;
+  --red:#e05f5f; --green:#5fd38a;
+
+  /* Veldnotities gebruikt haar eigen rolnamen in haar CSS (bg2/surface/surface-2/...) — hier
+     gealiast naar dezelfde waarden hierboven, zodat er maar één echte bron van waarheid is. */
+  --bg2:var(--field); --surface:var(--panel); --surface-2:var(--panel2);
+  --border-strong:var(--border2); --muted-soft:var(--muted2);
+  --gold-strong:var(--gold-hover); --danger:var(--red); --ok:var(--green);
+}
