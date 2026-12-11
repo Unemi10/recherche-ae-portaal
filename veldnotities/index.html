@@ -101,8 +101,7 @@
     transition:border-color .12s ease, background-color .2s ease;
   }
   input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, textarea:focus, select:focus{border-color:var(--gold-strong);}
-  input::placeholder, textarea::placeholder{color:var(--muted-soft);}
-  #iScore::placeholder{font-size:var(--fs-xs);}
+  input::placeholder, textarea::placeholder{color:var(--muted-soft); font-size:var(--fs-xs);}
   textarea{min-height:90px; resize:vertical;}
   .row{display:flex; gap:10px;}
   .row > *{flex:1;}
@@ -280,14 +279,14 @@
         <p class="sub">Vul in wat je nu weet. Alles blijft bewerkbaar &mdash; dit is een kladversie.</p>
         <div class="card card-invoer">
           <label for="iNaam">Naam of roepnummer</label>
-          <input id="iNaam" type="text" list="naamSuggesties" placeholder="Bv. Jansen" autocomplete="off">
+          <input id="iNaam" type="text" list="naamSuggesties" autocomplete="off">
           <datalist id="naamSuggesties"></datalist>
 
           <label for="iScore">Observatiescore (0-10)</label>
           <input id="iScore" type="number" min="0" max="10" step="1" placeholder="optioneel">
 
           <label for="iTekst">Notitie</label>
-          <textarea id="iTekst" placeholder="Wat is er gebeurd? Kort en bondig mag." autocomplete="off"></textarea>
+          <textarea id="iTekst" autocomplete="off"></textarea>
 
           <label for="iTijd">Tijdstip</label>
           <input id="iTijd" type="text" inputmode="numeric" autocomplete="off" placeholder="DD/MM/JJJJ om HH:MM">
@@ -329,7 +328,7 @@
 
     <div class="card">
       <label for="vArchiefTekst" style="margin-top:0;">Plak/typ hier je verslag en bewaar het.</label>
-      <textarea id="vArchiefTekst" style="min-height:110px;" placeholder="Plak hier de herschreven tekst die je van de AI kreeg..."></textarea>
+      <textarea id="vArchiefTekst" style="min-height:110px;" placeholder="Plak/typ hier je verslag..."></textarea>
       <p class="muted" id="vArchiefVoor" style="margin:6px 0 0;"></p>
       <div class="err" id="vArchiefErr"></div>
       <button class="btn btn-gold btn-block" id="vArchiveerBtn" style="margin-top:10px;">Opslaan in archief &amp; markeer als verwerkt</button>
