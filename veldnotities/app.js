@@ -5,10 +5,10 @@
    project (geen nieuw project nodig), maar met eigen, aparte collecties:
      - veldnotities_toegang/code   -> { waarde: "<TOEGANGSCODE>" }  (1x manueel aanmaken in console)
      - veldnotities_notities       -> de kladnotities zelf
-     - veldnotities_personeel/lijst -> { namen: [...] }  (handmatig bijgehouden lijst, zie Personeel-tab)
+     - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r6";
+const APP_BUILD = "2026-12-11-r7";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -40,9 +40,10 @@ try {
 
 let notities = [];       // live cache, elk item { id, ...data }
 let notitiesKlaar = false;
-let personeelNamen = []; // handmatig bijgehouden lijst, los van Firestore-personeelsbeheer (zie Personeel-tab)
+let personeelPersonen = []; // handmatig bijgehouden lijst van { roepnummer, naam, reeks } (zie Personeel-tab)
 let bewerkId = null;     // als niet-null: snelinvoer-formulier bewerkt dit bestaande document i.p.v. een nieuw aan te maken
-let huidigTab = "invoer";
+let bewerkPersoonIndex = null; // als niet-null: personeelsformulier bewerkt dit bestaande item i.p.v. een nieuw item toe te voegen
+let huidigTab = "werk";
 
 const $ = (id) => document.getElementById(id);
 
@@ -147,6 +148,7 @@ function ontgrendelApp(){
   initVerslagScherm();
   initPersoneelScherm();
   wireTabs();
+  schakelTab("werk");
 }
 
 /* ---------------- Firebase: anonieme auth (nodig voor Firestore-rules) + live sync ---------------- */
@@ -159,15 +161,15 @@ function startAuthEnSync(){
       snap.forEach((doc) => notities.push(Object.assign({ id: doc.id }, doc.data())));
       notitiesKlaar = true;
       vulNaamSuggesties();
-      if (huidigTab === "overzicht") renderOverzicht();
+      if (huidigTab === "werk") renderOverzicht();
     }, (err) => {
       console.error("Live-synchronisatie van notities mislukt:", err);
       toast("Synchroniseren mislukt — controleer je verbinding.");
     });
     personeelRef.onSnapshot((doc) => {
-      personeelNamen = (doc.exists && Array.isArray(doc.data().namen)) ? doc.data().namen : [];
+      personeelPersonen = (doc.exists && Array.isArray(doc.data().personen)) ? doc.data().personen : [];
       vulNaamSuggesties();
-      if (huidigTab === "personeel" && !personeelBewerkt) vulPersoneelTextarea();
+      renderPersoneelLijst();
     }, (err) => {
       console.error("Live-synchronisatie van personeelslijst mislukt:", err);
     });
@@ -187,12 +189,10 @@ function wireTabs(){
 function schakelTab(naam){
   huidigTab = naam;
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("actief", t.dataset.tab === naam));
-  $("scherm-invoer").style.display = naam === "invoer" ? "block" : "none";
-  $("scherm-overzicht").style.display = naam === "overzicht" ? "block" : "none";
+  $("scherm-werk").style.display = naam === "werk" ? "block" : "none";
   $("scherm-verslag").style.display = naam === "verslag" ? "block" : "none";
   $("scherm-personeel").style.display = naam === "personeel" ? "block" : "none";
-  if (naam === "overzicht") renderOverzicht();
-  if (naam === "personeel" && !personeelBewerkt) vulPersoneelTextarea();
+  if (naam === "werk") renderOverzicht();
 }
 
 /* ---------------- Snelinvoer ---------------- */
@@ -205,8 +205,9 @@ function zetTijdNaarNu(){
   $("iTijd").value = fmtEuropees(new Date());
 }
 function vulNaamSuggesties(){
+  const uitPersoneel = personeelPersonen.map((p) => `${p.roepnummer} - ${p.naam}`.trim());
   const gebruikt = notities.map((n) => n.naam).filter(Boolean);
-  const namen = Array.from(new Set([...personeelNamen, ...gebruikt])).sort((a, b) => a.localeCompare(b, "nl"));
+  const namen = Array.from(new Set([...uitPersoneel, ...gebruikt])).sort((a, b) => a.localeCompare(b, "nl"));
   $("naamSuggesties").innerHTML = namen.map((n) => `<option value="${escapeHtml(n)}">`).join("");
 }
 
@@ -277,7 +278,7 @@ function bewerkNotitie(id){
   $("iTekst").value = n.tekst || "";
   $("iTijd").value = fmtEuropees(n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : new Date());
   $("iBtn").textContent = "Wijziging opslaan";
-  schakelTab("invoer");
+  schakelTab("werk");
   $("iTekst").focus();
 }
 
@@ -509,7 +510,8 @@ function markeerVerslagVerwerkt(){
   batch.commit().then(() => {
     toast("Gemarkeerd als verwerkt.");
     vLaatsteIds = [];
-    $("vMarkeerBtn").disabled = true;
+    $("vTekst").textContent = "";
+    $("vResultaat").style.display = "none";
   }).catch((err) => {
     console.error("Markeren als verwerkt mislukt:", err);
     toast("Markeren mislukt.");
@@ -518,31 +520,94 @@ function markeerVerslagVerwerkt(){
 
 /* ---------------- Personeel ---------------- */
 
-let personeelBewerkt = false; // true zodra de gebruiker begint te typen, zodat een live update dat niet overschrijft
-
 function initPersoneelScherm(){
-  $("pNamen").addEventListener("input", () => { personeelBewerkt = true; });
-  $("pBtn").addEventListener("click", opslaanPersoneel);
+  $("pBtn").addEventListener("click", opslaanPersoonEntry);
 }
 
-function vulPersoneelTextarea(){
-  $("pNamen").value = personeelNamen.join("\n");
+function resetPersoneelFormulier(){
+  bewerkPersoonIndex = null;
+  $("pRoepnummer").value = "";
+  $("pNaamVeld").value = "";
+  $("pReeks").value = "1";
+  $("pBtn").textContent = "Toevoegen";
 }
 
-function opslaanPersoneel(){
+function opslaanPersoonEntry(){
   if (firebaseFout){ toast("Firebase niet beschikbaar."); return; }
-  const namen = $("pNamen").value.split("\n").map((r) => r.trim()).filter(Boolean);
-  const uniek = Array.from(new Set(namen));
-  $("pBtn").disabled = true;
+  const roepnummer = $("pRoepnummer").value.trim();
+  const naam = $("pNaamVeld").value.trim();
+  const reeks = $("pReeks").value;
+  if (!roepnummer){ $("pErr").textContent = "Vul een roepnummer in."; return; }
+  if (!naam){ $("pErr").textContent = "Vul een naam in."; return; }
   $("pErr").textContent = "";
-  personeelRef.set({ namen: uniek }).then(() => {
+
+  const nieuw = personeelPersonen.slice();
+  if (bewerkPersoonIndex !== null && nieuw[bewerkPersoonIndex]){
+    nieuw[bewerkPersoonIndex] = { roepnummer, naam, reeks };
+  } else {
+    nieuw.push({ roepnummer, naam, reeks });
+  }
+  schrijfPersoneelLijst(nieuw, () => {
+    toast(bewerkPersoonIndex !== null ? "Bijgewerkt." : "Toegevoegd.");
+    resetPersoneelFormulier();
+  });
+}
+
+function schrijfPersoneelLijst(nieuweLijst, klaar){
+  $("pBtn").disabled = true;
+  personeelRef.set({ personen: nieuweLijst }).then(() => {
     $("pBtn").disabled = false;
-    personeelBewerkt = false;
-    toast(`Personeelslijst opgeslagen (${uniek.length}).`);
+    if (klaar) klaar();
   }).catch((err) => {
     $("pBtn").disabled = false;
     console.error("Opslaan van personeelslijst mislukt:", err);
     $("pErr").textContent = "Opslaan mislukt. Controleer je internetverbinding.";
+  });
+}
+
+function bewerkPersoonEntry(i){
+  const p = personeelPersonen[i];
+  if (!p) return;
+  bewerkPersoonIndex = i;
+  $("pRoepnummer").value = p.roepnummer || "";
+  $("pNaamVeld").value = p.naam || "";
+  $("pReeks").value = p.reeks || "1";
+  $("pBtn").textContent = "Wijziging opslaan";
+  $("pRoepnummer").focus();
+}
+
+function verwijderPersoonEntry(i){
+  if (!confirm("Dit personeelslid uit de lijst verwijderen?")) return;
+  const nieuw = personeelPersonen.slice();
+  nieuw.splice(i, 1);
+  schrijfPersoneelLijst(nieuw, () => {
+    toast("Verwijderd.");
+    if (bewerkPersoonIndex === i) resetPersoneelFormulier();
+  });
+}
+
+function renderPersoneelLijst(){
+  const wrap = $("pLijst");
+  if (!personeelPersonen.length){ wrap.innerHTML = `<p class="muted">Nog geen personeelsleden toegevoegd.</p>`; return; }
+  const gesorteerd = personeelPersonen
+    .map((p, i) => ({ ...p, i }))
+    .sort((a, b) => (a.reeks || "").localeCompare(b.reeks || "") || a.naam.localeCompare(b.naam, "nl"));
+  wrap.innerHTML = gesorteerd.map((p) => `
+    <div class="p-item">
+      <div class="p-item-info">
+        <span class="p-item-nr">${escapeHtml(p.roepnummer)}</span>${escapeHtml(p.naam)}<span class="p-item-reeks">reeks ${escapeHtml(p.reeks)}</span>
+      </div>
+      <div class="p-item-acties">
+        <button class="btn btn-sm" data-pactie="bewerk" data-i="${p.i}">Bewerken</button>
+        <button class="btn btn-sm btn-danger" data-pactie="verwijder" data-i="${p.i}">Verwijderen</button>
+      </div>
+    </div>`).join("");
+  wrap.querySelectorAll("button[data-pactie]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.i);
+      if (btn.dataset.pactie === "bewerk") bewerkPersoonEntry(i);
+      if (btn.dataset.pactie === "verwijder") verwijderPersoonEntry(i);
+    });
   });
 }
 
