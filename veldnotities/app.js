@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r25";
+const APP_BUILD = "2026-12-11-r27";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -561,20 +561,42 @@ function vindPersoneelInfo(naam){
   if (m){
     const roepnummer = m[1], kortenaam = m[2].trim();
     const match = personeelPersonen.find((p) => p.roepnummer === roepnummer);
-    return { weergave: `${roepnummer} | ${kortenaam}`, emoji: emojiVoorReeks(match ? match.reeks : null) };
+    const reeks = match ? match.reeks : null;
+    return { weergave: `${roepnummer} | ${kortenaam}`, emoji: emojiVoorReeks(reeks), roepnummer, reeks };
   }
   const match = personeelPersonen.find((p) => p.naam.toLowerCase() === String(naam).toLowerCase());
-  if (match) return { weergave: `${match.roepnummer} | ${match.naam}`, emoji: emojiVoorReeks(match.reeks) };
-  return { weergave: naam, emoji: emojiVoorReeks(null) };
+  if (match) return { weergave: `${match.roepnummer} | ${match.naam}`, emoji: emojiVoorReeks(match.reeks), roepnummer: match.roepnummer, reeks: match.reeks };
+  return { weergave: naam, emoji: emojiVoorReeks(null), roepnummer: null, reeks: null };
 }
 
+// Volgorde voor het Discord-bericht: eerst reeks 1, dan 2, dan 3, reeksloos/onbekend helemaal
+// onderaan — binnen een reeks gesorteerd op roepnummer (laag naar hoog).
+function reeksGewicht(reeks){
+  if (reeks === "1") return 1;
+  if (reeks === "2") return 2;
+  if (reeks === "3") return 3;
+  return 4;
+}
+function sorteerVoorDiscord(namen){
+  return namen
+    .map((naam) => ({ naam, info: vindPersoneelInfo(naam) }))
+    .sort((a, b) => {
+      const gewicht = reeksGewicht(a.info.reeks) - reeksGewicht(b.info.reeks);
+      if (gewicht !== 0) return gewicht;
+      return (Number(a.info.roepnummer) || 999999) - (Number(b.info.roepnummer) || 999999);
+    })
+    .map((x) => x.naam);
+}
+
+let discordVolgorde = []; // de namen in de volgorde zoals getoond/gekopieerd voor Discord (reeks, dan roepnummer)
 let discordPromo = new Set(); // namen waarvoor "Promovoorstel" aangevinkt staat (reset bij elke nieuwe generatie)
 
 function renderDiscordLijst(namen){
-  if (!namen.length){ $("dKaart").style.display = "none"; return; }
+  if (!namen.length){ $("dKaart").style.display = "none"; discordVolgorde = []; return; }
   $("dKaart").style.display = "block";
   discordPromo = new Set();
-  $("dLijst").innerHTML = namen.map((naam) => {
+  discordVolgorde = sorteerVoorDiscord(namen);
+  $("dLijst").innerHTML = discordVolgorde.map((naam) => {
     const info = vindPersoneelInfo(naam);
     return `
     <label class="d-rij">
@@ -591,9 +613,9 @@ function renderDiscordLijst(namen){
 }
 
 function kopieerDiscordBericht(){
-  if (!vLaatsteNamen.length) return;
+  if (!discordVolgorde.length) return;
   let tekst = "**__Observatie__**\n";
-  vLaatsteNamen.forEach((naam) => {
+  discordVolgorde.forEach((naam) => {
     const info = vindPersoneelInfo(naam);
     tekst += `- ${info.weergave} ${info.emoji}`;
     if (discordPromo.has(naam)) tekst += "  + **__Promovoorstel__**";
