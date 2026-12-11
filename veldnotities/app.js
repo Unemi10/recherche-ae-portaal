@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r29";
+const APP_BUILD = "2026-12-11-r31";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -121,9 +121,11 @@ function initThema(){
 
 function initUitloggen(){
   $("uitlogBtn").addEventListener("click", () => {
-    if (!confirm("Uitloggen? Je moet dan opnieuw de toegangscode intypen.")) return;
-    localStorage.removeItem(LS_KEY);
-    location.reload();
+    bevestig("Uitloggen? Je moet dan opnieuw de toegangscode intypen.").then((ok) => {
+      if (!ok) return;
+      localStorage.removeItem(LS_KEY);
+      location.reload();
+    });
   });
 }
 
@@ -142,12 +144,60 @@ function zetStatus(status){
     dot.classList.add("status-bezig");
     dot.title = "Verbinding wordt gecontroleerd...";
   }
+  // De balk enkel tonen als je al voorbij het toegangsscherm bent — anders zou hij over de
+  // inlogkaart heen staan terwijl er nog niets te synchroniseren valt.
+  const appZichtbaar = $("app").style.display === "block";
+  const offline = status === "fout" && appZichtbaar;
+  $("offlineBalk").style.display = offline ? "block" : "none";
+  document.body.classList.toggle("offline", offline);
 }
 
 function initStatusDot(){
   if (!navigator.onLine) zetStatus("fout");
   window.addEventListener("online", () => zetStatus("bezig"));
   window.addEventListener("offline", () => zetStatus("fout"));
+}
+
+// Zet het build-nummer (bv. "r30") achteraan het merknaam-onderschrift in de topbalk, zodat je
+// in één oogopslag ziet of je de laatste versie gebruikt na een herpublicatie.
+function toonBuildVersie(){
+  const stukjes = APP_BUILD.split("-");
+  const versie = stukjes[stukjes.length - 1];
+  const small = document.querySelector(".topbar .merk small");
+  if (small && versie) small.textContent += ` · ${versie}`;
+}
+
+/* ---------------- Bevestigingsvenster (vervangt de ingebouwde browser-confirm) ---------------- */
+
+// Toont een bevestigingskaart in de stijl van de rest van de app i.p.v. de lelijke, native
+// confirm()-popup van de browser. Geeft een Promise<boolean> terug: true = bevestigd.
+function bevestig(vraag){
+  return new Promise((resolve) => {
+    const overlay = $("modalOverlay");
+    const annuleerBtn = $("modalAnnuleerBtn");
+    const bevestigBtn = $("modalBevestigBtn");
+    $("modalTekst").textContent = vraag;
+    overlay.style.display = "flex";
+
+    const sluit = (antwoord) => {
+      overlay.style.display = "none";
+      annuleerBtn.removeEventListener("click", opAnnuleer);
+      bevestigBtn.removeEventListener("click", opBevestig);
+      overlay.removeEventListener("click", opOverlayKlik);
+      document.removeEventListener("keydown", opToets);
+      resolve(antwoord);
+    };
+    const opAnnuleer = () => sluit(false);
+    const opBevestig = () => sluit(true);
+    const opOverlayKlik = (ev) => { if (ev.target === overlay) sluit(false); };
+    const opToets = (ev) => { if (ev.key === "Escape") sluit(false); if (ev.key === "Enter") sluit(true); };
+
+    annuleerBtn.addEventListener("click", opAnnuleer);
+    bevestigBtn.addEventListener("click", opBevestig);
+    overlay.addEventListener("click", opOverlayKlik);
+    document.addEventListener("keydown", opToets);
+    bevestigBtn.focus();
+  });
 }
 
 function initToonCode(){
@@ -415,8 +465,7 @@ function renderOverzicht(){
           <div class="notitie-top">
             <span class="notitie-meta">${t ? fmtKort(t) : ""}</span>
             <span>
-              ${n.score !== null && n.score !== undefined ? `<span class="pill pill-score">${escapeHtml(n.score)}/10</span> ` : ""}
-              ${n.verwerkt ? `<span class="pill pill-verwerkt">verwerkt</span>` : ""}
+              ${n.score !== null && n.score !== undefined ? `<span class="pill pill-score">${escapeHtml(n.score)}/10</span>` : ""}
             </span>
           </div>
           <div class="notitie-tekst">${escapeHtml(n.tekst)}</div>
@@ -475,10 +524,12 @@ function snelToevoegen(naam, scoreVeld, tekstVeld){
 }
 
 function verwijderNotitie(id){
-  if (!confirm("Deze notitie definitief verwijderen?")) return;
-  notitiesRef.doc(id).delete().then(() => toast("Verwijderd.")).catch((err) => {
-    console.error("Verwijderen mislukt:", err);
-    toast("Verwijderen mislukt.");
+  bevestig("Deze notitie definitief verwijderen?").then((ok) => {
+    if (!ok) return;
+    notitiesRef.doc(id).delete().then(() => toast("Verwijderd.")).catch((err) => {
+      console.error("Verwijderen mislukt:", err);
+      toast("Verwijderen mislukt.");
+    });
   });
 }
 
@@ -599,11 +650,11 @@ function renderDiscordLijst(namen){
   $("dLijst").innerHTML = discordVolgorde.map((naam) => {
     const info = vindPersoneelInfo(naam);
     return `
-    <label class="d-rij">
+    <div class="d-rij">
       <span class="d-bol">${info.emoji}</span>
       <span class="d-naam">${escapeHtml(info.weergave)}</span>
-      <span class="d-promo"><input type="checkbox" data-naam="${escapeHtml(naam)}"> Promovoorstel</span>
-    </label>`;
+      <label class="d-promo"><input type="checkbox" data-naam="${escapeHtml(naam)}"> Promovoorstel</label>
+    </div>`;
   }).join("");
   $("dLijst").querySelectorAll("input[type=checkbox]").forEach((cb) => {
     cb.addEventListener("change", () => {
@@ -733,12 +784,14 @@ function renderArchief(){
 }
 
 function verwijderArchiefItem(id){
-  if (!confirm("Dit gearchiveerde verslag definitief verwijderen?")) return;
-  archiefRef.doc(id).delete().then(() => {
-    toast("Verwijderd uit archief.");
-  }).catch((err) => {
-    console.error("Verwijderen uit archief mislukt:", err);
-    toast("Verwijderen mislukt.");
+  bevestig("Dit gearchiveerde verslag definitief verwijderen?").then((ok) => {
+    if (!ok) return;
+    archiefRef.doc(id).delete().then(() => {
+      toast("Verwijderd uit archief.");
+    }).catch((err) => {
+      console.error("Verwijderen uit archief mislukt:", err);
+      toast("Verwijderen mislukt.");
+    });
   });
 }
 
@@ -863,12 +916,14 @@ function bewerkPersoonEntry(i){
 }
 
 function verwijderPersoonEntry(i){
-  if (!confirm("Dit personeelslid uit de lijst verwijderen?")) return;
-  const nieuw = personeelPersonen.slice();
-  nieuw.splice(i, 1);
-  schrijfPersoneelLijst(nieuw, () => {
-    toast("Verwijderd.");
-    if (bewerkPersoonIndex === i) resetPersoneelFormulier();
+  bevestig("Dit personeelslid uit de lijst verwijderen?").then((ok) => {
+    if (!ok) return;
+    const nieuw = personeelPersonen.slice();
+    nieuw.splice(i, 1);
+    schrijfPersoneelLijst(nieuw, () => {
+      toast("Verwijderd.");
+      if (bewerkPersoonIndex === i) resetPersoneelFormulier();
+    });
   });
 }
 
@@ -934,6 +989,7 @@ function renderPersoneelLijst(){
 /* ---------------- Start ---------------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  toonBuildVersie();
   initThema();
   initUitloggen();
   initStatusDot();
