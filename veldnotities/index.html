@@ -48,6 +48,10 @@
   .groep-kop{font-size:13px; color:var(--gold); font-weight:700; margin:18px 0 6px; text-transform:uppercase; letter-spacing:.03em;}
   .groep-kop:first-child{margin-top:0;}
   .muted{color:var(--muted); font-size:13px;}
+  .snel-toevoegen{display:flex; gap:6px; margin:8px 0 16px; align-items:center;}
+  .snel-toevoegen .snelScore{flex:0 0 64px; padding:8px 6px; font-size:13px; text-align:center;}
+  .snel-toevoegen .snelTekst{flex:1; padding:8px 10px; font-size:13px;}
+  .snel-toevoegen button{flex:0 0 auto; padding:8px 14px;}
   .gate{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;}
   .gate .card{width:100%; max-width:360px;}
   .toast{position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:#262626; border:1px solid var(--border); color:var(--text); padding:9px 16px; border-radius:99px; font-size:13px; z-index:30; opacity:0; pointer-events:none; transition:opacity .2s;}
@@ -81,13 +85,8 @@
       <input id="iNaam" type="text" list="naamSuggesties" placeholder="Bv. Jansen" autocomplete="off">
       <datalist id="naamSuggesties"></datalist>
 
-      <label for="iCategorie">Soort</label>
-      <select id="iCategorie"></select>
-
-      <div id="iScoreWrap" style="display:none;">
-        <label for="iScore">Observatiescore (0-10)</label>
-        <input id="iScore" type="number" min="0" max="10" step="1" placeholder="optioneel">
-      </div>
+      <label for="iScore">Observatiescore (0-10)</label>
+      <input id="iScore" type="number" min="0" max="10" step="1" placeholder="optioneel">
 
       <label for="iTekst">Notitie</label>
       <textarea id="iTekst" placeholder="Wat is er gebeurd? Kort en bondig mag."></textarea>
@@ -130,9 +129,21 @@
     <div class="card" id="vResultaat" style="display:none;">
       <div class="verslag-out" id="vTekst"></div>
       <div class="row" style="margin-top:12px;">
-        <button class="btn btn-gold" id="vKopieerBtn">Kopieer tekst</button>
-        <button class="btn" id="vMarkeerBtn">Markeer als verwerkt</button>
+        <button class="btn" id="vKopieerBtn">Kopieer ruwe tekst</button>
+        <button class="btn btn-gold" id="vKopieerAiBtn">Kopieer voor AI-herschrijving</button>
       </div>
+      <p class="muted" style="margin-top:8px;">De AI-knop plakt er een korte instructie bij &mdash; plak het resultaat nadien in eender welke AI-chat (bv. hier bij Claude) om er een lopend verslag van te laten maken.</p>
+      <button class="btn btn-block" id="vMarkeerBtn" style="margin-top:10px;">Markeer als verwerkt</button>
+    </div>
+  </div>
+
+  <div id="scherm-personeel" style="display:none;">
+    <h1>Personeelslijst</h1>
+    <p class="sub">Eén naam per lijn. Dit vult de suggesties aan bij "Naam collega" &mdash; je kan altijd ook een naam typen die hier niet in staat.</p>
+    <div class="card">
+      <textarea id="pNamen" style="min-height:260px; font-size:13px;" placeholder="Jansen&#10;Peeters&#10;..."></textarea>
+      <div class="err" id="pErr"></div>
+      <button class="btn btn-gold btn-block" id="pBtn" style="margin-top:12px;">Opslaan</button>
     </div>
   </div>
 
@@ -142,6 +153,7 @@
   <div class="tab actief" data-tab="invoer"><span class="ic">&#9998;</span>Invoeren</div>
   <div class="tab" data-tab="overzicht"><span class="ic">&#128203;</span>Overzicht</div>
   <div class="tab" data-tab="verslag"><span class="ic">&#128196;</span>Verslag</div>
+  <div class="tab" data-tab="personeel"><span class="ic">&#128101;</span>Personeel</div>
 </div>
 
 <div class="toast" id="toast"></div>
