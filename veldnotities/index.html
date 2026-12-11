@@ -83,9 +83,11 @@
   .err{color:var(--danger); font-size:13px; margin-top:8px; min-height:16px;}
   .a-item{border-bottom:1px solid var(--border2); padding:10px 0;}
   .a-item:last-child{border-bottom:none;}
-  .a-item summary{cursor:pointer; font-size:13.5px; font-weight:600;}
+  .a-item summary{cursor:pointer; font-size:13.5px; font-weight:600; display:flex; align-items:baseline; gap:0;}
+  .a-item summary .a-naam{flex:1;}
   .a-item .a-datum{color:var(--muted); font-size:11.5px; font-weight:400; margin-left:8px;}
   .a-item .a-tekst{white-space:pre-wrap; font-size:13px; line-height:1.5; margin-top:8px;}
+  .a-item .a-verwijder{margin-top:8px;}
   a{color:var(--gold);}
   datalist{display:none;}
 </style>
