@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r16";
+const APP_BUILD = "2026-12-11-r17";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -145,6 +145,7 @@ function ontgrendelApp(){
   $("gate").style.display = "none";
   $("app").style.display = "block";
   $("tabs").style.display = "flex";
+  $("topbar").style.display = "flex";
   startAuthEnSync();
   initInvoerScherm();
   initOverzichtScherm();
@@ -578,7 +579,7 @@ function renderArchief(){
     const namenTekst = (it.namen && it.namen.length) ? it.namen.join(", ") : "(onbekend)";
     return `
     <details class="a-item">
-      <summary><span class="a-naam">${escapeHtml(namenTekst)}</span><span class="a-datum">${d ? fmtKort(d) : ""}</span></summary>
+      <summary><svg class="icon sum-ic" width="14" height="14"><use href="#ic-chevron"/></svg><span class="a-naam">${escapeHtml(namenTekst)}</span><span class="a-datum">${d ? fmtKort(d) : ""}</span></summary>
       <div class="a-tekst">${escapeHtml(it.tekst)}</div>
       <button class="btn btn-xs btn-danger a-verwijder" data-aid="${escapeHtml(it.id)}">Verwijderen</button>
     </details>`;
@@ -750,7 +751,7 @@ function renderPersoneelLijst(){
       <span class="p-item-nr">${escapeHtml(p.roepnummer)}</span>
       <span>${escapeHtml(p.naam)} <span class="p-item-reeks">${p.reeks === "reeksloos" ? "reeksloos" : `reeks ${escapeHtml(p.reeks)}`}</span></span>
       <span class="p-item-acties">
-        <button class="btn btn-sm" data-pmenu="${p.i}">&#8942;</button>
+        <button class="btn btn-sm" data-pmenu="${p.i}"><svg class="icon" width="14" height="14"><use href="#ic-dots"/></svg></button>
         <div class="p-menu" data-pmenuvoor="${p.i}">
           <button data-pactie="bewerk" data-i="${p.i}">Bewerken</button>
           <button class="p-verwijder" data-pactie="verwijder" data-i="${p.i}">Verwijderen</button>
