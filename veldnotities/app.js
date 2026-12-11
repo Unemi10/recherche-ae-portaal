@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r20";
+const APP_BUILD = "2026-12-11-r21";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -404,7 +404,7 @@ function renderOverzicht(){
     html += `<div class="groep-kop">${escapeHtml(naam)} <span class="muted">(${items.length})</span></div>`;
     html += `
       <div class="snel-toevoegen" data-naam="${escapeHtml(naam)}">
-        <input type="number" class="snelScore" min="0" max="10" step="1" placeholder="score">
+        <input type="number" class="snelScore" min="0" max="10" step="1" placeholder="0-10">
         <input type="text" class="snelTekst" placeholder="Snel bijvoegen...">
         <button class="btn btn-sm btn-gold snelBtn">+</button>
       </div>`;
