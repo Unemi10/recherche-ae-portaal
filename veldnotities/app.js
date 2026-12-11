@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r14";
+const APP_BUILD = "2026-12-11-r15";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -582,10 +582,25 @@ function renderArchief(){
     const namenTekst = (it.namen && it.namen.length) ? it.namen.join(", ") : "(onbekend)";
     return `
     <details class="a-item">
-      <summary>${escapeHtml(namenTekst)}<span class="a-datum">${d ? fmtKort(d) : ""}</span></summary>
+      <summary><span class="a-naam">${escapeHtml(namenTekst)}</span><span class="a-datum">${d ? fmtKort(d) : ""}</span></summary>
       <div class="a-tekst">${escapeHtml(it.tekst)}</div>
+      <button class="btn btn-xs btn-danger a-verwijder" data-aid="${escapeHtml(it.id)}">Verwijderen</button>
     </details>`;
   }).join("");
+
+  wrap.querySelectorAll("button[data-aid]").forEach((btn) => {
+    btn.addEventListener("click", () => verwijderArchiefItem(btn.dataset.aid));
+  });
+}
+
+function verwijderArchiefItem(id){
+  if (!confirm("Dit gearchiveerde verslag definitief verwijderen?")) return;
+  archiefRef.doc(id).delete().then(() => {
+    toast("Verwijderd uit archief.");
+  }).catch((err) => {
+    console.error("Verwijderen uit archief mislukt:", err);
+    toast("Verwijderen mislukt.");
+  });
 }
 
 /* ---------------- Personeel ---------------- */
