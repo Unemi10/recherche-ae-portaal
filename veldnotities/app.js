@@ -5,9 +5,10 @@
    project (geen nieuw project nodig), maar met eigen, aparte collecties:
      - veldnotities_toegang/code   -> { waarde: "<TOEGANGSCODE>" }  (1x manueel aanmaken in console)
      - veldnotities_notities       -> de kladnotities zelf
+     - veldnotities_personeel/lijst -> { namen: [...] }  (handmatig bijgehouden lijst, zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r2";
+const APP_BUILD = "2026-12-11-r5";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -18,21 +19,12 @@ const firebaseConfig = {
   appId: "1:447517609100:web:aa2673a41e4ccde1d83fa9"
 };
 
-const CATEGORIEEN = [
-  "Observatie",
-  "Sanctie",
-  "Belangrijke notitie",
-  "Algemene notitie",
-  "Dienstactiviteit",
-  "Beperking van specialisatie",
-  "Promotievoorstel",
-  "Voordracht tot ereteken/medaille",
-  "Activiteitenping"
-];
+// Er is maar één soort notitie: observaties. "categorie" blijft in het datamodel staan (vast op
+// "Observatie") zodat er later, zonder migratie, alsnog andere soorten bij kunnen als dat ooit nodig is.
 
 const LS_KEY = "vn_ontgrendeld";
 
-let db = null, toegangRef = null, notitiesRef = null;
+let db = null, toegangRef = null, notitiesRef = null, personeelRef = null;
 let firebaseFout = false;
 
 try {
@@ -40,6 +32,7 @@ try {
   db = firebase.firestore();
   toegangRef = db.collection("veldnotities_toegang").doc("code");
   notitiesRef = db.collection("veldnotities_notities");
+  personeelRef = db.collection("veldnotities_personeel").doc("lijst");
 } catch (err) {
   console.error("Firebase kon niet initialiseren:", err);
   firebaseFout = true;
@@ -47,6 +40,7 @@ try {
 
 let notities = [];       // live cache, elk item { id, ...data }
 let notitiesKlaar = false;
+let personeelNamen = []; // handmatig bijgehouden lijst, los van Firestore-personeelsbeheer (zie Personeel-tab)
 let bewerkId = null;     // als niet-null: snelinvoer-formulier bewerkt dit bestaande document i.p.v. een nieuw aan te maken
 let huidigTab = "invoer";
 
@@ -146,6 +140,7 @@ function ontgrendelApp(){
   initInvoerScherm();
   initOverzichtScherm();
   initVerslagScherm();
+  initPersoneelScherm();
   wireTabs();
 }
 
@@ -164,6 +159,13 @@ function startAuthEnSync(){
     }, (err) => {
       console.error("Live-synchronisatie van notities mislukt:", err);
       toast("Synchroniseren mislukt — controleer je verbinding.");
+    });
+    personeelRef.onSnapshot((doc) => {
+      personeelNamen = (doc.exists && Array.isArray(doc.data().namen)) ? doc.data().namen : [];
+      vulNaamSuggesties();
+      if (huidigTab === "personeel" && !personeelBewerkt) vulPersoneelTextarea();
+    }, (err) => {
+      console.error("Live-synchronisatie van personeelslijst mislukt:", err);
     });
   }).catch((err) => {
     console.error("Anonieme aanmelding bij Firebase mislukt:", err);
@@ -184,39 +186,34 @@ function schakelTab(naam){
   $("scherm-invoer").style.display = naam === "invoer" ? "block" : "none";
   $("scherm-overzicht").style.display = naam === "overzicht" ? "block" : "none";
   $("scherm-verslag").style.display = naam === "verslag" ? "block" : "none";
+  $("scherm-personeel").style.display = naam === "personeel" ? "block" : "none";
   if (naam === "overzicht") renderOverzicht();
   if (naam === "verslag") vulPersoonSelect();
+  if (naam === "personeel" && !personeelBewerkt) vulPersoneelTextarea();
 }
 
 /* ---------------- Snelinvoer ---------------- */
 
 function initInvoerScherm(){
-  const sel = $("iCategorie");
-  sel.innerHTML = CATEGORIEEN.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-  sel.addEventListener("change", updateScoreZichtbaarheid);
-  updateScoreZichtbaarheid();
   zetTijdNaarNu();
   $("iBtn").addEventListener("click", opslaanNotitie);
-}
-function updateScoreZichtbaarheid(){
-  $("iScoreWrap").style.display = $("iCategorie").value === "Observatie" ? "block" : "none";
 }
 function zetTijdNaarNu(){
   $("iTijd").value = toLocalInputValue(new Date());
 }
 function vulNaamSuggesties(){
-  const namen = Array.from(new Set(notities.map((n) => n.naam).filter(Boolean))).sort((a, b) => a.localeCompare(b, "nl"));
+  const gebruikt = notities.map((n) => n.naam).filter(Boolean);
+  const namen = Array.from(new Set([...personeelNamen, ...gebruikt])).sort((a, b) => a.localeCompare(b, "nl"));
   $("naamSuggesties").innerHTML = namen.map((n) => `<option value="${escapeHtml(n)}">`).join("");
 }
 
 function leesInvoerformulier(){
   const naam = $("iNaam").value.trim();
-  const categorie = $("iCategorie").value;
   const scoreRaw = $("iScore").value;
-  const score = ($("iScoreWrap").style.display !== "none" && scoreRaw !== "") ? Math.max(0, Math.min(10, Number(scoreRaw))) : null;
+  const score = (scoreRaw !== "") ? Math.max(0, Math.min(10, Number(scoreRaw))) : null;
   const tekst = $("iTekst").value.trim();
   const tijdstip = fromLocalInputValue($("iTijd").value);
-  return { naam, categorie, score, tekst, tijdstip };
+  return { naam, categorie: "Observatie", score, tekst, tijdstip };
 }
 
 function opslaanNotitie(){
@@ -261,10 +258,8 @@ function opslaanNotitie(){
 function resetInvoerformulier(){
   bewerkId = null;
   $("iNaam").value = "";
-  $("iCategorie").value = "Observatie";
   $("iScore").value = "";
   $("iTekst").value = "";
-  updateScoreZichtbaarheid();
   zetTijdNaarNu();
   $("iBtn").textContent = "Opslaan & volgende";
 }
@@ -274,8 +269,6 @@ function bewerkNotitie(id){
   if (!n) return;
   bewerkId = id;
   $("iNaam").value = n.naam || "";
-  $("iCategorie").value = n.categorie || "Observatie";
-  updateScoreZichtbaarheid();
   $("iScore").value = (n.score === null || n.score === undefined) ? "" : n.score;
   $("iTekst").value = n.tekst || "";
   $("iTijd").value = toLocalInputValue(n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : new Date());
@@ -332,12 +325,18 @@ function renderOverzicht(){
   namenGesorteerd.forEach((naam) => {
     const items = perPersoon.get(naam).slice().sort((a, b) => sortT(b) - sortT(a));
     html += `<div class="groep-kop">${escapeHtml(naam)} <span class="muted">(${items.length})</span></div>`;
+    html += `
+      <div class="snel-toevoegen" data-naam="${escapeHtml(naam)}">
+        <input type="number" class="snelScore" min="0" max="10" step="1" placeholder="score">
+        <input type="text" class="snelTekst" placeholder="Snel bijvoegen...">
+        <button class="btn btn-sm btn-gold snelBtn">+</button>
+      </div>`;
     items.forEach((n) => {
       const t = n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : null;
       html += `
         <div class="notitie">
           <div class="notitie-top">
-            <span class="notitie-meta">${t ? fmtKort(t) : ""} &middot; ${escapeHtml(n.categorie || "")}</span>
+            <span class="notitie-meta">${t ? fmtKort(t) : ""}</span>
             <span>
               ${n.score !== null && n.score !== undefined ? `<span class="pill pill-score">${escapeHtml(n.score)}/10</span> ` : ""}
               ${n.verwerkt ? `<span class="pill pill-verwerkt">verwerkt</span>` : ""}
@@ -363,6 +362,41 @@ function renderOverzicht(){
       if (actie === "verwijder") verwijderNotitie(id);
     });
   });
+
+  wrap.querySelectorAll(".snel-toevoegen").forEach((rij) => {
+    const naam = rij.dataset.naam;
+    const tekstVeld = rij.querySelector(".snelTekst");
+    const scoreVeld = rij.querySelector(".snelScore");
+    const btn = rij.querySelector(".snelBtn");
+    const versturen = () => snelToevoegen(naam, scoreVeld, tekstVeld);
+    btn.addEventListener("click", versturen);
+    tekstVeld.addEventListener("keydown", (e) => { if (e.key === "Enter") versturen(); });
+  });
+}
+
+// Snelle toevoeging rechtstreeks vanuit het Overzicht: gewoon score (optioneel) + korte tekst
+// voor een collega die al een groep heeft. Tijdstip = nu. Voor correcties (tijdstip aanpassen,
+// enz.) blijft de "Bewerken"-knop bestaan.
+function snelToevoegen(naam, scoreVeld, tekstVeld){
+  const tekst = tekstVeld.value.trim();
+  if (!tekst) { tekstVeld.focus(); return; }
+  const scoreRaw = scoreVeld.value;
+  const score = (scoreRaw !== "") ? Math.max(0, Math.min(10, Number(scoreRaw))) : null;
+  tekstVeld.disabled = true;
+  notitiesRef.add({
+    naam, categorie: "Observatie", score, tekst,
+    tijdstip: firebase.firestore.Timestamp.fromDate(new Date()),
+    verwerkt: false,
+    aangemaakt: firebase.firestore.FieldValue.serverTimestamp()
+  }).then(() => {
+    toast("Toegevoegd.");
+    // renderOverzicht() wordt door de live onSnapshot opnieuw aangeroepen; het veld zelf
+    // bestaat dan niet meer in de DOM, dus hier verder niets meer aan te passen.
+  }).catch((err) => {
+    tekstVeld.disabled = false;
+    console.error("Snel toevoegen mislukt:", err);
+    toast("Toevoegen mislukt.");
+  });
 }
 
 function toggleVerwerkt(id){
@@ -386,6 +420,7 @@ function verwijderNotitie(id){
 function initVerslagScherm(){
   $("vGenBtn").addEventListener("click", genereerVerslag);
   $("vKopieerBtn").addEventListener("click", kopieerVerslag);
+  $("vKopieerAiBtn").addEventListener("click", kopieerVoorAi);
   $("vMarkeerBtn").addEventListener("click", markeerVerslagVerwerkt);
 }
 
@@ -442,14 +477,37 @@ function genereerVerslag(){
 
 function regelVoorNotitie(n){
   const t = n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : null;
-  const scoreDeel = (n.score !== null && n.score !== undefined) ? `, score ${n.score}/10` : "";
-  return `[${t ? fmtKort(t) : "?"}] ${n.categorie}${scoreDeel}: ${n.tekst}`;
+  const scoreDeel = (n.score !== null && n.score !== undefined) ? ` (score ${n.score}/10)` : "";
+  return `[${t ? fmtKort(t) : "?"}]${scoreDeel}: ${n.tekst}`;
 }
 
 function kopieerVerslag(){
   const tekst = $("vTekst").textContent;
   if (!tekst) return;
   navigator.clipboard.writeText(tekst).then(() => toast("Gekopieerd naar klembord.")).catch(() => {
+    toast("Kopiëren niet gelukt — selecteer de tekst manueel.");
+  });
+}
+
+// Plakt een korte, kant-en-klare instructie vóór de ruwe notities, zodat het geheel in één
+// stap in een AI-chat (Claude, ChatGPT, ...) geplakt kan worden om er een professioneel,
+// doorlopend verslag per collega van te laten maken — zonder dat de tool zelf een AI-API
+// (en de bijhorende kost/opzet) nodig heeft.
+const AI_PROMPT_INSTRUCTIE =
+`Herschrijf onderstaande losse observatienotities tot een professioneel, vlot leesbaar verslag, geschikt om op te nemen in een personeelsdossier.
+- Groepeer per collega (indien er meerdere zijn), in een duidelijke, zakelijke toon.
+- Verwerk de vermelde datums/tijdstippen en scores op een natuurlijke manier in de tekst, zonder ze letterlijk als lijstje te herhalen.
+- Verzin geen bijkomende feiten of details die niet in de notities staan; vat enkel samen en formuleer professioneel.
+- Geef als resultaat enkel de verslagtekst, zonder inleidende zin.
+
+Ruwe notities:
+---`;
+
+function kopieerVoorAi(){
+  const tekst = $("vTekst").textContent;
+  if (!tekst) return;
+  const geheel = `${AI_PROMPT_INSTRUCTIE}\n${tekst}`;
+  navigator.clipboard.writeText(geheel).then(() => toast("Gekopieerd — plak dit in een AI-chat.")).catch(() => {
     toast("Kopiëren niet gelukt — selecteer de tekst manueel.");
   });
 }
@@ -466,6 +524,36 @@ function markeerVerslagVerwerkt(){
   }).catch((err) => {
     console.error("Markeren als verwerkt mislukt:", err);
     toast("Markeren mislukt.");
+  });
+}
+
+/* ---------------- Personeel ---------------- */
+
+let personeelBewerkt = false; // true zodra de gebruiker begint te typen, zodat een live update dat niet overschrijft
+
+function initPersoneelScherm(){
+  $("pNamen").addEventListener("input", () => { personeelBewerkt = true; });
+  $("pBtn").addEventListener("click", opslaanPersoneel);
+}
+
+function vulPersoneelTextarea(){
+  $("pNamen").value = personeelNamen.join("\n");
+}
+
+function opslaanPersoneel(){
+  if (firebaseFout){ toast("Firebase niet beschikbaar."); return; }
+  const namen = $("pNamen").value.split("\n").map((r) => r.trim()).filter(Boolean);
+  const uniek = Array.from(new Set(namen));
+  $("pBtn").disabled = true;
+  $("pErr").textContent = "";
+  personeelRef.set({ namen: uniek }).then(() => {
+    $("pBtn").disabled = false;
+    personeelBewerkt = false;
+    toast(`Personeelslijst opgeslagen (${uniek.length}).`);
+  }).catch((err) => {
+    $("pBtn").disabled = false;
+    console.error("Opslaan van personeelslijst mislukt:", err);
+    $("pErr").textContent = "Opslaan mislukt. Controleer je internetverbinding.";
   });
 }
 
