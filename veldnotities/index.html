@@ -178,6 +178,14 @@
   details[open] > summary .sum-ic{transform:rotate(90deg);}
   details.card > summary{font-weight:700; font-size:var(--fs-base);}
 
+  /* ---------- Discord-bericht ---------- */
+  .d-rij{display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);}
+  .d-rij:last-child{border-bottom:none;}
+  .d-bol{font-size:14px; flex:0 0 auto;}
+  .d-naam{flex:1; font-size:var(--fs-base);}
+  .d-promo{display:flex; align-items:center; gap:6px; font-size:var(--fs-xs); color:var(--muted); flex:0 0 auto; cursor:pointer; white-space:nowrap;}
+  .d-promo input{width:auto; accent-color:var(--gold);}
+
   /* ---------- Verslag / archief ---------- */
   .verslag-out{white-space:pre-wrap; font-size:var(--fs-sm); line-height:1.65; background:var(--bg2); border:1px solid var(--border); border-radius:var(--r-md); padding:13px; max-height:50vh; overflow:auto;}
   .err{color:var(--danger); font-size:var(--fs-sm); margin-top:8px; min-height:16px;}
@@ -309,6 +317,13 @@
         <button class="btn btn-gold" id="vKopieerAiBtn">Kopieer voor AI-herschrijving</button>
       </div>
       <p class="muted" style="margin-top:8px;">De AI-knop plakt er een korte instructie bij &mdash; plak het resultaat nadien in eender welke AI-chat (bv. hier bij Claude) om er een lopend verslag van te laten maken.</p>
+    </div>
+
+    <div class="card" id="dKaart" style="display:none;">
+      <div class="kop"><h1 class="kop--klein">Discord-bericht</h1></div>
+      <p class="muted" style="margin:4px 0 10px;">Voor het middenkaderkanaal. Vink "Promovoorstel" aan waar nodig en kopieer dan het bericht.</p>
+      <div id="dLijst"></div>
+      <button class="btn btn-gold btn-block" id="dKopieerBtn" style="margin-top:12px;">Kopieer Discord-bericht</button>
     </div>
 
     <div class="card">
