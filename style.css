@@ -44,6 +44,9 @@ button{font-family:inherit}
 .brand-mark{width:36px;height:36px;object-fit:contain}
 .brand-marks .brand-mark:last-child{margin-left:-8px}
 .brand-name{font-size:var(--fs-lg); font-weight:800; letter-spacing:.04em}
+/* Groepeert navlinks + statuslampje + hamburger samen aan de rechterkant, als één geheel i.p.v.
+   los van elkaar verspreid door .topnav's eigen justify-content:space-between (zie hieronder). */
+.topnav-rechts{display:flex; align-items:center; gap:16px}
 .navlinks{display:flex; align-items:center; gap:28px}
 .navlink{font-size:var(--fs-base); font-weight:600; color:var(--muted); cursor:pointer; background:none; border:none; padding:4px 0}
 .navlink:hover{color:var(--text)}
