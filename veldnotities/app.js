@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r15";
+const APP_BUILD = "2026-12-11-r16";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -431,7 +431,6 @@ function initVerslagScherm(){
   $("vGenBtn").addEventListener("click", genereerVerslag);
   $("vKopieerBtn").addEventListener("click", kopieerVerslag);
   $("vKopieerAiBtn").addEventListener("click", kopieerVoorAi);
-  $("vMarkeerBtn").addEventListener("click", markeerVerslagVerwerkt);
   $("vArchiveerBtn").addEventListener("click", archiveerVerslag);
   $("aZoek").addEventListener("input", renderArchief);
 }
@@ -448,9 +447,10 @@ function genereerVerslag(){
 
   if (!open.length){
     vLaatsteIds = [];
+    vLaatsteNamen = [];
     $("vTekst").textContent = "Geen openstaande notities.";
     $("vResultaat").style.display = "block";
-    $("vMarkeerBtn").disabled = true;
+    $("vArchiefVoor").textContent = "";
     return;
   }
 
@@ -480,7 +480,6 @@ function genereerVerslag(){
   vLaatsteNamen = namen;
   $("vTekst").textContent = tekst.trim();
   $("vResultaat").style.display = "block";
-  $("vMarkeerBtn").disabled = ids.length === 0;
   $("vArchiefVoor").textContent = namen.length ? `Wordt bewaard onder: ${namen.join(", ")}` : "";
 }
 
@@ -522,24 +521,11 @@ function kopieerVoorAi(){
   });
 }
 
-function markeerVerslagVerwerkt(){
-  if (!vLaatsteIds.length) return;
-  if (!confirm(`${vLaatsteIds.length} notitie(s) markeren als verwerkt?`)) return;
-  const batch = db.batch();
-  vLaatsteIds.forEach((id) => batch.update(notitiesRef.doc(id), { verwerkt: true }));
-  batch.commit().then(() => {
-    toast("Gemarkeerd als verwerkt.");
-    vLaatsteIds = [];
-    $("vTekst").textContent = "";
-    $("vResultaat").style.display = "none";
-  }).catch((err) => {
-    console.error("Markeren als verwerkt mislukt:", err);
-    toast("Markeren mislukt.");
-  });
-}
-
 /* ---------------- Verslagarchief ---------------- */
 
+// Archiveert de herschreven tekst EN markeert in dezelfde stap alle notities die in dit verslag
+// zaten als verwerkt (zodat ze meteen uit Overzicht verdwijnen) — dit verving de vroegere aparte
+// "Markeer als verwerkt"-knop, die hiermee overbodig werd.
 function archiveerVerslag(){
   if (firebaseFout){ toast("Firebase niet beschikbaar."); return; }
   const tekst = $("vArchiefTekst").value.trim();
@@ -547,14 +533,24 @@ function archiveerVerslag(){
   $("vArchiefErr").textContent = "";
   $("vArchiveerBtn").disabled = true;
 
+  const idsOmTeMarkeren = vLaatsteIds.slice();
+
   archiefRef.add({
     namen: vLaatsteNamen,
     tekst,
     aangemaakt: firebase.firestore.FieldValue.serverTimestamp()
   }).then(() => {
+    if (!idsOmTeMarkeren.length) return Promise.resolve();
+    const batch = db.batch();
+    idsOmTeMarkeren.forEach((id) => batch.update(notitiesRef.doc(id), { verwerkt: true }));
+    return batch.commit();
+  }).then(() => {
     $("vArchiveerBtn").disabled = false;
     $("vArchiefTekst").value = "";
-    toast("Opgeslagen in archief.");
+    vLaatsteIds = [];
+    $("vTekst").textContent = "";
+    $("vResultaat").style.display = "none";
+    toast("Opgeslagen in archief en gemarkeerd als verwerkt.");
   }).catch((err) => {
     $("vArchiveerBtn").disabled = false;
     console.error("Archiveren mislukt:", err);
