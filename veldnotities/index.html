@@ -89,10 +89,10 @@
       <input id="iScore" type="number" min="0" max="10" step="1" placeholder="optioneel">
 
       <label for="iTekst">Notitie</label>
-      <textarea id="iTekst" placeholder="Wat is er gebeurd? Kort en bondig mag."></textarea>
+      <textarea id="iTekst" placeholder="Wat is er gebeurd? Kort en bondig mag." autocomplete="off"></textarea>
 
       <label for="iTijd">Tijdstip</label>
-      <input id="iTijd" type="datetime-local">
+      <input id="iTijd" type="text" inputmode="numeric" autocomplete="off" placeholder="DD/MM/JJJJ om HH:MM">
 
       <div class="err" id="iErr"></div>
       <button class="btn btn-gold btn-block" id="iBtn" style="margin-top:14px;">Opslaan &amp; volgende</button>
@@ -120,11 +120,9 @@
 
   <div id="scherm-verslag" style="display:none;">
     <h1>Verslag opstellen</h1>
-    <p class="sub">Kies een collega (of alle nog te verwerken notities) en kopieer de tekst.</p>
+    <p class="sub">Neemt alle nog openstaande notities van iedereen mee, gegroepeerd per collega.</p>
     <div class="card">
-      <label for="vPersoon">Collega</label>
-      <select id="vPersoon"></select>
-      <button class="btn btn-block" id="vGenBtn" style="margin-top:12px;">Verslag opstellen</button>
+      <button class="btn btn-gold btn-block" id="vGenBtn">Verslag opstellen</button>
     </div>
     <div class="card" id="vResultaat" style="display:none;">
       <div class="verslag-out" id="vTekst"></div>
