@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r8";
+const APP_BUILD = "2026-12-11-r11";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -203,6 +203,13 @@ function initInvoerScherm(){
   zetTijdNaarNu();
   $("iBtn").addEventListener("click", opslaanNotitie);
   $("iTijd").addEventListener("input", () => { iTijdDirty = true; });
+  // Enter slaat meteen op (Shift+Enter blijft een nieuwe regel geven voor wie toch meer wil typen)
+  $("iTekst").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey){
+      ev.preventDefault();
+      opslaanNotitie();
+    }
+  });
   // Houdt het tijdstip-veld "live" op de huidige tijd zolang de gebruiker het niet zelf aanpaste
   // en er niet in aan het typen is — anders bleef het scherm het tijdstip van het openen tonen,
   // ook als de invoer pas veel later effectief opgeslagen werd.
@@ -534,6 +541,7 @@ function markeerVerslagVerwerkt(){
 function initPersoneelScherm(){
   $("pBtn").addEventListener("click", opslaanPersoonEntry);
   $("pBulkBtn").addEventListener("click", importeerPersoneelBulk);
+  $("pZoek").addEventListener("input", renderPersoneelLijst);
 }
 
 const GELDIGE_REEKSEN = ["1", "2", "3", "reeksloos"];
@@ -654,19 +662,48 @@ function verwijderPersoonEntry(i){
 
 function renderPersoneelLijst(){
   const wrap = $("pLijst");
-  if (!personeelPersonen.length){ wrap.innerHTML = `<p class="muted">Nog geen personeelsleden toegevoegd.</p>`; return; }
-  const gesorteerd = personeelPersonen
+  if (!personeelPersonen.length){
+    $("pTeller").textContent = "";
+    wrap.innerHTML = `<p class="muted">Nog geen personeelsleden toegevoegd.</p>`;
+    return;
+  }
+
+  const zoekterm = ($("pZoek") ? $("pZoek").value : "").trim().toLowerCase();
+  // Hoog naar laag op roepnummer (numeriek, niet alfabetisch)
+  let gesorteerd = personeelPersonen
     .map((p, i) => ({ ...p, i }))
-    .sort((a, b) => (a.reeks || "").localeCompare(b.reeks || "") || a.naam.localeCompare(b.naam, "nl"));
+    .sort((a, b) => (Number(b.roepnummer) || 0) - (Number(a.roepnummer) || 0));
+  if (zoekterm){
+    gesorteerd = gesorteerd.filter((p) =>
+      p.roepnummer.toLowerCase().includes(zoekterm) || p.naam.toLowerCase().includes(zoekterm));
+  }
+  $("pTeller").textContent = zoekterm
+    ? `${gesorteerd.length} van ${personeelPersonen.length} personeelsleden`
+    : `${personeelPersonen.length} personeelslid${personeelPersonen.length === 1 ? "" : "en"} in totaal`;
+  if (!gesorteerd.length){ wrap.innerHTML = `<p class="muted">Geen personeelslid gevonden voor "${escapeHtml(zoekterm)}".</p>`; return; }
+
   wrap.innerHTML = gesorteerd.map((p) => `
     <div class="p-item">
       <span class="p-item-nr">${escapeHtml(p.roepnummer)}</span>
       <span>${escapeHtml(p.naam)} <span class="p-item-reeks">${p.reeks === "reeksloos" ? "reeksloos" : `reeks ${escapeHtml(p.reeks)}`}</span></span>
       <span class="p-item-acties">
-        <button class="btn btn-sm" data-pactie="bewerk" data-i="${p.i}">Bewerken</button>
-        <button class="btn btn-sm btn-danger" data-pactie="verwijder" data-i="${p.i}">Verwijderen</button>
+        <button class="btn btn-sm" data-pmenu="${p.i}">&#8942;</button>
+        <div class="p-menu" data-pmenuvoor="${p.i}">
+          <button data-pactie="bewerk" data-i="${p.i}">Bewerken</button>
+          <button class="p-verwijder" data-pactie="verwijder" data-i="${p.i}">Verwijderen</button>
+        </div>
       </span>
     </div>`).join("");
+
+  wrap.querySelectorAll("button[data-pmenu]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const menu = wrap.querySelector(`.p-menu[data-pmenuvoor="${btn.dataset.pmenu}"]`);
+      const wasOpen = menu.classList.contains("open");
+      wrap.querySelectorAll(".p-menu.open").forEach((m) => m.classList.remove("open"));
+      if (!wasOpen) menu.classList.add("open");
+    });
+  });
   wrap.querySelectorAll("button[data-pactie]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const i = Number(btn.dataset.i);
@@ -674,6 +711,12 @@ function renderPersoneelLijst(){
       if (btn.dataset.pactie === "verwijder") verwijderPersoonEntry(i);
     });
   });
+  if (!renderPersoneelLijst._sluitWired){
+    document.addEventListener("click", () => {
+      document.querySelectorAll(".p-menu.open").forEach((m) => m.classList.remove("open"));
+    });
+    renderPersoneelLijst._sluitWired = true;
+  }
 }
 
 /* ---------------- Start ---------------- */
