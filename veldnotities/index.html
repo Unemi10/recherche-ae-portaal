@@ -6,95 +6,184 @@
 <title>Veldnotities</title>
 <style>
   :root{
-    --bg:#121212; --bg2:#1b1b1b; --card:#1f1f1f; --border:#333; --border2:#2a2a2a;
-    --text:#eee; --muted:#9a9a9a; --gold:#d4af37; --gold-dark:#2a2210;
-    --danger:#e05d5d; --ok:#5ec98b;
+    /* Navy-tinted dossier dark theme — gebaseerd op de goud/navy-kleuren van het korps zelf,
+       niet op een generieke grijstint. */
+    --bg:#0c1118; --bg2:#11161f; --surface:#161c27; --surface-2:#1c2431;
+    --border:#28313e; --border-strong:#38445399;
+    --text:#edf0f4; --muted:#8793a3; --muted-soft:#5e6a79;
+    --gold:#d2a63f; --gold-strong:#e8c365; --gold-dark:#241c08;
+    --danger:#e2686b; --ok:#54b989;
+    --r-sm:7px; --r-md:11px; --r-lg:16px;
   }
   *{box-sizing:border-box;}
-  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--text); overflow-x:hidden;}
+  html{-webkit-tap-highlight-color:transparent;}
+  body{
+    margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    background:
+      radial-gradient(760px 420px at 85% -8%, rgba(210,166,63,.07), transparent 60%),
+      var(--bg);
+    color:var(--text); overflow-x:hidden; -webkit-font-smoothing:antialiased;
+  }
   input,textarea,select,button{font-family:inherit; font-size:16px;}
-  .wrap{max-width:640px; margin:0 auto; padding:16px 16px 90px;}
-  .wrap.wrap-breed{max-width:980px;}
+  ::selection{background:rgba(210,166,63,.35);}
+  :focus-visible{outline:2px solid var(--gold); outline-offset:2px; border-radius:4px;}
+
+  /* ---------- Topbalk ---------- */
+  .topbar{position:fixed; top:0; left:0; right:0; z-index:20; height:50px; display:flex; align-items:center;
+    gap:9px; padding:0 16px; background:rgba(17,22,31,.9); backdrop-filter:blur(8px); border-bottom:1px solid var(--border);}
+  .topbar .icon{width:20px; height:20px; color:var(--gold); flex:0 0 auto;}
+  .topbar .merk{font-weight:800; font-size:15px; letter-spacing:.01em;}
+  .topbar .merk small{display:block; font-weight:500; font-size:10.5px; color:var(--muted-soft); letter-spacing:.04em; margin-top:-1px;}
+
+  .wrap{max-width:640px; margin:0 auto; padding:66px 16px 92px;}
+  .wrap.wrap-breed{max-width:1000px;}
   .werk-layout{display:block;}
   .werk-invoer, .werk-overzicht{min-width:0;}
   @media (min-width:760px){
-    .werk-layout{display:grid; grid-template-columns:340px 1fr; gap:24px; align-items:start;}
+    .werk-layout{display:grid; grid-template-columns:350px 1fr; gap:24px; align-items:start;}
   }
-  .p-row{display:grid; grid-template-columns:90px 1fr 120px; gap:8px;}
-  .p-item{display:grid; grid-template-columns:90px 1fr auto; align-items:center; gap:8px; border-bottom:1px solid var(--border2); padding:8px 0;}
-  .p-item:last-child{border-bottom:none;}
-  .p-item-nr{color:var(--gold); font-weight:700; font-size:13.5px;}
-  .p-item-naam{font-size:13.5px;}
-  .p-item-reeks{color:var(--muted); font-size:11.5px;}
-  .p-item-acties{position:relative; justify-self:end;}
-  .p-menu{display:none; position:absolute; right:0; top:calc(100% + 4px); background:#262626; border:1px solid var(--border); border-radius:9px; z-index:5; min-width:130px; overflow:hidden; box-shadow:0 4px 14px rgba(0,0,0,.4);}
-  .p-menu.open{display:block;}
-  .p-menu button{display:block; width:100%; text-align:left; background:none; border:none; padding:10px 14px; font-size:13px; color:var(--text); cursor:pointer;}
-  .p-menu button:hover{background:#333;}
-  .p-menu button.p-verwijder{color:var(--danger);}
-  .p-lijst-kop{display:grid; grid-template-columns:90px 1fr auto; gap:8px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; padding:0 0 8px; border-bottom:1px solid var(--border2); margin-bottom:4px;}
-  h1{font-size:18px; margin:0 0 4px;}
-  .sub{color:var(--muted); font-size:13px; margin:0 0 18px;}
-  .card{background:var(--card); border:1px solid var(--border2); border-radius:12px; padding:16px; margin-bottom:14px;}
-  label{display:block; font-size:13px; color:var(--muted); margin:12px 0 5px;}
+
+  /* ---------- Koppen ---------- */
+  .kop{display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin:0 0 3px;}
+  .kop h1{font-size:19px; margin:0; font-weight:800; letter-spacing:-.01em;}
+  .kop h1 small{display:block; font-weight:500; font-size:11.5px; color:var(--muted-soft); letter-spacing:.02em; margin-top:1px;}
+  .sub{color:var(--muted); font-size:13px; margin:0 0 18px; line-height:1.5;}
+
+  /* ---------- Kaarten ---------- */
+  .card{background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); padding:16px; margin-bottom:14px;}
+  .card-invoer{border-left:2px solid var(--gold);}
+  label{display:block; font-size:12.5px; color:var(--muted); margin:14px 0 6px; font-weight:600;}
   label:first-child{margin-top:0;}
-  input[type=text], input[type=number], input[type=datetime-local], textarea, select{
-    width:100%; padding:11px 12px; border-radius:8px; border:1px solid var(--border); background:#0f0f0f; color:var(--text);
+  input[type=text], input[type=number], textarea, select{
+    width:100%; padding:11px 12px; border-radius:var(--r-md); border:1px solid var(--border); background:var(--bg2); color:var(--text);
+    transition:border-color .12s ease;
   }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus, select:focus{border-color:var(--gold-strong);}
+  input::placeholder, textarea::placeholder{color:var(--muted-soft);}
   textarea{min-height:90px; resize:vertical;}
   .row{display:flex; gap:10px;}
   .row > *{flex:1;}
-  .btn{display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:10px 14px; border-radius:8px; border:1px solid transparent; background:#242424; color:var(--text); cursor:pointer; font-weight:600; font-size:13.5px; line-height:1.2; transition:background .15s ease, transform .08s ease;}
-  .btn:hover{background:#2b2b2b;}
+
+  /* ---------- Knoppen ---------- */
+  .btn{display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:10px 14px; border-radius:var(--r-md);
+    border:1px solid var(--border); background:var(--surface-2); color:var(--text); cursor:pointer; font-weight:600;
+    font-size:13.5px; line-height:1.2; transition:background .12s ease, transform .08s ease, border-color .12s ease;}
+  .btn:hover{background:#232c3a; border-color:var(--border-strong);}
   .btn:active{transform:scale(0.96);}
   .btn-gold{background:var(--gold); border-color:var(--gold); color:var(--gold-dark);}
-  .btn-gold:hover{background:#c7a42f;}
+  .btn-gold:hover{background:var(--gold-strong); border-color:var(--gold-strong);}
   .btn-danger{background:transparent; border:1px solid var(--border); color:var(--danger);}
-  .btn-danger:hover{background:rgba(224,93,93,.1);}
+  .btn-danger:hover{background:rgba(226,104,107,.1); border-color:var(--danger);}
   .btn-block{width:100%;}
-  .btn-sm{padding:6px 10px; font-size:12px; font-weight:500; border-radius:7px;}
-  .btn-xs{padding:3px 9px; font-size:11px; font-weight:500; border-radius:6px; gap:0;}
-  .tabs{position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--bg2); border-top:1px solid var(--border2); padding:6px 10px env(safe-area-inset-bottom); z-index:20;}
-  .tab{flex:1; text-align:center; padding:9px 4px; border-radius:9px; color:var(--muted); font-size:12px; cursor:pointer; user-select:none;}
-  .tab.actief{color:var(--gold); background:rgba(212,175,55,0.08);}
-  .tab .ic{font-size:18px; display:block;}
-  .pill{display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid var(--border);}
+  .btn-sm{padding:6px 10px; font-size:12px; font-weight:600; border-radius:var(--r-sm);}
+  .btn-xs{padding:3px 9px; font-size:11px; font-weight:600; border-radius:6px; gap:0;}
+  .icon{width:1em; height:1em; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; display:block;}
+
+  /* ---------- Onderste tabbalk ---------- */
+  .tabs{position:fixed; bottom:0; left:0; right:0; display:flex; background:rgba(17,22,31,.92); backdrop-filter:blur(8px);
+    border-top:1px solid var(--border); padding:7px 10px env(safe-area-inset-bottom); z-index:20;}
+  .tab{flex:1; text-align:center; padding:8px 4px 7px; border-radius:var(--r-md); color:var(--muted); font-size:11.5px; font-weight:600; cursor:pointer; user-select:none;}
+  .tab.actief{color:var(--gold); background:rgba(210,166,63,.09);}
+  .tab .icon{width:20px; height:20px; margin:0 auto 3px;}
+
+  /* ---------- Pills / badges ---------- */
+  .pill{display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:99px; border:1px solid var(--border); font-variant-numeric:tabular-nums;}
   .pill-score{border-color:var(--gold); color:var(--gold);}
   .pill-verwerkt{border-color:var(--ok); color:var(--ok);}
-  .notitie{border-bottom:1px solid var(--border2); padding:10px 0;}
+
+  /* ---------- Observatie-items (Overzicht) ---------- */
+  .groep-kop{font-size:12.5px; color:var(--gold); font-weight:800; margin:20px 0 8px; text-transform:uppercase; letter-spacing:.04em;
+    padding-bottom:7px; border-bottom:1px solid var(--border);}
+  .groep-kop:first-child{margin-top:0;}
+  .muted{color:var(--muted); font-size:13px;}
+  .notitie{border-bottom:1px solid var(--border); padding:11px 0;}
   .notitie:last-child{border-bottom:none;}
   .notitie-top{display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:3px;}
   .notitie-naam{font-weight:700;}
-  .notitie-meta{color:var(--muted); font-size:12px;}
-  .notitie-tekst{font-size:13.5px; line-height:1.5; white-space:pre-wrap;}
-  .notitie-acties{margin-top:6px; display:flex; gap:6px;}
-  .groep-kop{font-size:13px; color:var(--gold); font-weight:700; margin:18px 0 6px; text-transform:uppercase; letter-spacing:.03em;}
-  .groep-kop:first-child{margin-top:0;}
-  .muted{color:var(--muted); font-size:13px;}
-  .snel-toevoegen{display:flex; gap:6px; margin:8px 0 16px; align-items:center;}
-  .snel-toevoegen .snelScore{flex:0 0 64px; padding:8px 6px; font-size:13px; text-align:center;}
+  .notitie-meta{color:var(--muted); font-size:11.5px; font-variant-numeric:tabular-nums;}
+  .notitie-tekst{font-size:13.5px; line-height:1.55; white-space:pre-wrap;}
+  .notitie-acties{margin-top:7px; display:flex; gap:6px;}
+
+  .snel-toevoegen{display:flex; gap:6px; margin:9px 0 18px; align-items:center;}
+  .snel-toevoegen .snelScore{flex:0 0 60px; padding:8px 6px; font-size:13px; text-align:center;}
   .snel-toevoegen .snelTekst{flex:1; padding:8px 10px; font-size:13px;}
   .snel-toevoegen button{flex:0 0 auto; padding:8px 14px;}
-  .gate{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;}
-  .gate .card{width:100%; max-width:360px;}
-  .toast{position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:#262626; border:1px solid var(--border); color:var(--text); padding:9px 16px; border-radius:99px; font-size:13px; z-index:30; opacity:0; pointer-events:none; transition:opacity .2s;}
-  .toast.toon{opacity:1;}
-  .verslag-out{white-space:pre-wrap; font-size:13px; line-height:1.6; background:#0f0f0f; border:1px solid var(--border); border-radius:8px; padding:12px; max-height:50vh; overflow:auto;}
+
+  /* ---------- Personeel ---------- */
+  .p-row{display:grid; grid-template-columns:90px 1fr 120px; gap:8px;}
+  .p-item{display:grid; grid-template-columns:90px 1fr auto; align-items:center; gap:8px; border-bottom:1px solid var(--border); padding:9px 0;}
+  .p-item:last-child{border-bottom:none;}
+  .p-item-nr{color:var(--gold); font-weight:700; font-size:13.5px; font-variant-numeric:tabular-nums;}
+  .p-item-naam{font-size:13.5px;}
+  .p-item-reeks{color:var(--muted); font-size:11.5px;}
+  .p-item-acties{position:relative; justify-self:end;}
+  .p-item-acties .btn{color:var(--muted);}
+  .p-menu{display:none; position:absolute; right:0; top:calc(100% + 4px); background:var(--surface-2); border:1px solid var(--border);
+    border-radius:var(--r-md); z-index:5; min-width:132px; overflow:hidden; box-shadow:0 10px 26px rgba(0,0,0,.45);}
+  .p-menu.open{display:block;}
+  .p-menu button{display:block; width:100%; text-align:left; background:none; border:none; padding:10px 14px; font-size:13px; color:var(--text); cursor:pointer;}
+  .p-menu button:hover{background:#28323f;}
+  .p-menu button.p-verwijder{color:var(--danger);}
+  .p-lijst-kop{display:grid; grid-template-columns:90px 1fr auto; gap:8px; font-size:10.5px; color:var(--muted-soft); text-transform:uppercase;
+    letter-spacing:.05em; font-weight:700; padding:0 0 9px; border-bottom:1px solid var(--border); margin-bottom:4px;}
+
+  /* ---------- Uitklapbare kaarten (details/summary) ---------- */
+  details.card > summary, .a-item > summary{list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px;}
+  details.card > summary::-webkit-details-marker, .a-item > summary::-webkit-details-marker{display:none;}
+  .sum-ic{width:16px; height:16px; flex:0 0 auto; color:var(--muted); transition:transform .15s ease;}
+  details[open] > summary .sum-ic{transform:rotate(90deg);}
+  details.card > summary{font-weight:700; font-size:13.5px;}
+
+  /* ---------- Verslag / archief ---------- */
+  .verslag-out{white-space:pre-wrap; font-size:13px; line-height:1.65; background:var(--bg2); border:1px solid var(--border); border-radius:var(--r-md); padding:13px; max-height:50vh; overflow:auto;}
   .err{color:var(--danger); font-size:13px; margin-top:8px; min-height:16px;}
-  .a-item{border-bottom:1px solid var(--border2); padding:10px 0;}
+  .a-item{border-bottom:1px solid var(--border); padding:11px 0;}
   .a-item:last-child{border-bottom:none;}
-  .a-item summary{cursor:pointer; font-size:13.5px; font-weight:600; display:flex; align-items:baseline; gap:0;}
+  .a-item summary{font-size:13.5px; font-weight:700;}
   .a-item summary .a-naam{flex:1;}
-  .a-item .a-datum{color:var(--muted); font-size:11.5px; font-weight:400; margin-left:8px;}
-  .a-item .a-tekst{white-space:pre-wrap; font-size:13px; line-height:1.5; margin-top:8px;}
-  .a-item .a-verwijder{margin-top:8px;}
+  .a-item .a-datum{color:var(--muted); font-size:11px; font-weight:500; font-variant-numeric:tabular-nums;}
+  .a-item .a-tekst{white-space:pre-wrap; font-size:13px; line-height:1.55; margin-top:9px; padding-left:24px;}
+  .a-item .a-verwijder{margin-top:9px; margin-left:24px;}
+
+  /* ---------- Toegangsscherm ---------- */
+  .gate{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;
+    background:radial-gradient(640px 420px at 50% 18%, rgba(210,166,63,.12), transparent 65%), var(--bg);}
+  .gate .merk-groot{display:flex; flex-direction:column; align-items:center; gap:10px; margin-bottom:22px;}
+  .gate .merk-groot .icon{width:40px; height:40px; color:var(--gold);}
+  .gate .card{width:100%; max-width:360px;}
+  .gate h1{font-size:19px; margin:0 0 4px; text-align:center; font-weight:800;}
+  .gate .sub{text-align:center;}
+
+  .toast{position:fixed; bottom:78px; left:50%; transform:translateX(-50%); background:var(--surface-2); border:1px solid var(--border-strong);
+    color:var(--text); padding:9px 18px; border-radius:99px; font-size:13px; z-index:30; opacity:0; pointer-events:none; transition:opacity .2s;}
+  .toast.toon{opacity:1;}
   a{color:var(--gold);}
+  code{background:var(--bg2); border:1px solid var(--border); border-radius:5px; padding:1px 5px; font-size:12px;}
   datalist{display:none;}
 </style>
 </head>
 <body>
 
+<!-- SVG-iconensprite: lijnstijl, currentColor, gebruikt via <use> -->
+<svg style="display:none" aria-hidden="true">
+  <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 2.5l7.5 3v6.2c0 4.9-3.2 8.9-7.5 10.3-4.3-1.4-7.5-5.4-7.5-10.3V5.5l7.5-3z"/><path d="M8.7 12.1l2.3 2.3 4.3-4.6"/></symbol>
+  <symbol id="ic-edit" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></symbol>
+  <symbol id="ic-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></symbol>
+  <symbol id="ic-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="ic-dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="ic-chevron" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"/></symbol>
+  <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
+</svg>
+
+<div class="topbar" id="topbar" style="display:none;">
+  <svg class="icon" width="20" height="20"><use href="#ic-shield"/></svg>
+  <span class="merk">Veldnotities<small>BelgiëPD &middot; persoonlijk kladblok</small></span>
+</div>
+
 <div id="gate" class="gate">
+  <div class="merk-groot">
+    <svg class="icon" width="40" height="40"><use href="#ic-shield"/></svg>
+  </div>
   <div class="card">
     <h1>Veldnotities</h1>
     <p class="sub">Persoonlijk kladblok &mdash; enkel voor jou.</p>
@@ -110,9 +199,9 @@
   <div id="scherm-werk">
     <div class="werk-layout">
       <div class="werk-invoer">
-        <h1>Snelinvoer</h1>
+        <div class="kop"><h1>Snelinvoer</h1></div>
         <p class="sub">Vul in wat je nu weet. Alles blijft bewerkbaar &mdash; dit is een kladversie.</p>
-        <div class="card">
+        <div class="card card-invoer">
           <label for="iNaam">Naam collega</label>
           <input id="iNaam" type="text" list="naamSuggesties" placeholder="Bv. Jansen" autocomplete="off">
           <datalist id="naamSuggesties"></datalist>
@@ -132,14 +221,15 @@
       </div>
 
       <div class="werk-overzicht">
-        <h1>Overzicht</h1>
+        <div class="kop"><h1>Overzicht</h1></div>
+        <p class="sub">Alles blijft hier staan tot je het verwerkt via een verslag.</p>
         <div class="card" id="oLijst"><p class="muted">Laden...</p></div>
       </div>
     </div>
   </div>
 
   <div id="scherm-verslag" style="display:none;">
-    <h1>Verslag opstellen</h1>
+    <div class="kop"><h1>Verslag opstellen</h1></div>
     <p class="sub">Neemt alle nog openstaande notities van iedereen mee, gegroepeerd per collega.</p>
     <div class="card">
       <button class="btn btn-gold btn-block" id="vGenBtn">Verslag opstellen</button>
@@ -162,16 +252,16 @@
     </div>
 
     <div class="card">
-      <h1 style="font-size:15px;">Verslagarchief</h1>
-      <input id="aZoek" type="text" placeholder="Zoek op naam..." style="margin-bottom:10px;">
+      <div class="kop"><h1 style="font-size:15px;">Verslagarchief</h1></div>
+      <input id="aZoek" type="text" placeholder="Zoek op naam..." style="margin:10px 0 10px;">
       <div id="aLijst"><p class="muted">Laden...</p></div>
     </div>
   </div>
 
   <div id="scherm-personeel" style="display:none;">
-    <h1>Personeelslijst</h1>
+    <div class="kop"><h1>Personeelslijst</h1></div>
     <p class="sub">Roepnummer, naam en reeks per personeelslid. Dit vult de suggesties aan bij "Naam collega" &mdash; je kan altijd ook iets typen dat hier niet in staat.</p>
-    <div class="card">
+    <div class="card card-invoer">
       <div class="p-row">
         <input id="pRoepnummer" type="text" inputmode="numeric" placeholder="Roepnr.">
         <input id="pNaamVeld" type="text" placeholder="Naam">
@@ -187,7 +277,7 @@
     </div>
 
     <details class="card" id="pBulkKaart">
-      <summary style="cursor:pointer; font-weight:600;">Meerdere tegelijk importeren</summary>
+      <summary><svg class="icon sum-ic" width="16" height="16"><use href="#ic-chevron"/></svg>Meerdere tegelijk importeren</summary>
       <p class="muted" style="margin:10px 0 8px;">Eén per lijn: <code>roepnummer;naam;reeks</code> (reeks = 1, 2, 3 of reeksloos). Een roepnummer dat al bestaat, wordt overschreven.</p>
       <textarea id="pBulkTekst" style="min-height:140px; font-size:12.5px; font-family:ui-monospace,Menlo,Consolas,monospace;" placeholder="500;Dex;1&#10;507;Timothy;2&#10;402;Belgamods;reeksloos"></textarea>
       <div class="err" id="pBulkErr"></div>
@@ -205,9 +295,9 @@
 </div>
 
 <div class="tabs" id="tabs" style="display:none;">
-  <div class="tab actief" data-tab="werk"><span class="ic">&#9998;</span>Werkscherm</div>
-  <div class="tab" data-tab="verslag"><span class="ic">&#128196;</span>Verslag</div>
-  <div class="tab" data-tab="personeel"><span class="ic">&#128101;</span>Personeel</div>
+  <div class="tab actief" data-tab="werk"><svg class="icon" width="20" height="20"><use href="#ic-edit"/></svg>Werkscherm</div>
+  <div class="tab" data-tab="verslag"><svg class="icon" width="20" height="20"><use href="#ic-doc"/></svg>Verslag</div>
+  <div class="tab" data-tab="personeel"><svg class="icon" width="20" height="20"><use href="#ic-users"/></svg>Personeel</div>
 </div>
 
 <div class="toast" id="toast"></div>
