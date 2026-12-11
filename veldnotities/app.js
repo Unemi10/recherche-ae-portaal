@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r19";
+const APP_BUILD = "2026-12-11-r20";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -148,6 +148,14 @@ function initStatusDot(){
   if (!navigator.onLine) zetStatus("fout");
   window.addEventListener("online", () => zetStatus("bezig"));
   window.addEventListener("offline", () => zetStatus("fout"));
+}
+
+function initToonCode(){
+  $("gToonBtn").addEventListener("click", () => {
+    const getoond = $("gCode").type === "text";
+    $("gCode").type = getoond ? "password" : "text";
+    $("gToonBtn").classList.toggle("getoond", !getoond);
+  });
 }
 
 function initGate(){
@@ -837,6 +845,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initThema();
   initUitloggen();
   initStatusDot();
+  initToonCode();
   initGate();
 });
 console.log("Veldnotities build:", APP_BUILD);
