@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r22";
+const APP_BUILD = "2026-12-11-r23";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -489,6 +489,7 @@ function initVerslagScherm(){
   $("vKopieerBtn").addEventListener("click", kopieerVerslag);
   $("vKopieerAiBtn").addEventListener("click", kopieerVoorAi);
   $("vArchiveerBtn").addEventListener("click", archiveerVerslag);
+  $("dKopieerBtn").addEventListener("click", kopieerDiscordBericht);
   $("aZoek").addEventListener("input", renderArchief);
 }
 
@@ -508,6 +509,7 @@ function genereerVerslag(){
     $("vTekst").textContent = "Geen openstaande notities.";
     $("vResultaat").style.display = "block";
     $("vArchiefVoor").textContent = "";
+    renderDiscordLijst([]);
     return;
   }
 
@@ -538,6 +540,68 @@ function genereerVerslag(){
   $("vTekst").textContent = tekst.trim();
   $("vResultaat").style.display = "block";
   $("vArchiefVoor").textContent = namen.length ? `Wordt bewaard onder: ${namen.join(", ")}` : "";
+  renderDiscordLijst(namen);
+}
+
+/* ---------------- Discord-bericht ---------------- */
+
+// Kleur van het bolletje per reeks, zoals gebruikt in het middenkaderkanaal:
+// reeksloos/onbekend = wit, reeks 1 = rood, reeks 2 = paars, reeks 3 = blauw.
+function emojiVoorReeks(reeks){
+  if (reeks === "1") return "🔴";
+  if (reeks === "2") return "🟣";
+  if (reeks === "3") return "🔵";
+  return "⚪";
+}
+
+// Haalt roepnummer + reeks op voor een naam uit de personeelslijst. De naam in een notitie is
+// vaak al "roepnummer - naam" (zo stelt de suggestielijst het voor), maar kan ook vrije tekst zijn.
+function vindPersoneelInfo(naam){
+  const m = String(naam).match(/^(\d+)\s*-\s*(.+)$/);
+  if (m){
+    const roepnummer = m[1], kortenaam = m[2].trim();
+    const match = personeelPersonen.find((p) => p.roepnummer === roepnummer);
+    return { weergave: `${roepnummer} | ${kortenaam}`, emoji: emojiVoorReeks(match ? match.reeks : null) };
+  }
+  const match = personeelPersonen.find((p) => p.naam.toLowerCase() === String(naam).toLowerCase());
+  if (match) return { weergave: `${match.roepnummer} | ${match.naam}`, emoji: emojiVoorReeks(match.reeks) };
+  return { weergave: naam, emoji: emojiVoorReeks(null) };
+}
+
+let discordPromo = new Set(); // namen waarvoor "Promovoorstel" aangevinkt staat (reset bij elke nieuwe generatie)
+
+function renderDiscordLijst(namen){
+  if (!namen.length){ $("dKaart").style.display = "none"; return; }
+  $("dKaart").style.display = "block";
+  discordPromo = new Set();
+  $("dLijst").innerHTML = namen.map((naam) => {
+    const info = vindPersoneelInfo(naam);
+    return `
+    <label class="d-rij">
+      <span class="d-bol">${info.emoji}</span>
+      <span class="d-naam">${escapeHtml(info.weergave)}</span>
+      <span class="d-promo"><input type="checkbox" data-naam="${escapeHtml(naam)}"> Promovoorstel</span>
+    </label>`;
+  }).join("");
+  $("dLijst").querySelectorAll("input[type=checkbox]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (cb.checked) discordPromo.add(cb.dataset.naam); else discordPromo.delete(cb.dataset.naam);
+    });
+  });
+}
+
+function kopieerDiscordBericht(){
+  if (!vLaatsteNamen.length) return;
+  let tekst = "**__Observatie__**\n";
+  vLaatsteNamen.forEach((naam) => {
+    const info = vindPersoneelInfo(naam);
+    tekst += `- ${info.weergave} ${info.emoji}`;
+    if (discordPromo.has(naam)) tekst += "  + **__Promovoorstel__**";
+    tekst += "\n";
+  });
+  navigator.clipboard.writeText(tekst.trim()).then(() => toast("Discord-bericht gekopieerd.")).catch(() => {
+    toast("Kopiëren niet gelukt — selecteer de tekst manueel.");
+  });
 }
 
 function regelVoorNotitie(n){
