@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r12";
+const APP_BUILD = "2026-12-11-r14";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -315,24 +315,11 @@ function bewerkNotitie(id){
 /* ---------------- Overzicht ---------------- */
 
 function initOverzichtScherm(){
-  $("oFilterPeriode").addEventListener("change", renderOverzicht);
+  // Geen periode-filter meer: alles blijft zichtbaar tot het verwerkt wordt.
 }
 
 function gefilterdeNotities(){
-  const periode = $("oFilterPeriode").value;
-  const nu = new Date();
-  return notities.filter((n) => {
-    if (n.verwerkt) return false; // verwerkte notities horen voortaan in het Verslagarchief, niet hier
-    if (periode === "alle") return true;
-    const t = n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : new Date(0);
-    if (periode === "vandaag"){
-      return t.getFullYear() === nu.getFullYear() && t.getMonth() === nu.getMonth() && t.getDate() === nu.getDate();
-    }
-    if (periode === "7d"){
-      return (nu - t) <= 7 * 24 * 60 * 60 * 1000;
-    }
-    return true;
-  });
+  return notities.filter((n) => !n.verwerkt); // verwerkte notities horen voortaan in het Verslagarchief, niet hier
 }
 
 function renderOverzicht(){
@@ -377,8 +364,8 @@ function renderOverzicht(){
           </div>
           <div class="notitie-tekst">${escapeHtml(n.tekst)}</div>
           <div class="notitie-acties">
-            <button class="btn btn-sm" data-actie="bewerk" data-id="${n.id}">Bewerken</button>
-            <button class="btn btn-sm btn-danger" data-actie="verwijder" data-id="${n.id}">Verwijderen</button>
+            <button class="btn btn-xs" data-actie="bewerk" data-id="${n.id}">Bewerken</button>
+            <button class="btn btn-xs btn-danger" data-actie="verwijder" data-id="${n.id}">Verwijderen</button>
           </div>
         </div>`;
     });
