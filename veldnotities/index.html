@@ -58,6 +58,12 @@
   .topbar-acties{display:flex; align-items:center; gap:2px; flex:0 0 auto;}
   .icon-btn{display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:var(--r-md);
     border:none; background:transparent; color:var(--muted); cursor:pointer; transition:background .12s ease, color .12s ease;}
+  .veld-met-icoon{position:relative;}
+  .veld-met-icoon input{padding-right:42px;}
+  .veld-oog{position:absolute; right:3px; top:3px; width:30px; height:30px;}
+  .veld-oog .ic-verbergen{display:none;}
+  .veld-oog.getoond .ic-tonen{display:none;}
+  .veld-oog.getoond .ic-verbergen{display:block;}
   .icon-btn:hover{background:var(--surface-2); color:var(--text);}
   .icon-btn .icon{width:18px; height:18px;}
   .icon-btn .icon-maan{display:none;}
@@ -220,6 +226,8 @@
   <symbol id="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.4M12 19.1v2.4M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M2.5 12h2.4M19.1 12h2.4M4.9 19.1l1.7-1.7M17.4 6.6l1.7-1.7"/></symbol>
   <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></symbol>
   <symbol id="ic-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
+  <symbol id="ic-eye" viewBox="0 0 24 24"><path d="M1.5 12S5 5 12 5s10.5 7 10.5 7-3.5 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="ic-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c7 0 10.5 7 10.5 7a13.4 13.4 0 0 1-3 3.9M6.6 6.6C3.7 8.4 1.5 12 1.5 12s3.5 7 10.5 7a10 10 0 0 0 4.2-.9"/><path d="M9.5 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
 </svg>
 
 <div class="topbar" id="topbar" style="display:none;">
@@ -242,7 +250,13 @@
     <h1>Veldnotities</h1>
     <p class="sub">Persoonlijk kladblok &mdash; enkel voor jou.</p>
     <label for="gCode">Toegangscode</label>
-    <input id="gCode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Code">
+    <div class="veld-met-icoon">
+      <input id="gCode" type="password" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="Code">
+      <button type="button" class="icon-btn veld-oog" id="gToonBtn" title="Code tonen/verbergen" aria-label="Code tonen of verbergen">
+        <svg class="icon ic-tonen" width="17" height="17"><use href="#ic-eye"/></svg>
+        <svg class="icon ic-verbergen" width="17" height="17"><use href="#ic-eye-off"/></svg>
+      </button>
+    </div>
     <div class="err" id="gErr"></div>
     <button class="btn btn-gold btn-block" id="gBtn" style="margin-top:12px;">Ontgrendelen</button>
   </div>
