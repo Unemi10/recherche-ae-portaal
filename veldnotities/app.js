@@ -8,7 +8,7 @@
      - veldnotities_personeel/lijst -> { personen: [{roepnummer, naam, reeks}, ...] }  (zie Personeel-tab)
    Zie de meegeleverde uitleg voor de Firestore-rules die hiervoor nodig zijn. */
 
-const APP_BUILD = "2026-12-11-r7";
+const APP_BUILD = "2026-12-11-r8";
 
 const firebaseConfig = {
   apiKey: "AIzaSyB_Q-jkV6Z41e8vH5V_SOmD95CHgxCry2o",
@@ -197,12 +197,22 @@ function schakelTab(naam){
 
 /* ---------------- Snelinvoer ---------------- */
 
+let iTijdDirty = false; // true zodra het veld een specifiek (niet "nu") tijdstip bevat
+
 function initInvoerScherm(){
   zetTijdNaarNu();
   $("iBtn").addEventListener("click", opslaanNotitie);
+  $("iTijd").addEventListener("input", () => { iTijdDirty = true; });
+  // Houdt het tijdstip-veld "live" op de huidige tijd zolang de gebruiker het niet zelf aanpaste
+  // en er niet in aan het typen is — anders bleef het scherm het tijdstip van het openen tonen,
+  // ook als de invoer pas veel later effectief opgeslagen werd.
+  setInterval(() => {
+    if (!iTijdDirty && document.activeElement !== $("iTijd")) zetTijdNaarNu();
+  }, 15000);
 }
 function zetTijdNaarNu(){
   $("iTijd").value = fmtEuropees(new Date());
+  iTijdDirty = false;
 }
 function vulNaamSuggesties(){
   const uitPersoneel = personeelPersonen.map((p) => `${p.roepnummer} - ${p.naam}`.trim());
@@ -249,7 +259,7 @@ function opslaanNotitie(){
   const faal = (err) => {
     $("iBtn").disabled = false;
     console.error("Opslaan van notitie mislukt:", err);
-    $("iErr").textContent = "Opslaan mislukt. Controleer je internetverbinding.";
+    $("iErr").textContent = `Opslaan mislukt: ${err && err.message ? err.message : "controleer je internetverbinding."}`;
   };
 
   if (bewerkId){
@@ -277,6 +287,7 @@ function bewerkNotitie(id){
   $("iScore").value = (n.score === null || n.score === undefined) ? "" : n.score;
   $("iTekst").value = n.tekst || "";
   $("iTijd").value = fmtEuropees(n.tijdstip && n.tijdstip.toDate ? n.tijdstip.toDate() : new Date());
+  iTijdDirty = true; // dit is een specifiek, historisch tijdstip — niet laten overschrijven door de "live"-tik
   $("iBtn").textContent = "Wijziging opslaan";
   schakelTab("werk");
   $("iTekst").focus();
@@ -522,6 +533,61 @@ function markeerVerslagVerwerkt(){
 
 function initPersoneelScherm(){
   $("pBtn").addEventListener("click", opslaanPersoonEntry);
+  $("pBulkBtn").addEventListener("click", importeerPersoneelBulk);
+}
+
+const GELDIGE_REEKSEN = ["1", "2", "3", "reeksloos"];
+
+// Verwerkt geplakte regels in het formaat "roepnummer;naam;reeks" (één per lijn). Een roepnummer
+// dat al in de lijst voorkomt, wordt vervangen door de nieuwe regel; nieuwe roepnummers worden
+// toegevoegd. Alles gebeurt in één schrijfbeurt naar Firestore.
+function importeerPersoneelBulk(){
+  if (firebaseFout){ toast("Firebase niet beschikbaar."); return; }
+  const regels = $("pBulkTekst").value.split("\n").map((r) => r.trim()).filter(Boolean);
+  if (!regels.length){ $("pBulkErr").textContent = "Plak eerst minstens één regel."; return; }
+
+  const nieuw = personeelPersonen.slice();
+  const fouten = [];
+  let aantalVerwerkt = 0;
+
+  regels.forEach((regel, idx) => {
+    const delen = regel.split(";").map((d) => d.trim());
+    if (delen.length < 3 || !delen[0] || !delen[1] || !delen[2]){
+      fouten.push(`Regel ${idx + 1}: verwacht "roepnummer;naam;reeks".`);
+      return;
+    }
+    const [roepnummer, naam, reeksRaw] = delen;
+    const reeks = reeksRaw.toLowerCase();
+    if (!GELDIGE_REEKSEN.includes(reeks)){
+      fouten.push(`Regel ${idx + 1}: ongeldige reeks "${reeksRaw}" (gebruik 1, 2, 3 of reeksloos).`);
+      return;
+    }
+    const bestaandeIndex = nieuw.findIndex((p) => p.roepnummer === roepnummer);
+    if (bestaandeIndex !== -1){
+      nieuw[bestaandeIndex] = { roepnummer, naam, reeks };
+    } else {
+      nieuw.push({ roepnummer, naam, reeks });
+    }
+    aantalVerwerkt++;
+  });
+
+  if (fouten.length){
+    $("pBulkErr").textContent = `${fouten.length} regel(s) overgeslagen — ${fouten[0]}${fouten.length > 1 ? ` (en nog ${fouten.length - 1} andere)` : ""}`;
+  } else {
+    $("pBulkErr").textContent = "";
+  }
+  if (!aantalVerwerkt) return;
+
+  $("pBulkBtn").disabled = true;
+  personeelRef.set({ personen: nieuw }).then(() => {
+    $("pBulkBtn").disabled = false;
+    toast(`${aantalVerwerkt} personeelslid(en) geïmporteerd.`);
+    if (!fouten.length) $("pBulkTekst").value = "";
+  }).catch((err) => {
+    $("pBulkBtn").disabled = false;
+    console.error("Bulk-import mislukt:", err);
+    $("pBulkErr").textContent = `Opslaan mislukt: ${err && err.message ? err.message : "controleer je internetverbinding."}`;
+  });
 }
 
 function resetPersoneelFormulier(){
@@ -561,7 +627,7 @@ function schrijfPersoneelLijst(nieuweLijst, klaar){
   }).catch((err) => {
     $("pBtn").disabled = false;
     console.error("Opslaan van personeelslijst mislukt:", err);
-    $("pErr").textContent = "Opslaan mislukt. Controleer je internetverbinding.";
+    $("pErr").textContent = `Opslaan mislukt: ${err && err.message ? err.message : "controleer je internetverbinding."}`;
   });
 }
 
@@ -594,13 +660,12 @@ function renderPersoneelLijst(){
     .sort((a, b) => (a.reeks || "").localeCompare(b.reeks || "") || a.naam.localeCompare(b.naam, "nl"));
   wrap.innerHTML = gesorteerd.map((p) => `
     <div class="p-item">
-      <div class="p-item-info">
-        <span class="p-item-nr">${escapeHtml(p.roepnummer)}</span>${escapeHtml(p.naam)}<span class="p-item-reeks">reeks ${escapeHtml(p.reeks)}</span>
-      </div>
-      <div class="p-item-acties">
+      <span class="p-item-nr">${escapeHtml(p.roepnummer)}</span>
+      <span>${escapeHtml(p.naam)} <span class="p-item-reeks">${p.reeks === "reeksloos" ? "reeksloos" : `reeks ${escapeHtml(p.reeks)}`}</span></span>
+      <span class="p-item-acties">
         <button class="btn btn-sm" data-pactie="bewerk" data-i="${p.i}">Bewerken</button>
         <button class="btn btn-sm btn-danger" data-pactie="verwijder" data-i="${p.i}">Verwijderen</button>
-      </div>
+      </span>
     </div>`).join("");
   wrap.querySelectorAll("button[data-pactie]").forEach((btn) => {
     btn.addEventListener("click", () => {
