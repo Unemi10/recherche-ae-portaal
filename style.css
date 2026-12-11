@@ -1,11 +1,10 @@
+/* Het kern-kleurenpalet (bg/panel/field/border/tekst/goud/rood/groen) staat voortaan in het gedeelde
+   kleuren-gedeeld.css, ingeladen vóór dit bestand — zie index.html. Hier blijven enkel de kleuren en
+   schalen die eigen zijn aan dit portaal. */
 :root{
-  /* Achtergrond/vlak/rand in gelijkmatiger, iets minder diepzwarte stappen (vergeleken met de
-     oorspronkelijke #05080f-basis) — goud en de overige accentkleuren hieronder blijven ongewijzigd. */
-  --bg:#0b0f18; --panel:#121a28; --panel2:#192334; --field:#212b3c; --border:#283244; --border2:#39445a;
-  --text:#e7ecf6; --muted:#8d97ac; --muted2:#5b6579; --gold:#d8b36a; --gold-dark:#1a1306;
-  --blue:#7fb8ff; --green:#5fd38a; --red:#e05f5f; --purple:#b48ae0;
-  /* AE-huisaccent: analoog aan --gold/--gold-dark hierboven, maar dan in de blauwtint die de AE
-     elders al gebruikt (hero-badge-single.is-ae, de org-chart-iconen) &mdash; zodat de AE-kant van
+  --blue:#7fb8ff; --purple:#b48ae0;
+  /* AE-huisaccent: analoog aan --gold/--gold-dark (gedeeld bestand), maar dan in de blauwtint die de
+     AE elders al gebruikt (hero-badge-single.is-ae, de org-chart-iconen) &mdash; zodat de AE-kant van
      elk dubbel onderdeel (Over ons, organogram, ...) evenveel visuele nadruk krijgt als de
      Recherche-kant, enkel in haar eigen kleur i.p.v. in goud. */
   --ae-blue:#6a9ed8; --ae-blue-dark:#0d1726;
@@ -28,7 +27,7 @@ body{
   overflow-x:hidden;
 }
 a{color:var(--gold); text-decoration:none}
-a:hover{color:#e8c988}
+a:hover{color:var(--gold-hover)}
 ::placeholder{color:var(--muted2)}
 button{font-family:inherit}
 
@@ -135,7 +134,7 @@ button{font-family:inherit}
 /* ---------- buttons ---------- */
 .btn{border-radius:9px; padding:11px 20px; font-size:var(--fs-base); font-weight:700; cursor:pointer; border:1px solid transparent; display:inline-flex; align-items:center; gap:8px}
 .btn-gold{background:var(--gold); color:var(--gold-dark)}
-.btn-gold:hover{background:#e8c988}
+.btn-gold:hover{background:var(--gold-hover)}
 .btn-ghost{background:transparent; border-color:var(--border2); color:var(--text)}
 .btn-ghost:hover{border-color:#44517a}
 .btn-sm{padding:7px 14px; font-size:var(--fs-sm)}
