@@ -20,16 +20,14 @@
   @media (min-width:760px){
     .werk-layout{display:grid; grid-template-columns:340px 1fr; gap:24px; align-items:start;}
   }
-  .p-row{display:flex; gap:8px;}
-  .p-row .p-nr{flex:0 0 90px;}
-  .p-row .p-reeks{flex:0 0 110px;}
-  .p-row .p-naam{flex:1;}
-  .p-item{display:flex; justify-content:space-between; align-items:center; gap:8px; border-bottom:1px solid var(--border2); padding:9px 0;}
+  .p-row{display:grid; grid-template-columns:90px 1fr 120px; gap:8px;}
+  .p-item{display:grid; grid-template-columns:90px 1fr auto; align-items:center; gap:8px; border-bottom:1px solid var(--border2); padding:8px 0;}
   .p-item:last-child{border-bottom:none;}
-  .p-item-info{font-size:13.5px;}
-  .p-item-nr{color:var(--gold); font-weight:700; margin-right:6px;}
-  .p-item-reeks{color:var(--muted); font-size:12px; margin-left:6px;}
-  .p-item-acties{display:flex; gap:6px; flex:0 0 auto;}
+  .p-item-nr{color:var(--gold); font-weight:700; font-size:13.5px;}
+  .p-item-naam{font-size:13.5px;}
+  .p-item-reeks{color:var(--muted); font-size:11.5px;}
+  .p-item-acties{display:flex; gap:6px; justify-self:end;}
+  .p-lijst-kop{display:grid; grid-template-columns:90px 1fr auto; gap:8px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; padding:0 0 8px; border-bottom:1px solid var(--border2); margin-bottom:4px;}
   h1{font-size:18px; margin:0 0 4px;}
   .sub{color:var(--muted); font-size:13px; margin:0 0 18px;}
   .card{background:var(--card); border:1px solid var(--border2); border-radius:12px; padding:16px; margin-bottom:14px;}
@@ -159,18 +157,31 @@
     <p class="sub">Roepnummer, naam en reeks per personeelslid. Dit vult de suggesties aan bij "Naam collega" &mdash; je kan altijd ook iets typen dat hier niet in staat.</p>
     <div class="card">
       <div class="p-row">
-        <input id="pRoepnummer" class="p-nr" type="text" inputmode="numeric" placeholder="Roepnr.">
-        <input id="pNaamVeld" class="p-naam" type="text" placeholder="Naam">
-        <select id="pReeks" class="p-reeks">
+        <input id="pRoepnummer" type="text" inputmode="numeric" placeholder="Roepnr.">
+        <input id="pNaamVeld" type="text" placeholder="Naam">
+        <select id="pReeks">
           <option value="1">Reeks 1</option>
           <option value="2">Reeks 2</option>
           <option value="3">Reeks 3</option>
+          <option value="reeksloos">Reeksloos</option>
         </select>
       </div>
       <div class="err" id="pErr"></div>
       <button class="btn btn-gold btn-block" id="pBtn" style="margin-top:12px;">Toevoegen</button>
     </div>
-    <div class="card" id="pLijst"><p class="muted">Laden...</p></div>
+
+    <details class="card" id="pBulkKaart">
+      <summary style="cursor:pointer; font-weight:600;">Meerdere tegelijk importeren</summary>
+      <p class="muted" style="margin:10px 0 8px;">Eén per lijn: <code>roepnummer;naam;reeks</code> (reeks = 1, 2, 3 of reeksloos). Een roepnummer dat al bestaat, wordt overschreven.</p>
+      <textarea id="pBulkTekst" style="min-height:140px; font-size:12.5px; font-family:ui-monospace,Menlo,Consolas,monospace;" placeholder="500;Dex;1&#10;507;Timothy;2&#10;402;Belgamods;reeksloos"></textarea>
+      <div class="err" id="pBulkErr"></div>
+      <button class="btn btn-block" id="pBulkBtn" style="margin-top:10px;">Importeren</button>
+    </details>
+
+    <div class="card" id="pLijstKaart">
+      <div class="p-lijst-kop"><span>Roepnr.</span><span>Naam</span><span></span></div>
+      <div id="pLijst"><p class="muted">Laden...</p></div>
+    </div>
   </div>
 
 </div>
