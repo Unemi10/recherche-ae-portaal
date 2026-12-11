@@ -1,5 +1,7 @@
 :root{
-  --bg:#05080f; --panel:#0c1220; --panel2:#0e1527; --border:#1b2236; --border2:#273048;
+  /* Achtergrond/vlak/rand in gelijkmatiger, iets minder diepzwarte stappen (vergeleken met de
+     oorspronkelijke #05080f-basis) — goud en de overige accentkleuren hieronder blijven ongewijzigd. */
+  --bg:#0b0f18; --panel:#121a28; --panel2:#192334; --field:#212b3c; --border:#283244; --border2:#39445a;
   --text:#e7ecf6; --muted:#8d97ac; --muted2:#5b6579; --gold:#d8b36a; --gold-dark:#1a1306;
   --blue:#7fb8ff; --green:#5fd38a; --red:#e05f5f; --purple:#b48ae0;
   /* AE-huisaccent: analoog aan --gold/--gold-dark hierboven, maar dan in de blauwtint die de AE
@@ -28,7 +30,7 @@ button{font-family:inherit}
 /* ---------- layout ---------- */
 .topnav{
   display:flex; align-items:center; justify-content:space-between;
-  padding:18px 40px; border-bottom:1px solid var(--border); background:#080c17;
+  padding:18px 40px; border-bottom:1px solid var(--border); background:var(--panel);
   position:sticky; top:0; z-index:20;
 }
 .brand{display:flex; align-items:center; gap:12px}
@@ -56,7 +58,7 @@ button{font-family:inherit}
   .navlinks{
     display:none; position:absolute; top:100%; left:0; right:0; z-index:30;
     flex-direction:column; align-items:stretch; gap:2px;
-    background:#080c17; border-bottom:1px solid var(--border); padding:10px 18px 16px;
+    background:var(--panel); border-bottom:1px solid var(--border); padding:10px 18px 16px;
     max-height:calc(100vh - 64px); overflow-y:auto;
   }
   .topnav.nav-open .navlinks{display:flex}
@@ -89,7 +91,7 @@ button{font-family:inherit}
 .meldingenBel-badge{
   position:absolute; top:-3px; right:-3px; background:var(--gold); color:var(--gold-dark);
   font-size:10px; font-weight:800; line-height:1; border-radius:999px; padding:3px 5px;
-  min-width:16px; text-align:center; box-shadow:0 0 0 2px #080c17;
+  min-width:16px; text-align:center; box-shadow:0 0 0 2px var(--panel);
 }
 .meldingenDropdown{
   position:absolute; top:calc(100% + 10px); right:0; width:310px; max-height:380px; overflow-y:auto;
@@ -151,7 +153,7 @@ button{font-family:inherit}
 }
 .chip{display:inline-flex; border-radius:999px; padding:4px 12px; font-size:11px; font-weight:700; letter-spacing:.03em; white-space:nowrap}
 .chip-open{background:#102a40; color:var(--blue); border:1px solid #1f4e6b}
-.chip-closed{background:#1a1f2e; color:var(--muted); border:1px solid var(--border2)}
+.chip-closed{background:var(--panel2); color:var(--muted); border:1px solid var(--border2)}
 /* Dossierstatus (apart van de documenttype-chips hieronder): open = groen, gesloten = grijs (chip-closed). */
 .chip-status-open{background:#12281c; color:var(--green); border:1px solid #1f5236}
 /* Opvallend rood label voor zaken die actief opgevolgd moeten worden, bv. een lopende TAP. */
@@ -170,7 +172,7 @@ button{font-family:inherit}
 .chip-gold{background:#241c0d; color:var(--gold); border:1px solid #4a3a16}
 .chip-silver{background:#1d2025; color:#c7cdd6; border:1px solid #454c57}
 .chip-bronze{background:#241a10; color:#cd8d5c; border:1px solid #5a3e23}
-.chip-muted{background:#1a1f2e; color:var(--muted); border:1px solid var(--border2)}
+.chip-muted{background:var(--panel2); color:var(--muted); border:1px solid var(--border2)}
 .chip-muted-light{background:#262d42; color:#aab2c4; border:1px solid #3a4360}
 .chip-type{background:#241a33; color:var(--purple); border:1px solid #4a2e6b}
 .chip-pending{background:transparent; border:1px dashed #44517a; color:var(--muted)}
@@ -178,9 +180,9 @@ button{font-family:inherit}
 .chip-opsporing{background:#2e1212; color:var(--red); border:1px solid #5a2222}
 /* Ledenstatus "Inactief" &mdash; lichter/gedempter rood dan chip-wanted/chip-alert, geen alarmsignaal. */
 .chip-inactief{background:#2a1618; color:#e2a0a0; border:1px solid #4a2428}
-.persoonthumb{width:52px; height:52px; border-radius:7px; background:#141b2e; border:1px solid var(--border2); display:flex; align-items:center; justify-content:center; color:var(--muted2); flex:0 0 52px}
+.persoonthumb{width:52px; height:52px; border-radius:7px; background:var(--field); border:1px solid var(--border2); display:flex; align-items:center; justify-content:center; color:var(--muted2); flex:0 0 52px}
 .aanwezige-picker{display:flex; flex-wrap:wrap; gap:7px}
-.aanwezige-pill{background:#141b2e; border:1px solid var(--border2); color:var(--muted); border-radius:999px; padding:6px 13px; font-size:12px; font-weight:600; font-family:inherit; cursor:pointer; transition:background .12s,color .12s,border-color .12s}
+.aanwezige-pill{background:var(--field); border:1px solid var(--border2); color:var(--muted); border-radius:999px; padding:6px 13px; font-size:12px; font-weight:600; font-family:inherit; cursor:pointer; transition:background .12s,color .12s,border-color .12s}
 .aanwezige-pill:hover{border-color:var(--gold); color:var(--text)}
 .aanwezige-pill.is-selected{background:var(--gold); color:var(--gold-dark); border-color:var(--gold)}
 
@@ -198,7 +200,7 @@ button{font-family:inherit}
 .actie-checkbox{position:relative; display:inline-flex; width:19px; height:19px; flex:0 0 19px; margin-top:1px; cursor:pointer}
 .actie-checkbox input{position:absolute; inset:0; opacity:0; margin:0; cursor:pointer}
 .actie-checkbox input:disabled{cursor:not-allowed}
-.actie-checkbox-box{position:absolute; inset:0; border:1px solid var(--border2); border-radius:6px; background:#141b2e; transition:background .12s,border-color .12s}
+.actie-checkbox-box{position:absolute; inset:0; border:1px solid var(--border2); border-radius:6px; background:var(--field); transition:background .12s,border-color .12s}
 .actie-checkbox input:hover:not(:disabled) + .actie-checkbox-box{border-color:var(--gold)}
 .actie-checkbox input:checked + .actie-checkbox-box{background:var(--gold); border-color:var(--gold)}
 .actie-checkbox input:checked + .actie-checkbox-box::after{
@@ -207,21 +209,21 @@ button{font-family:inherit}
 }
 .actie-checkbox input:disabled + .actie-checkbox-box{opacity:.45}
 .acties-toolbar{display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; padding-top:16px; border-top:1px solid var(--border)}
-.acties-toolbar input{flex:1; min-width:180px; background:#141b2e; border:1px solid var(--border2); border-radius:8px; color:var(--text); padding:10px 12px; font-size:13px; outline:none; font-family:inherit}
+.acties-toolbar input{flex:1; min-width:180px; background:var(--field); border:1px solid var(--border2); border-radius:8px; color:var(--text); padding:10px 12px; font-size:13px; outline:none; font-family:inherit}
 .acties-toolbar input:focus{border-color:var(--gold)}
-.acties-toolbar select{flex:0 0 170px; background:#141b2e; border:1px solid var(--border2); border-radius:8px; color:var(--text); padding:10px 12px; font-size:13px; outline:none; font-family:inherit}
+.acties-toolbar select{flex:0 0 170px; background:var(--field); border:1px solid var(--border2); border-radius:8px; color:var(--text); padding:10px 12px; font-size:13px; outline:none; font-family:inherit}
 
 /* ---------- zoekveld (bv. activiteitenlog) ---------- */
 .search-box{position:relative; max-width:240px; flex:0 0 auto}
 .search-box svg{position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--muted2); pointer-events:none}
-.search-box input{width:100%; background:#141b2e; border:1px solid var(--border2); border-radius:8px; color:var(--text); padding:10px 12px 10px 34px; font-size:13px; outline:none; font-family:inherit}
+.search-box input{width:100%; background:var(--field); border:1px solid var(--border2); border-radius:8px; color:var(--text); padding:10px 12px 10px 34px; font-size:13px; outline:none; font-family:inherit}
 .search-box input:focus{border-color:var(--gold)}
 
 /* ---------- forms ---------- */
 .field{display:flex; flex-direction:column; gap:6px; margin-bottom:14px}
 .field label{font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted)}
 .field input, .field select, .field textarea{
-  background:#141b2e; border:1px solid var(--border2); border-radius:8px; color:var(--text);
+  background:var(--field); border:1px solid var(--border2); border-radius:8px; color:var(--text);
   padding:10px 12px; font-size:13px; outline:none; font-family:inherit;
 }
 .field textarea{resize:vertical; min-height:70px}
@@ -244,7 +246,7 @@ button{font-family:inherit}
 /* ---------- opmaak-toolbar (boven tekstvakken met opmaakfunctionaliteit) ---------- */
 .opmaak-toolbar{display:flex; gap:4px; margin-bottom:6px}
 .opmaak-btn{
-  background:#141b2e; border:1px solid var(--border2); border-radius:6px; color:var(--text);
+  background:var(--field); border:1px solid var(--border2); border-radius:6px; color:var(--text);
   width:28px; height:26px; font-size:12px; cursor:pointer; display:flex; align-items:center; justify-content:center;
   padding:0; line-height:1;
 }
@@ -310,7 +312,7 @@ button{font-family:inherit}
 
 /* ---------- tables ---------- */
 table.simple{width:100%; border-collapse:collapse; font-size:13px}
-table.simple th{text-align:left; font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted2); padding:10px 14px; background:#10182b}
+table.simple th{text-align:left; font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--muted2); padding:10px 14px; background:var(--panel2)}
 table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 
 /* ---------- misc ---------- */
@@ -341,7 +343,7 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .pv-loc table.simple{background:transparent; width:100%}
 .pv-loc table.simple td{padding:8px 0; border-top:1px solid #e9ebf1; color:#20242e; font-size:13px}
 .pv-loc table.simple tr:first-child td{border-top:none}
-.photothumb{width:52px; height:52px; border-radius:7px; background:#141b2e; border:1px dashed var(--border2); display:flex; align-items:center; justify-content:center; color:var(--muted2); cursor:pointer}
+.photothumb{width:52px; height:52px; border-radius:7px; background:var(--field); border:1px dashed var(--border2); display:flex; align-items:center; justify-content:center; color:var(--muted2); cursor:pointer}
 .locblock{border:1px solid var(--border2); border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:12px; background:var(--panel2); margin-bottom:12px}
 /* Inklapbare sectie (zie aanwezigenFieldHtml-achtige secties-opbouw in openSimpleDocForm en
    openHandleidingEditForm): .is-open krijgt een gouden rand als duidelijke markering van de actief
@@ -362,14 +364,14 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
    krijgen); .sectie-rijke-tekst (gebruikt via renderSectieTekst) is de alleen-lezen weergave en
    hergebruikt bewust dezelfde .ql-editor-klasse, zodat koppen/lijsten/citaten er ook daar hetzelfde
    uitzien als in de editor, zonder los CSS te moeten herschrijven. */
-.sec-quill .ql-toolbar.ql-snow, .loc-quill .ql-toolbar.ql-snow, [class^="quill-f"] .ql-toolbar.ql-snow{background:#141b2e; border:1px solid var(--border2); border-bottom:none; border-radius:8px 8px 0 0}
-.sec-quill .ql-container.ql-snow, .loc-quill .ql-container.ql-snow, [class^="quill-f"] .ql-container.ql-snow{background:#141b2e; border:1px solid var(--border2); border-radius:0 0 8px 8px; font-family:inherit; font-size:13px}
+.sec-quill .ql-toolbar.ql-snow, .loc-quill .ql-toolbar.ql-snow, [class^="quill-f"] .ql-toolbar.ql-snow{background:var(--field); border:1px solid var(--border2); border-bottom:none; border-radius:8px 8px 0 0}
+.sec-quill .ql-container.ql-snow, .loc-quill .ql-container.ql-snow, [class^="quill-f"] .ql-container.ql-snow{background:var(--field); border:1px solid var(--border2); border-radius:0 0 8px 8px; font-family:inherit; font-size:13px}
 .sec-quill .ql-editor, .loc-quill .ql-editor, [class^="quill-f"] .ql-editor{color:var(--text); min-height:120px}
 .sec-quill .ql-editor.ql-blank::before, .loc-quill .ql-editor.ql-blank::before, [class^="quill-f"] .ql-editor.ql-blank::before{color:var(--muted2); font-style:normal}
 .sec-quill .ql-snow .ql-stroke, .loc-quill .ql-snow .ql-stroke, [class^="quill-f"] .ql-snow .ql-stroke{stroke:var(--muted)}
 .sec-quill .ql-snow .ql-fill, .sec-quill .ql-snow .ql-stroke.ql-fill, .loc-quill .ql-snow .ql-fill, .loc-quill .ql-snow .ql-stroke.ql-fill, [class^="quill-f"] .ql-snow .ql-fill, [class^="quill-f"] .ql-snow .ql-stroke.ql-fill{fill:var(--muted)}
 .sec-quill .ql-snow .ql-picker, .loc-quill .ql-snow .ql-picker, [class^="quill-f"] .ql-snow .ql-picker{color:var(--muted)}
-.sec-quill .ql-snow .ql-picker-options, .loc-quill .ql-snow .ql-picker-options, [class^="quill-f"] .ql-snow .ql-picker-options{background:#141b2e; border:1px solid var(--border2)}
+.sec-quill .ql-snow .ql-picker-options, .loc-quill .ql-snow .ql-picker-options, [class^="quill-f"] .ql-snow .ql-picker-options{background:var(--field); border:1px solid var(--border2)}
 .sec-quill .ql-toolbar.ql-snow button:hover .ql-stroke, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-stroke, .loc-quill .ql-toolbar.ql-snow button:hover .ql-stroke, .loc-quill .ql-toolbar.ql-snow button.ql-active .ql-stroke, [class^="quill-f"] .ql-toolbar.ql-snow button:hover .ql-stroke, [class^="quill-f"] .ql-toolbar.ql-snow button.ql-active .ql-stroke{stroke:var(--gold)}
 .sec-quill .ql-toolbar.ql-snow button:hover .ql-fill, .sec-quill .ql-toolbar.ql-snow button.ql-active .ql-fill, .loc-quill .ql-toolbar.ql-snow button:hover .ql-fill, .loc-quill .ql-toolbar.ql-snow button.ql-active .ql-fill, [class^="quill-f"] .ql-toolbar.ql-snow button:hover .ql-fill, [class^="quill-f"] .ql-toolbar.ql-snow button.ql-active .ql-fill{fill:var(--gold)}
 .sec-quill .ql-toolbar.ql-snow button:hover, .sec-quill .ql-toolbar.ql-snow button.ql-active, .loc-quill .ql-toolbar.ql-snow button:hover, .loc-quill .ql-toolbar.ql-snow button.ql-active, [class^="quill-f"] .ql-toolbar.ql-snow button:hover, [class^="quill-f"] .ql-toolbar.ql-snow button.ql-active{color:var(--gold)}
@@ -393,12 +395,12 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
   transform: translate(-50%, -50%) !important;
   max-width: min(420px, calc(100vw - 32px)) !important;
   z-index: 10000 !important;
-  background: #141b2e !important;
+  background: var(--field) !important;
   border: 1px solid var(--border2) !important;
   color: var(--text) !important;
   box-shadow: 0 10px 30px rgba(0,0,0,.5) !important;
 }
-.sec-quill .ql-snow .ql-tooltip input[type=text], .loc-quill .ql-snow .ql-tooltip input[type=text], [class^="quill-f"] .ql-snow .ql-tooltip input[type=text]{background:#0c1220 !important; border:1px solid var(--border2) !important; color:var(--text) !important}
+.sec-quill .ql-snow .ql-tooltip input[type=text], .loc-quill .ql-snow .ql-tooltip input[type=text], [class^="quill-f"] .ql-snow .ql-tooltip input[type=text]{background:var(--field) !important; border:1px solid var(--border2) !important; color:var(--text) !important}
 .sec-quill .ql-snow .ql-tooltip a, .loc-quill .ql-snow .ql-tooltip a, [class^="quill-f"] .ql-snow .ql-tooltip a{color:var(--gold) !important}
 /* Grootte van een ingevoegde afbeelding aanpassen: de browser-eigen CSS "resize"-eigenschap bleek in
    de praktijk geen (bruikbaar) sleephoekje te tonen op een afbeelding binnen een contenteditable
@@ -411,7 +413,7 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .sec-quill .ql-container, .loc-quill .ql-container, [class^="quill-f"] .ql-container{position:relative}
 .sec-quill .ql-editor img, .loc-quill .ql-editor img, [class^="quill-f"] .ql-editor img{display:inline-block; max-width:100%; cursor:pointer}
 .sec-quill .ql-editor img.sectie-img-actief, .loc-quill .ql-editor img.sectie-img-actief, [class^="quill-f"] .ql-editor img.sectie-img-actief{outline:2px solid var(--gold); outline-offset:1px}
-.sectie-img-resize-handle{position:absolute; width:14px; height:14px; border-radius:50%; background:var(--gold); border:2px solid #141b2e; box-shadow:0 1px 4px rgba(0,0,0,.5); cursor:nwse-resize; z-index:5}
+.sectie-img-resize-handle{position:absolute; width:14px; height:14px; border-radius:50%; background:var(--gold); border:2px solid var(--field); box-shadow:0 1px 4px rgba(0,0,0,.5); cursor:nwse-resize; z-index:5}
 /* Bewust GEEN vaste kleur (bv. var(--text)) op koppen/citaten: deze rijke tekst wordt zowel op het
    donkere thema getoond (handleiding, kaart-popup) als binnen het witte "proces-verbaal"-papier
    van een documentweergave (.pv-doc, zie hierboven &mdash; licht op wit stond er zo goed als
@@ -465,7 +467,7 @@ table.simple td{padding:12px 14px; border-top:1px solid var(--border)}
 .hero-glow{position:absolute; top:-80px; right:-40px; width:380px; height:380px; border-radius:50%; background:radial-gradient(circle, rgba(216,179,106,.12), transparent 70%); pointer-events:none}
 .hero-text{flex:1 1 480px; position:relative; z-index:1}
 .hero-title{font-size:40px; font-weight:800; line-height:1.14; margin:16px 0 0; letter-spacing:-.01em}
-.hero-badge{position:relative; z-index:1; display:flex; align-items:center; justify-content:center; width:200px; height:200px; border-radius:50%; background:radial-gradient(circle, #10182b, transparent 72%)}
+.hero-badge{position:relative; z-index:1; display:flex; align-items:center; justify-content:center; width:200px; height:200px; border-radius:50%; background:radial-gradient(circle, var(--panel2), transparent 72%)}
 /* Twee diensten, zij aan zij: de hero toont voortaan beide logo's i.p.v. enkel dat van de
    Recherche, met een dunne verticale scheiding ertussen &mdash; elk logo heeft zijn eigen gloed
    (goud voor Recherche, blauw voor AE) zodat meteen duidelijk is dat het over twee diensten gaat. */
