@@ -27,6 +27,7 @@
     --text:#edf0f4; --muted:#8793a3; --muted-soft:#5e6a79;
     --gold:#d2a63f; --gold-strong:#e8c365; --gold-dark:#241c08;
     --danger:#e2686b; --ok:#54b989;
+    --danger-glow:rgba(226,104,107,.18); --danger-wash:rgba(226,104,107,.1); --ok-glow:rgba(84,185,137,.18);
     --r-sm:7px; --r-md:11px; --r-lg:16px;
 
     /* Type-schaal — één consistente reeks, overal hergebruikt */
@@ -38,6 +39,7 @@
     --text:#1a212d; --muted:#5b6675; --muted-soft:#8993a1;
     --gold:#a9781f; --gold-strong:#8e641a; --gold-dark:#fff7e4;
     --danger:#c43d41; --ok:#1f7a53;
+    --danger-glow:rgba(196,61,65,.15); --danger-wash:rgba(196,61,65,.08); --ok-glow:rgba(31,122,83,.15);
   }
   *{box-sizing:border-box;}
   html{-webkit-tap-highlight-color:transparent;}
@@ -66,7 +68,6 @@
   .icon-btn{display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:var(--r-md);
     border:none; background:transparent; color:var(--muted); cursor:pointer; transition:background .12s ease, color .12s ease;}
   .veld-met-icoon{position:relative;}
-  .veld-met-icoon input{padding-right:42px;}
   .veld-oog{position:absolute; right:3px; top:3px; width:30px; height:30px;}
   .veld-oog .ic-verbergen{display:none;}
   .veld-oog.getoond .ic-tonen{display:none;}
@@ -78,9 +79,9 @@
   :root[data-thema="licht"] .icon-btn .icon-maan{display:block;}
 
   .status-dot{width:9px; height:9px; border-radius:50%; flex:0 0 auto; background:var(--muted-soft); transition:background .2s ease;}
-  .status-dot.status-ok{background:var(--ok); box-shadow:0 0 0 3px rgba(84,185,137,.18);}
-  .status-dot.status-fout{background:var(--danger); box-shadow:0 0 0 3px rgba(226,104,107,.18);}
-  .status-dot.status-bezig{background:#d8a63f; animation:statusPuls 1.1s ease-in-out infinite;}
+  .status-dot.status-ok{background:var(--ok); box-shadow:0 0 0 3px var(--ok-glow);}
+  .status-dot.status-fout{background:var(--danger); box-shadow:0 0 0 3px var(--danger-glow);}
+  .status-dot.status-bezig{background:var(--gold); animation:statusPuls 1.1s ease-in-out infinite;}
   @keyframes statusPuls{0%,100%{opacity:1;} 50%{opacity:.35;}}
 
   .wrap{max-width:640px; margin:0 auto; padding:66px 16px 92px;}
@@ -108,6 +109,7 @@
     transition:border-color .12s ease, background-color .2s ease;
   }
   input[type=text]:focus, input[type=number]:focus, input[type=password]:focus, textarea:focus, select:focus{border-color:var(--gold-strong);}
+  .veld-met-icoon input{padding-right:42px;}
   input::placeholder, textarea::placeholder{color:var(--muted-soft); font-size:var(--fs-xs);}
   textarea{min-height:90px; resize:vertical;}
   .row{display:flex; gap:10px;}
@@ -123,7 +125,7 @@
   .btn-gold{background:var(--gold); border-color:var(--gold); color:var(--gold-dark);}
   .btn-gold:hover{background:var(--gold-strong); border-color:var(--gold-strong);}
   .btn-danger{background:transparent; border:1px solid var(--border); color:var(--danger);}
-  .btn-danger:hover{background:rgba(226,104,107,.1); border-color:var(--danger);}
+  .btn-danger:hover{background:var(--danger-wash); border-color:var(--danger);}
   .btn-block{width:100%;}
   .btn-sm{padding:6px 10px; font-size:var(--fs-xs); font-weight:600; border-radius:var(--r-sm);}
   .btn-xs{padding:3px 9px; font-size:var(--fs-2xs); font-weight:600; border-radius:6px; gap:0;}
@@ -140,7 +142,6 @@
   /* ---------- Pills / badges ---------- */
   .pill{display:inline-block; font-size:var(--fs-2xs); font-weight:700; padding:2px 8px; border-radius:99px; border:1px solid var(--border); font-variant-numeric:tabular-nums;}
   .pill-score{border-color:var(--gold); color:var(--gold);}
-  .pill-verwerkt{border-color:var(--ok); color:var(--ok);}
 
   /* ---------- Observatie-items (Overzicht) ---------- */
   .groep-kop{font-size:var(--fs-xs); color:var(--gold); font-weight:800; margin:20px 0 8px; text-transform:uppercase; letter-spacing:.04em;
@@ -169,6 +170,7 @@
   .p-item-reeks{color:var(--muted); font-size:var(--fs-2xs);}
   .p-item-acties{position:relative; justify-self:end;}
   .p-item-acties .btn{color:var(--muted);}
+  .p-item-acties .btn:hover{color:var(--text);}
   .p-menu{display:none; position:absolute; right:0; top:calc(100% + 4px); background:var(--surface-2); border:1px solid var(--border);
     border-radius:var(--r-md); z-index:5; min-width:132px; overflow:hidden; box-shadow:0 10px 26px rgba(0,0,0,.3);}
   .p-menu.open{display:block;}
@@ -214,6 +216,17 @@
   .toast{position:fixed; bottom:78px; left:50%; transform:translateX(-50%); background:var(--surface-2); border:1px solid var(--border-strong);
     color:var(--text); padding:9px 18px; border-radius:99px; font-size:var(--fs-sm); z-index:30; opacity:0; pointer-events:none; transition:opacity .2s;}
   .toast.toon{opacity:1;}
+
+  /* ---------- Offline-balk ---------- */
+  .offline-balk{position:fixed; top:50px; left:0; right:0; z-index:19; background:var(--danger-wash); color:var(--danger);
+    font-size:var(--fs-xs); font-weight:600; text-align:center; padding:7px 10px; border-bottom:1px solid var(--danger);}
+  body.offline .wrap{padding-top:100px;}
+
+  /* ---------- Bevestigingsvenster (vervangt de ingebouwde browser-confirm) ---------- */
+  .modal-overlay{position:fixed; inset:0; background:rgba(5,8,13,.6); display:flex; align-items:center; justify-content:center;
+    z-index:40; padding:24px;}
+  .modal-kaart{width:100%; max-width:360px; margin:0;}
+  .modal-tekst{margin:0; font-size:var(--fs-base); line-height:1.5;}
   a{color:var(--gold);}
   code{background:var(--bg2); border:1px solid var(--border); border-radius:5px; padding:1px 5px; font-size:var(--fs-xs);}
   datalist{display:none;}
@@ -259,6 +272,8 @@
     </button>
   </div>
 </div>
+
+<div class="offline-balk" id="offlineBalk" style="display:none;">Geen verbinding &mdash; wijzigingen worden niet gesynchroniseerd.</div>
 
 <div id="gate" class="gate">
   <div class="card">
@@ -391,6 +406,16 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<div class="modal-overlay" id="modalOverlay" style="display:none;">
+  <div class="card modal-kaart">
+    <p class="modal-tekst" id="modalTekst"></p>
+    <div class="row" style="margin-top:14px;">
+      <button class="btn" id="modalAnnuleerBtn">Annuleren</button>
+      <button class="btn btn-danger" id="modalBevestigBtn">Bevestigen</button>
+    </div>
+  </div>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.1/firebase-app-compat.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.1/firebase-auth-compat.min.js"></script>
