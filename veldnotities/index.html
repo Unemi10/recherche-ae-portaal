@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Veldnotities</title>
+<style>
+  :root{
+    --bg:#121212; --bg2:#1b1b1b; --card:#1f1f1f; --border:#333; --border2:#2a2a2a;
+    --text:#eee; --muted:#9a9a9a; --gold:#d4af37; --gold-dark:#2a2210;
+    --danger:#e05d5d; --ok:#5ec98b;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--text); overflow-x:hidden;}
+  input,textarea,select,button{font-family:inherit; font-size:16px;}
+  .wrap{max-width:640px; margin:0 auto; padding:16px 16px 90px;}
+  h1{font-size:18px; margin:0 0 4px;}
+  .sub{color:var(--muted); font-size:13px; margin:0 0 18px;}
+  .card{background:var(--card); border:1px solid var(--border2); border-radius:12px; padding:16px; margin-bottom:14px;}
+  label{display:block; font-size:13px; color:var(--muted); margin:12px 0 5px;}
+  label:first-child{margin-top:0;}
+  input[type=text], input[type=number], input[type=datetime-local], textarea, select{
+    width:100%; padding:11px 12px; border-radius:8px; border:1px solid var(--border); background:#0f0f0f; color:var(--text);
+  }
+  textarea{min-height:90px; resize:vertical;}
+  .row{display:flex; gap:10px;}
+  .row > *{flex:1;}
+  .btn{display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:12px 16px; border-radius:9px; border:1px solid var(--border); background:#262626; color:var(--text); cursor:pointer; font-weight:600;}
+  .btn:active{transform:scale(0.98);}
+  .btn-gold{background:var(--gold); border-color:var(--gold); color:var(--gold-dark);}
+  .btn-danger{background:transparent; border-color:var(--danger); color:var(--danger);}
+  .btn-block{width:100%;}
+  .btn-sm{padding:7px 10px; font-size:13px; font-weight:500;}
+  .tabs{position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--bg2); border-top:1px solid var(--border2); padding:6px 10px env(safe-area-inset-bottom); z-index:20;}
+  .tab{flex:1; text-align:center; padding:9px 4px; border-radius:9px; color:var(--muted); font-size:12px; cursor:pointer; user-select:none;}
+  .tab.actief{color:var(--gold); background:rgba(212,175,55,0.08);}
+  .tab .ic{font-size:18px; display:block;}
+  .pill{display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid var(--border);}
+  .pill-score{border-color:var(--gold); color:var(--gold);}
+  .pill-verwerkt{border-color:var(--ok); color:var(--ok);}
+  .notitie{border-bottom:1px solid var(--border2); padding:10px 0;}
+  .notitie:last-child{border-bottom:none;}
+  .notitie-top{display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:3px;}
+  .notitie-naam{font-weight:700;}
+  .notitie-meta{color:var(--muted); font-size:12px;}
+  .notitie-tekst{font-size:13.5px; line-height:1.5; white-space:pre-wrap;}
+  .notitie-acties{margin-top:6px; display:flex; gap:8px;}
+  .groep-kop{font-size:13px; color:var(--gold); font-weight:700; margin:18px 0 6px; text-transform:uppercase; letter-spacing:.03em;}
+  .groep-kop:first-child{margin-top:0;}
+  .muted{color:var(--muted); font-size:13px;}
+  .gate{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px;}
+  .gate .card{width:100%; max-width:360px;}
+  .toast{position:fixed; bottom:76px; left:50%; transform:translateX(-50%); background:#262626; border:1px solid var(--border); color:var(--text); padding:9px 16px; border-radius:99px; font-size:13px; z-index:30; opacity:0; pointer-events:none; transition:opacity .2s;}
+  .toast.toon{opacity:1;}
+  .verslag-out{white-space:pre-wrap; font-size:13px; line-height:1.6; background:#0f0f0f; border:1px solid var(--border); border-radius:8px; padding:12px; max-height:50vh; overflow:auto;}
+  .err{color:var(--danger); font-size:13px; margin-top:8px; min-height:16px;}
+  a{color:var(--gold);}
+  datalist{display:none;}
+</style>
+</head>
+<body>
+
+<div id="gate" class="gate">
+  <div class="card">
+    <h1>Veldnotities</h1>
+    <p class="sub">Persoonlijk kladblok &mdash; enkel voor jou.</p>
+    <label for="gCode">Toegangscode</label>
+    <input id="gCode" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Code">
+    <div class="err" id="gErr"></div>
+    <button class="btn btn-gold btn-block" id="gBtn" style="margin-top:12px;">Ontgrendelen</button>
+  </div>
+</div>
+
+<div id="app" class="wrap" style="display:none;">
+
+  <div id="scherm-invoer">
+    <h1>Snelinvoer</h1>
+    <p class="sub">Vul in wat je nu weet. Alles blijft bewerkbaar &mdash; dit is een kladversie.</p>
+    <div class="card">
+      <label for="iNaam">Naam collega</label>
+      <input id="iNaam" type="text" list="naamSuggesties" placeholder="Bv. Jansen" autocomplete="off">
+      <datalist id="naamSuggesties"></datalist>
+
+      <label for="iCategorie">Soort</label>
+      <select id="iCategorie"></select>
+
+      <div id="iScoreWrap" style="display:none;">
+        <label for="iScore">Observatiescore (0-10)</label>
+        <input id="iScore" type="number" min="0" max="10" step="1" placeholder="optioneel">
+      </div>
+
+      <label for="iTekst">Notitie</label>
+      <textarea id="iTekst" placeholder="Wat is er gebeurd? Kort en bondig mag."></textarea>
+
+      <label for="iTijd">Tijdstip</label>
+      <input id="iTijd" type="datetime-local">
+
+      <div class="err" id="iErr"></div>
+      <button class="btn btn-gold btn-block" id="iBtn" style="margin-top:14px;">Opslaan &amp; volgende</button>
+    </div>
+    <p class="muted">Na opslaan blijft dit scherm open zodat je meteen door kan met de volgende collega.</p>
+  </div>
+
+  <div id="scherm-overzicht" style="display:none;">
+    <h1>Overzicht</h1>
+    <div class="card" style="padding:10px 14px;">
+      <div class="row">
+        <select id="oFilterPeriode">
+          <option value="vandaag">Vandaag</option>
+          <option value="7d">Laatste 7 dagen</option>
+          <option value="alle">Alles</option>
+        </select>
+        <select id="oFilterStatus">
+          <option value="open">Nog te verwerken</option>
+          <option value="alle">Alles (incl. verwerkt)</option>
+        </select>
+      </div>
+    </div>
+    <div class="card" id="oLijst"><p class="muted">Laden...</p></div>
+  </div>
+
+  <div id="scherm-verslag" style="display:none;">
+    <h1>Verslag opstellen</h1>
+    <p class="sub">Kies een collega (of alle nog te verwerken notities) en kopieer de tekst.</p>
+    <div class="card">
+      <label for="vPersoon">Collega</label>
+      <select id="vPersoon"></select>
+      <button class="btn btn-block" id="vGenBtn" style="margin-top:12px;">Verslag opstellen</button>
+    </div>
+    <div class="card" id="vResultaat" style="display:none;">
+      <div class="verslag-out" id="vTekst"></div>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn btn-gold" id="vKopieerBtn">Kopieer tekst</button>
+        <button class="btn" id="vMarkeerBtn">Markeer als verwerkt</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="tabs" id="tabs" style="display:none;">
+  <div class="tab actief" data-tab="invoer"><span class="ic">&#9998;</span>Invoeren</div>
+  <div class="tab" data-tab="overzicht"><span class="ic">&#128203;</span>Overzicht</div>
+  <div class="tab" data-tab="verslag"><span class="ic">&#128196;</span>Verslag</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.1/firebase-app-compat.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.1/firebase-auth-compat.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.1/firebase-firestore-compat.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
