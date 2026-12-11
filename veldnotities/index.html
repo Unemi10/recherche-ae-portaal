@@ -44,12 +44,16 @@
   textarea{min-height:90px; resize:vertical;}
   .row{display:flex; gap:10px;}
   .row > *{flex:1;}
-  .btn{display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:12px 16px; border-radius:9px; border:1px solid var(--border); background:#262626; color:var(--text); cursor:pointer; font-weight:600;}
-  .btn:active{transform:scale(0.98);}
+  .btn{display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:10px 14px; border-radius:8px; border:1px solid transparent; background:#242424; color:var(--text); cursor:pointer; font-weight:600; font-size:13.5px; line-height:1.2; transition:background .15s ease, transform .08s ease;}
+  .btn:hover{background:#2b2b2b;}
+  .btn:active{transform:scale(0.96);}
   .btn-gold{background:var(--gold); border-color:var(--gold); color:var(--gold-dark);}
-  .btn-danger{background:transparent; border-color:var(--danger); color:var(--danger);}
+  .btn-gold:hover{background:#c7a42f;}
+  .btn-danger{background:transparent; border:1px solid var(--border); color:var(--danger);}
+  .btn-danger:hover{background:rgba(224,93,93,.1);}
   .btn-block{width:100%;}
-  .btn-sm{padding:7px 10px; font-size:13px; font-weight:500;}
+  .btn-sm{padding:6px 10px; font-size:12px; font-weight:500; border-radius:7px;}
+  .btn-xs{padding:3px 9px; font-size:11px; font-weight:500; border-radius:6px; gap:0;}
   .tabs{position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--bg2); border-top:1px solid var(--border2); padding:6px 10px env(safe-area-inset-bottom); z-index:20;}
   .tab{flex:1; text-align:center; padding:9px 4px; border-radius:9px; color:var(--muted); font-size:12px; cursor:pointer; user-select:none;}
   .tab.actief{color:var(--gold); background:rgba(212,175,55,0.08);}
@@ -63,7 +67,7 @@
   .notitie-naam{font-weight:700;}
   .notitie-meta{color:var(--muted); font-size:12px;}
   .notitie-tekst{font-size:13.5px; line-height:1.5; white-space:pre-wrap;}
-  .notitie-acties{margin-top:6px; display:flex; gap:8px;}
+  .notitie-acties{margin-top:6px; display:flex; gap:6px;}
   .groep-kop{font-size:13px; color:var(--gold); font-weight:700; margin:18px 0 6px; text-transform:uppercase; letter-spacing:.03em;}
   .groep-kop:first-child{margin-top:0;}
   .muted{color:var(--muted); font-size:13px;}
@@ -127,13 +131,6 @@
 
       <div class="werk-overzicht">
         <h1>Overzicht</h1>
-        <div class="card" style="padding:10px 14px;">
-          <select id="oFilterPeriode">
-            <option value="vandaag">Vandaag</option>
-            <option value="7d">Laatste 7 dagen</option>
-            <option value="alle">Alles</option>
-          </select>
-        </div>
         <div class="card" id="oLijst"><p class="muted">Laden...</p></div>
       </div>
     </div>
