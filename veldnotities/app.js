@@ -45,6 +45,7 @@ let notitiesKlaar = false;
 let personeelPersonen = []; // handmatig bijgehouden lijst van { roepnummer, naam, reeks } (zie Personeel-tab)
 let archiefItems = [];   // bewaarde, door AI herschreven verslagen — { id, namen:[...], tekst, aangemaakt }
 let archiefKlaar = false;
+let aBewerkId = null;    // als niet-null: dit gearchiveerde verslag staat in de lijst open om te bewerken
 let bewerkId = null;     // als niet-null: snelinvoer-formulier bewerkt dit bestaande document i.p.v. een nieuw aan te maken
 let bewerkPersoonIndex = null; // als niet-null: personeelsformulier bewerkt dit bestaande item i.p.v. een nieuw item toe te voegen
 let huidigTab = "werk";
@@ -770,16 +771,55 @@ function renderArchief(){
   wrap.innerHTML = gefilterd.map((it) => {
     const d = it.aangemaakt && it.aangemaakt.toDate ? it.aangemaakt.toDate() : null;
     const namenTekst = (it.namen && it.namen.length) ? it.namen.join(", ") : "(onbekend)";
+    const inBewerking = it.id === aBewerkId;
+    const inhoud = inBewerking
+      ? `<div class="a-bewerk-vak">
+          <textarea id="aBewerkTekst-${escapeHtml(it.id)}">${escapeHtml(it.tekst)}</textarea>
+          <div class="err" id="aBewerkErr-${escapeHtml(it.id)}"></div>
+          <div class="a-bewerk-acties">
+            <button class="btn btn-xs btn-gold a-opslaan" data-aid="${escapeHtml(it.id)}">Opslaan</button>
+            <button class="btn btn-xs a-annuleer" data-aid="${escapeHtml(it.id)}">Annuleren</button>
+          </div>
+        </div>`
+      : `<div class="a-tekst">${escapeHtml(it.tekst)}</div>
+        <div class="a-acties">
+          <button class="btn btn-xs a-bewerk" data-aid="${escapeHtml(it.id)}">Bewerken</button>
+          <button class="btn btn-xs btn-danger a-verwijder" data-aid="${escapeHtml(it.id)}">Verwijderen</button>
+        </div>`;
     return `
-    <details class="a-item">
+    <details class="a-item"${inBewerking ? " open" : ""}>
       <summary><svg class="icon sum-ic" width="14" height="14"><use href="#ic-chevron"/></svg><span class="a-naam">${escapeHtml(namenTekst)}</span><span class="a-datum">${d ? fmtKort(d) : ""}</span></summary>
-      <div class="a-tekst">${escapeHtml(it.tekst)}</div>
-      <button class="btn btn-xs btn-danger a-verwijder" data-aid="${escapeHtml(it.id)}">Verwijderen</button>
+      ${inhoud}
     </details>`;
   }).join("");
 
-  wrap.querySelectorAll("button[data-aid]").forEach((btn) => {
+  wrap.querySelectorAll("button.a-verwijder").forEach((btn) => {
     btn.addEventListener("click", () => verwijderArchiefItem(btn.dataset.aid));
+  });
+  wrap.querySelectorAll("button.a-bewerk").forEach((btn) => {
+    btn.addEventListener("click", () => { aBewerkId = btn.dataset.aid; renderArchief(); });
+  });
+  wrap.querySelectorAll("button.a-annuleer").forEach((btn) => {
+    btn.addEventListener("click", () => { aBewerkId = null; renderArchief(); });
+  });
+  wrap.querySelectorAll("button.a-opslaan").forEach((btn) => {
+    btn.addEventListener("click", () => opslaanBewerkArchiefItem(btn.dataset.aid));
+  });
+}
+
+function opslaanBewerkArchiefItem(id){
+  if (firebaseFout){ toast("Firebase niet beschikbaar."); return; }
+  const veld = $(`aBewerkTekst-${id}`);
+  const errVeld = $(`aBewerkErr-${id}`);
+  const tekst = veld.value.trim();
+  if (!tekst){ errVeld.textContent = "Tekst mag niet leeg zijn."; return; }
+  errVeld.textContent = "";
+  archiefRef.doc(id).update({ tekst }).then(() => {
+    aBewerkId = null;
+    toast("Verslag bijgewerkt.");
+  }).catch((err) => {
+    console.error("Bewerken van archiefverslag mislukt:", err);
+    errVeld.textContent = `Opslaan mislukt: ${err && err.message ? err.message : "controleer je internetverbinding."}`;
   });
 }
 
