@@ -816,6 +816,7 @@ function opslaanBewerkArchiefItem(id){
   errVeld.textContent = "";
   archiefRef.doc(id).update({ tekst }).then(() => {
     aBewerkId = null;
+    renderArchief();
     toast("Verslag bijgewerkt.");
   }).catch((err) => {
     console.error("Bewerken van archiefverslag mislukt:", err);
